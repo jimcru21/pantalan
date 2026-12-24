@@ -292,6 +292,8 @@ func TestTemplateSetupUpgradeAfterQueueAdmissionButBeforeDeploymentWrite(t *test
 		'$.App', json_extract(plan, '$.Apps[0].App'),
 		'$.Volume', json_extract(plan, '$.Apps[0].Volumes[0]'),
 		'$.DeploymentID', json_extract(plan, '$.Apps[0].DeploymentID')), '$.Apps') AS BLOB);
+		ALTER TABLE databases DROP COLUMN first_start_pending;
+		ALTER TABLE template_setups DROP COLUMN database_blocker;
 		PRAGMA user_version = 64`)
 	closeErr := db.Close()
 	if err != nil || closeErr != nil {
@@ -390,16 +392,16 @@ func (s *seam) waitForSetupResource(path string, session option) response {
 	return s.waitForSetupResponse(path, session, func(got response) bool { return got.body != "[]\n" })
 }
 
-func setupSeam(t *testing.T, entry string) *seam {
+func setupSeam(t *testing.T, entry string, options ...seamOption) *seam {
 	t.Helper()
-	return newSeam(t, func(c *seamConfig) {
+	return newSeam(t, append(options, func(c *seamConfig) {
 		c.catalogReleases = catalogReleaseFunc(func(_ context.Context, tag string) (domain.CatalogSnapshot, error) {
 			if tag != "" {
 				return domain.CatalogSnapshot{Repository: "jimcru21/pantalan-templates", Tag: "catalog-v1.2.4", SHA256: strings.Repeat("b", 64), Bytes: []byte(wrapCatalogEntries(strings.NewReplacer(`"revision":1`, `"revision":2`, `/data`, `/fresh`, `workbench:1.0.0`, `workbench:2.0.0`).Replace(entry)))}, nil
 			}
 			return domain.CatalogSnapshot{Repository: "jimcru21/pantalan-templates", Tag: "catalog-v1.2.3", SHA256: strings.Repeat("a", 64), Bytes: []byte(wrapCatalogEntries(entry))}, nil
 		})
-	})
+	})...)
 }
 
 func (s *seam) setupReview(project string, session option) response {

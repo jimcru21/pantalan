@@ -446,7 +446,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	r.spawn(func() { sshBans.Run(ctx, log) })
 	r.spawn(func() { serving.RunAppBans(ctx) })
 	catalog := service.NewCatalogService(store, e.CatalogReleases)
-	templateSetups := service.NewTemplateSetupService(store, catalog, r.Apps, deployer, log)
+	templateSetups := service.NewTemplateSetupService(store, catalog, r.Apps, databases, deployer, log)
 	deps := httpapi.Deps{
 		Apps:         r.Apps,
 		Projects:     service.NewProjectService(store, store, store, appNodes, adminTools),

@@ -238,6 +238,52 @@
       },
       "iconSvg": "<svg xmlns=\"http://www.w3.org/2000/svg\"><path d=\"M0 0h3v3z\"/></svg>",
       "guideMarkdown": "# Build Room guide"
+    },
+    {
+      "definition": {
+        "schemaVersion": 1,
+        "slug": "database-room",
+        "revision": 1,
+        "applicationVersion": "1.0.0",
+        "name": "Database Room",
+        "category": "Development",
+        "description": "A worker with a private PostgreSQL Database.",
+        "icon": { "file": "icon.svg", "license": "MIT", "attribution": "Pantalan" },
+        "guide": "guide.md",
+        "upstream": {
+          "repository": "https://example.test/database-room",
+          "documentation": "https://example.test/database-room/docs"
+        },
+        "project": "project",
+        "inputs": [
+          { "name": "project", "type": "project", "required": true },
+          { "name": "app-node", "type": "app-node", "required": true },
+          { "name": "database-node", "type": "app-node", "required": true },
+          { "name": "database-password", "type": "secret", "required": true },
+          { "name": "database-url", "type": "secret", "required": true }
+        ],
+        "apps": [
+          {
+            "name": "db-worker",
+            "image": "localhost:1/pantalan/db-worker:1.0.0",
+            "node": "app-node",
+            "settings": [{ "name": "DATABASE_URL", "source": "input", "input": "database-url" }]
+          }
+        ],
+        "databases": [
+          {
+            "name": "queue",
+            "engine": "postgresql",
+            "version": "17",
+            "node": "database-node",
+            "passwordInput": "database-password",
+            "username": "worker",
+            "databaseName": "jobs"
+          }
+        ]
+      },
+      "iconSvg": "<svg xmlns=\"http://www.w3.org/2000/svg\"><path d=\"M0 0h3v3z\"/></svg>",
+      "guideMarkdown": "# Database Room guide"
     }
   ]
 }

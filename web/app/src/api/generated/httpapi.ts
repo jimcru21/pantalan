@@ -1201,6 +1201,9 @@ export interface TemplateReviewDatabase {
   node: string;
   engine: string;
   version: string;
+  username?: string;
+  databaseName?: string;
+  persistence?: boolean;
 }
 export interface TemplateReviewNode {
   id: string;

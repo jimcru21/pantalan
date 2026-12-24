@@ -84,7 +84,17 @@ function inputLabel(name: string) {
     .replaceAll("-", " ")
     .replace(/^[a-z]/, (letter) => letter.toUpperCase())
     .replace(/\bSmtp\b/i, "SMTP")
+    .replace(/\bUrl\b/i, "URL")
     .replace(/\bApp node\b/i, "App Node");
+}
+
+function databaseInternalName(name: string) {
+  // Go lowercases dotted capital I to a single ASCII i.
+  return name
+    .replaceAll("İ", "I")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");
 }
 
 function TemplateReviewDraft({
@@ -96,10 +106,15 @@ function TemplateReviewDraft({
 }) {
   const { identity, project, declaration } = review;
   const [values, setValues] = useState(() => initialDraft(review));
+  const databases = declaration.databases ?? [];
+  const nameFields = [
+    ...declaration.apps
+      .filter((app) => !app.displayName)
+      .map(({ name }) => ({ name, kind: "App" })),
+    ...databases.map(({ name }) => ({ name, kind: "Database" })),
+  ];
   const [names, setNames] = useState<DraftValues>(() =>
-    Object.fromEntries(
-      declaration.apps.filter((app) => !app.displayName).map(({ name }) => [name, name]),
-    ),
+    Object.fromEntries(nameFields.map(({ name }) => [name, name])),
   );
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const attempt = useRef<string>(null);
@@ -120,8 +135,8 @@ function TemplateReviewDraft({
   const advancedId = useId();
   const appNodes = review.app_nodes.map(({ id, name }) => ({ label: name, value: id }));
   const inputs = declaration.inputs.filter((input) => input.type !== "project");
-  const singleApp = declaration.apps.length === 1 ? declaration.apps[0] : undefined;
-  const nameFields = declaration.apps.filter((app) => !app.displayName);
+  const singleApp =
+    declaration.apps.length === 1 && databases.length === 0 ? declaration.apps[0] : undefined;
   const domains = declaration.apps.flatMap((app) =>
     (app.domains ?? []).map((domain) => ({ ...domain, app: app.name, node: app.node })),
   );
@@ -245,9 +260,11 @@ function TemplateReviewDraft({
           SHA-256 <code className="font-mono text-code">{identity.sha256}</code>
         </p>
         <p className="m-0 text-meta text-muted-foreground">
-          {canConfirm
-            ? "Confirm to create the resources below and queue each App’s first Deployment. Setup continues if you leave."
-            : "Review only. No resources are created."}
+          {!canConfirm
+            ? "Review only. No resources are created."
+            : databases.length > 0
+              ? "Setup creates these resources and waits for every Database to run before queuing any App’s first Deployment. Setup continues if you leave."
+              : "Confirm to create the resources below and queue each App’s first Deployment. Setup continues if you leave."}
         </p>
       </div>
       <section className="grid gap-2 rounded-md border p-3">
@@ -288,16 +305,42 @@ function TemplateReviewDraft({
               ) : null}
             </li>
           ))}
-          {declaration.databases?.map((database) => (
-            <li key={database.name}>
-              Database: <strong>{database.name}</strong> · {database.engine} {database.version}
+          {databases.map((database) => (
+            <li key={database.name} className="grid gap-1">
+              <div>
+                Database: <strong>{names[database.name] || database.name}</strong> ·{" "}
+                {database.engine} {database.version}
+              </div>
               <p className="m-0 text-meta text-muted-foreground">{placement(database.node)}</p>
+              <p className="m-0 text-meta text-muted-foreground">
+                Internal name:{" "}
+                <code className="font-mono text-code">
+                  {databaseInternalName(names[database.name] ?? database.name) || "Not set"}
+                </code>
+              </p>
+              {database.username && (
+                <p className="m-0 text-meta text-muted-foreground">
+                  User <code className="font-mono text-code">{database.username}</code> · Database{" "}
+                  <code className="font-mono text-code">{database.databaseName}</code>
+                </p>
+              )}
+              {database.persistence !== undefined && (
+                <p className="m-0 text-meta text-muted-foreground">
+                  Persistence {database.persistence ? "on" : "off"}
+                </p>
+              )}
             </li>
           ))}
         </ul>
       </section>
       <section className="grid gap-3">
         <h4 className="m-0 text-sm font-semibold">Template inputs</h4>
+        {canConfirm && databases.length > 0 && (
+          <p className="m-0 text-meta text-muted-foreground">
+            Use the Database’s Internal name shown above in any connection URL you enter. If you
+            change its name, update the URL too.
+          </p>
+        )}
         {!appNodes.length && (
           <FormAlert>
             No App Nodes can be reached. Connect a ready App Node before setting up this Template.
@@ -305,13 +348,13 @@ function TemplateReviewDraft({
         )}
         <div className="grid gap-3 sm:grid-cols-2">
           {canConfirm &&
-            nameFields.map(({ name: key }) => {
+            nameFields.map(({ name: key, kind }) => {
               const field = nameErrorField(key);
               const error = byField[field];
               return (
                 <Field
                   key={key}
-                  label={singleApp ? "App name" : `App name for ${key}`}
+                  label={singleApp ? "App name" : `${kind} name for ${key}`}
                   error={error}
                 >
                   {(control) => (
@@ -377,7 +420,11 @@ function TemplateReviewDraft({
             <Button
               type="submit"
               disabled={!appNodes.length || confirm.isPending}
-              data-agent-confirm="Creates the reviewed resources and queues each App’s first Deployment."
+              data-agent-confirm={
+                databases.length > 0
+                  ? "Creates the reviewed resources and queues first Deployments once the Databases are running."
+                  : "Creates the reviewed resources and queues each App’s first Deployment."
+              }
             >
               {confirm.isPending && <Spinner />}
               {confirm.isPending ? "Confirming…" : "Confirm Setup"}

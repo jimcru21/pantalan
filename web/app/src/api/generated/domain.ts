@@ -1444,6 +1444,7 @@ export interface TemplateSetup {
   identity: TemplateReviewIdentity;
   template_name: string;
   apps: TemplateSetupApp[];
+  databases?: TemplateSetupDatabase[];
   status: TemplateSetupStatus;
   blocker?: string;
   created_at: string /* RFC 3339 */;
@@ -1456,6 +1457,12 @@ export interface TemplateSetupApp {
   volumes: TemplateSetupVolume[];
   domain_hostnames?: string[];
   deployment_id?: string;
+}
+export interface TemplateSetupDatabase {
+  key: string;
+  name: string;
+  node_id: string;
+  id?: string;
 }
 export interface TemplateSetupVolume {
   path: string;

@@ -482,7 +482,7 @@ type Runtime interface {
 	// (EXPOSE), sorted; none is an empty list.
 	ExposedPorts(ctx context.Context, image string) ([]int, error)
 	// Running answers whether the container is running now: false once
-	// it has exited.
+	// it has exited, ErrNotFound if it does not exist.
 	Running(ctx context.Context, containerID string) (bool, error)
 	// Upstream returns the host:port the container's port is published on
 	// now. It changes when Docker restarts the container.
@@ -817,11 +817,12 @@ type TemplateSetupStore interface {
 	ListTemplateSetups(ctx context.Context, project string) ([]TemplateSetupRecord, error)
 	PendingTemplateSetups(context.Context) ([]TemplateSetupRecord, error)
 	UpdateTemplateSetup(context.Context, TemplateSetupRecord, domain.TemplateSetupStatus) error
-	CheckTemplateAppName(ctx context.Context, project, name string) error
+	CheckTemplateInternalName(ctx context.Context, project, name string) error
 	CheckTemplateHostname(ctx context.Context, hostname string) error
 	CreateTemplateDomain(ctx context.Context, project, setup, app string, d domain.Domain) error
-	// CreateTemplateApps writes the prepared Apps as a batch, or none if any conflicts.
-	CreateTemplateApps(context.Context, []TemplateSetupAppPlan) error
+	// CreateTemplateWorkloads writes the prepared Apps and Databases as a batch.
+	CreateTemplateWorkloads(context.Context, TemplateSetupRecord) error
+	ResumeFixedTemplateDatabases(context.Context) error
 }
 
 type CatalogStore interface {

@@ -223,10 +223,12 @@ and start the daily maintenance tick, and last start the Node sampler, the
 queue and the listeners.
 
 The Template Setup worker picks up pending Setups after Deployment recovery.
-Each Setup stores the resolved plan and reserves IDs for all Apps, Volumes
-and first Deployments before writing resources. Committed resources are found
-only by those IDs, never by name. The App names are claimed in one transaction
-and all resources are provisioned before the first Deployment admission.
+Each Setup stores the resolved plan and reserves IDs for all Apps, Databases,
+Volumes and first Deployments before writing resources. Committed resources
+are found only by those IDs, never by name. All Apps and Databases are written
+in one transaction, including claims on their shared Internal names. Every
+resource must be provisioned and every Database running before the first
+Deployment can be admitted.
 Checkpoints make the created resource links visible and distinguish a deleted
 resource from one not created yet. A full Deployment queue blocks the current
 admission without creating a queued row; earlier admissions stay intact.
@@ -371,13 +373,15 @@ shadcn/ui components style it, and Recharts draws the sparklines.
   Admin leaves the review.
 - **Template Setup.** Review offers confirmation only when Pantalan can apply
   the whole declaration. This version supports Image Apps, their Volumes and
-  Domains, internal HTTP readiness, and settings derived from HTTPS origins.
-  Apps can share an App Node input or use separate inputs. Templates with
-  other resource types or settings can still be reviewed.
+  Domains, internal HTTP readiness, Databases, and settings supplied as HTTPS
+  origins or declared secret inputs in Database Templates. Apps and Databases
+  can share an App Node input or use separate inputs. A v1 connection URL is
+  an explicit secret input: use the Database's Internal name shown in the
+  review, and update the URL if you correct its name.
   `PUT /api/v1/projects/{id}/template-setups/{setup}` confirms the review,
   taking its existing `identity`, the draft `inputs`, and optional `names`
-  keyed by declared App name for Apps without a declared name input. For one
-  App, `name` is also accepted instead of `names`. `setup` is a client-generated
+  keyed by declaration name for Databases and Apps without a declared name
+  input. For one App, `name` is also accepted instead of `names`. `setup` is a client-generated
   UUID; repeating it in that Project with the same identity returns the
   original Setup, including after a Catalog refresh. A stale new confirmation
   requires fresh review and has no side effects. Pending work continues
@@ -385,6 +389,9 @@ shadcn/ui components style it, and Recharts draws the sparklines.
   It accepts `certificate_authority` and the ordinary `replace_dns_record`
   choice. Confirmation checks and reserves hostnames before creating resources;
   the worker creates all Domains before it queues any first Deployment.
+  If a Database fails to start, repair it through its ordinary Database page
+  and resume the Setup. Pending Setups recover after restart, and a Setup
+  blocked on a Database that is now running can resume at startup.
   Public DNS and Certificates follow the normal Domain workflow and never
   gate internal Deployment health. The Setup page shows both separately.
   The Project’s **Template Setups** list and each Setup page show created

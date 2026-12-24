@@ -27,14 +27,15 @@ type TemplateDomainOptions struct {
 
 // TemplateSetup reports accepted work and the identities of resources it created.
 type TemplateSetup struct {
-	ID           string                 `json:"id"`
-	ProjectID    string                 `json:"project_id"`
-	Identity     TemplateReviewIdentity `json:"identity"`
-	TemplateName string                 `json:"template_name"`
-	Apps         []TemplateSetupApp     `json:"apps"`
-	Status       TemplateSetupStatus    `json:"status"`
-	Blocker      string                 `json:"blocker,omitempty"`
-	CreatedAt    time.Time              `json:"created_at"`
+	ID           string                  `json:"id"`
+	ProjectID    string                  `json:"project_id"`
+	Identity     TemplateReviewIdentity  `json:"identity"`
+	TemplateName string                  `json:"template_name"`
+	Apps         []TemplateSetupApp      `json:"apps"`
+	Databases    []TemplateSetupDatabase `json:"databases,omitempty"`
+	Status       TemplateSetupStatus     `json:"status"`
+	Blocker      string                  `json:"blocker,omitempty"`
+	CreatedAt    time.Time               `json:"created_at"`
 }
 
 type TemplateSetupApp struct {
@@ -45,6 +46,13 @@ type TemplateSetupApp struct {
 	Volumes         []TemplateSetupVolume `json:"volumes"`
 	DomainHostnames []string              `json:"domain_hostnames,omitempty"`
 	DeploymentID    string                `json:"deployment_id,omitempty"`
+}
+
+type TemplateSetupDatabase struct {
+	Key    string `json:"key"`
+	Name   string `json:"name"`
+	NodeID string `json:"node_id"`
+	ID     string `json:"id,omitempty"`
 }
 
 type TemplateSetupVolume struct {

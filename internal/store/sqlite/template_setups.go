@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"maps"
 
 	"github.com/pantalan/pantalan/internal/domain"
 	"github.com/pantalan/pantalan/internal/service"
@@ -33,7 +34,7 @@ func (s *Store) CreateTemplateSetup(ctx context.Context, setup service.TemplateS
 	})
 }
 
-const selectTemplateSetups = `SELECT project_id, id, accepted_at, status, blocker, step, plan FROM template_setups`
+const selectTemplateSetups = `SELECT project_id, id, accepted_at, status, blocker, database_blocker, step, plan FROM template_setups`
 
 func (s *Store) GetTemplateSetup(ctx context.Context, project, id string) (service.TemplateSetupRecord, error) {
 	setup, err := scanTemplateSetup(s.db.QueryRowContext(ctx, selectTemplateSetups+` WHERE project_id = ? AND id = ?`, project, id))
@@ -72,7 +73,7 @@ func scanTemplateSetup(row interface{ Scan(...any) error }) (service.TemplateSet
 	var setup service.TemplateSetupRecord
 	var acceptedAt string
 	var plan []byte
-	if err := row.Scan(&setup.ProjectID, &setup.ID, &acceptedAt, &setup.Status, &setup.Blocker, &setup.Step, &plan); err != nil {
+	if err := row.Scan(&setup.ProjectID, &setup.ID, &acceptedAt, &setup.Status, &setup.Blocker, &setup.DatabaseBlocker, &setup.Step, &plan); err != nil {
 		return setup, err
 	}
 	var err error
@@ -85,31 +86,86 @@ func scanTemplateSetup(row interface{ Scan(...any) error }) (service.TemplateSet
 }
 
 func (s *Store) UpdateTemplateSetup(ctx context.Context, setup service.TemplateSetupRecord, from domain.TemplateSetupStatus) error {
-	res, err := s.db.ExecContext(ctx, `UPDATE template_setups SET status = ?, blocker = ?, step = MAX(step, ?)
-		WHERE project_id = ? AND id = ? AND status = ?`, setup.Status, setup.Blocker, setup.Step, setup.ProjectID, setup.ID, from)
+	var plan []byte
+	if setup.Status == domain.TemplateSetupAbandoned && len(setup.Plan.Databases) != 0 {
+		var err error
+		plan, err = withoutTemplateCredentials(setup.Plan)
+		if err != nil {
+			return err
+		}
+	}
+	res, err := s.db.ExecContext(ctx, `UPDATE template_setups SET status = ?, blocker = ?, database_blocker = ?, step = MAX(step, ?), plan = COALESCE(?, plan)
+		WHERE project_id = ? AND id = ? AND status = ?`, setup.Status, setup.Blocker, setup.DatabaseBlocker, setup.Step, plan, setup.ProjectID, setup.ID, from)
 	if err != nil {
 		return err
 	}
 	return touchedRow(res, domain.ConflictingField("status", "The Template Setup is no longer in that state."))
 }
 
-func (s *Store) CheckTemplateAppName(ctx context.Context, project, name string) error {
+func (s *Store) CheckTemplateInternalName(ctx context.Context, project, name string) error {
 	return s.checkInternalName(ctx, project, domain.InternalName(name))
 }
 
-func (s *Store) CreateTemplateApps(ctx context.Context, apps []service.TemplateSetupAppPlan) error {
+func (s *Store) ResumeFixedTemplateDatabases(ctx context.Context) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE template_setups SET status = 'pending', blocker = '', database_blocker = ''
+		WHERE status = 'blocked' AND database_blocker <> '' AND EXISTS
+			(SELECT 1 FROM databases WHERE id = database_blocker AND project_id = template_setups.project_id AND state IN ('starting', 'running'))`)
+	return err
+}
+
+func (s *Store) CreateTemplateWorkloads(ctx context.Context, setup service.TemplateSetupRecord) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	for _, a := range apps {
+	for _, a := range setup.Plan.Apps {
 		app := a.App
-		app.Env = a.DomainEnv
+		switch {
+		case len(a.DomainEnv) == 0:
+			app.Env = a.DatabaseEnv
+		case len(a.DatabaseEnv) == 0:
+			app.Env = a.DomainEnv
+		default:
+			app.Env = maps.Clone(a.DomainEnv)
+			maps.Copy(app.Env, a.DatabaseEnv)
+		}
 		if err := insertApp(ctx, tx, app); err != nil {
 			_ = tx.Rollback() // Release the writer before querying the conflicting name.
 			return s.appCreateError(ctx, a.App, err)
 		}
 	}
+	for _, d := range setup.Plan.Databases {
+		db := d.Database
+		db.Password, db.RootPassword, db.FirstStartPending = d.Password, d.RootPassword, true
+		if err := insertDatabase(ctx, tx, db); err != nil {
+			_ = tx.Rollback()
+			return s.databaseCreateError(ctx, db, err)
+		}
+	}
+	if len(setup.Plan.Databases) != 0 {
+		plan, err := withoutTemplateCredentials(setup.Plan)
+		if err != nil {
+			return err
+		}
+		res, err := tx.ExecContext(ctx, `UPDATE template_setups SET step = ?, plan = ?
+			WHERE project_id = ? AND id = ? AND status = 'pending' AND step = 0`, setup.Step, plan, setup.ProjectID, setup.ID)
+		if err != nil {
+			return err
+		}
+		if err := touchedRow(res, domain.ErrConflict); err != nil {
+			return err
+		}
+	}
 	return tx.Commit()
+}
+
+func withoutTemplateCredentials(plan service.TemplateSetupPlan) ([]byte, error) {
+	for i := range plan.Apps {
+		plan.Apps[i].DatabaseEnv = nil
+	}
+	for i := range plan.Databases {
+		plan.Databases[i].Password, plan.Databases[i].RootPassword = "", ""
+	}
+	return json.Marshal(plan)
 }
