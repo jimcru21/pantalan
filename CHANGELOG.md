@@ -7,6 +7,20 @@ a minor release may break the API.
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-24
+
+### Added
+
+- **Project → Add → Templates** lets you browse the official Catalog
+  and read Template guides without deploying anything. Admins can
+  refresh the Catalog from the Dashboard. If a refresh fails, Pantalan
+  keeps the last verified Catalog, if one is available.
+
+### Upgrading from 0.18.0
+
+- Take a backup before upgrading. This release adds a SQLite migration;
+  downgrading to 0.18.0 requires restoring a pre-upgrade backup.
+
 ## [0.18.0] - 2026-12-24
 
 ### Upgrading from 0.17.1
@@ -961,7 +975,8 @@ Admin account and HTTPS Dashboard, Apps built from git and deployed with
 zero downtime through the API, push to deploy from GitHub, and the Node's
 health in the Dashboard.
 
-[Unreleased]: https://github.com/jimcru21/pantalan/compare/v0.18.0...HEAD
+[Unreleased]: https://github.com/jimcru21/pantalan/compare/v0.19.0...HEAD
+[0.19.0]: https://github.com/jimcru21/pantalan/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/jimcru21/pantalan/compare/v0.17.1...v0.18.0
 [0.17.1]: https://github.com/jimcru21/pantalan/compare/v0.17.0...v0.17.1
 [0.17.0]: https://github.com/jimcru21/pantalan/compare/v0.16.0...v0.17.0
