@@ -7,6 +7,26 @@ a minor release may break the API.
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-24
+
+### Upgrading from 0.17.1
+
+- Before upgrading, enable Cloudflare proxying for any DNS records you
+  manage manually for Domains using Cloudflare Origin CA. Direct requests
+  to these Domains now return 403, even for redirects.
+
+### Added
+
+- **App → Logs → HTTP Access Log** shows recent proxy requests on the
+  Serving App Node. Filter by text or response status. Capture is off by
+  default and keeps requests only in memory. Paths can contain secrets
+  even though query strings are omitted.
+
+### Changed
+
+- **App Log** shows recorded timestamps, wraps long messages and lets
+  you filter by literal text.
+
 ## [0.17.1] - 2026-12-23
 
 ### Changed
@@ -941,7 +961,8 @@ Admin account and HTTPS Dashboard, Apps built from git and deployed with
 zero downtime through the API, push to deploy from GitHub, and the Node's
 health in the Dashboard.
 
-[Unreleased]: https://github.com/jimcru21/pantalan/compare/v0.17.1...HEAD
+[Unreleased]: https://github.com/jimcru21/pantalan/compare/v0.18.0...HEAD
+[0.18.0]: https://github.com/jimcru21/pantalan/compare/v0.17.1...v0.18.0
 [0.17.1]: https://github.com/jimcru21/pantalan/compare/v0.17.0...v0.17.1
 [0.17.0]: https://github.com/jimcru21/pantalan/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/jimcru21/pantalan/compare/v0.15.0...v0.16.0
