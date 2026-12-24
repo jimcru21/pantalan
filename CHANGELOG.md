@@ -7,6 +7,13 @@ a minor release may break the API.
 
 ## [Unreleased]
 
+## [0.19.1] - 2026-12-24
+
+### Fixed
+
+- **Templates → Refresh** can now load the official Catalog when GitHub
+  signs its release with the newer attestation format.
+
 ## [0.19.0] - 2026-12-24
 
 ### Added
@@ -975,7 +982,8 @@ Admin account and HTTPS Dashboard, Apps built from git and deployed with
 zero downtime through the API, push to deploy from GitHub, and the Node's
 health in the Dashboard.
 
-[Unreleased]: https://github.com/jimcru21/pantalan/compare/v0.19.0...HEAD
+[Unreleased]: https://github.com/jimcru21/pantalan/compare/v0.19.1...HEAD
+[0.19.1]: https://github.com/jimcru21/pantalan/compare/v0.19.0...v0.19.1
 [0.19.0]: https://github.com/jimcru21/pantalan/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/jimcru21/pantalan/compare/v0.17.1...v0.18.0
 [0.17.1]: https://github.com/jimcru21/pantalan/compare/v0.17.0...v0.17.1

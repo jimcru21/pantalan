@@ -28,7 +28,6 @@ const (
 	catalogRepository = "jimcru21/pantalan-templates"
 	catalogAPI        = "https://api.github.com/repos/" + catalogRepository
 	catalogAsset      = "catalog.json"
-	releasePredicate  = "https://in-toto.io/attestation/release/v0.1"
 	releaseIdentity   = "https://dotcom.releases.github.com"
 	githubTUFMirror   = "https://tuf-repo.github.com"
 	maxGitHubResponse = 2 << 20
@@ -242,7 +241,12 @@ func verifyCatalogBundle(verifier *verify.Verifier, b *bundle.Bundle, algorithm 
 		return false
 	}
 	statement := result.Statement
-	if statement.GetPredicateType() != releasePredicate || statement.GetPredicate().GetFields()["repository"].GetStringValue() != catalogRepository || statement.GetPredicate().GetFields()["tag"].GetStringValue() != tag {
+	switch statement.GetPredicateType() {
+	case "https://in-toto.io/attestation/release/v0.1", "https://in-toto.io/attestation/release/v0.2":
+	default:
+		return false
+	}
+	if statement.GetPredicate().GetFields()["repository"].GetStringValue() != catalogRepository || statement.GetPredicate().GetFields()["tag"].GetStringValue() != tag {
 		return false
 	}
 	for _, subject := range statement.GetSubject() {
