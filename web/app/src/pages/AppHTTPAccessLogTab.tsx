@@ -20,12 +20,27 @@ export function AppHTTPAccessLogTab() {
   const client = useQueryClient();
   const note = useId();
   const capture = useMutation({
-    mutationFn: (enabled: boolean) => request(path, { method: "PUT", json: { enabled } }),
+    mutationFn: (enabled: boolean) =>
+      request<{ confirmed: false } | undefined>(path, { method: "PUT", json: { enabled } }),
     onMutate: () => client.cancelQueries({ queryKey }),
-    onSuccess: (_, enabled) => {
+    onSuccess: (pending, enabled) => {
       client.setQueryData<HTTPAccessLog>(
         queryKey,
-        (previous) => previous && { ...previous, enabled, entries: [], generation: undefined },
+        (previous) =>
+          previous && {
+            ...previous,
+            available: pending === undefined,
+            enabled,
+            entries: [],
+            generation: undefined,
+          },
+      );
+    },
+    onError: () => {
+      client.setQueryData<HTTPAccessLog>(
+        queryKey,
+        (previous) =>
+          previous && { ...previous, available: false, entries: [], generation: undefined },
       );
     },
     onSettled: () => {
@@ -59,6 +74,11 @@ export function AppHTTPAccessLogTab() {
                 </p>
               </>
             )}
+            {data.available === false && !isError && (
+              <p className="m-0 text-meta text-muted-foreground">
+                The serving Node has not confirmed the capture state or purge.
+              </p>
+            )}
           </div>
           {data.available && !isError && (
             <Button
@@ -85,7 +105,7 @@ export function AppHTTPAccessLogTab() {
         <div className="px-4 py-3">
           <Loading what="the HTTP Access Log" />
         </div>
-      ) : data.enabled ? (
+      ) : data.enabled && !capture.isPending ? (
         <HTTPAccessRows key={data.generation} entries={data.entries} />
       ) : null}
     </Panel>

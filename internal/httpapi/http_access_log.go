@@ -1,11 +1,9 @@
 package httpapi
 
 import (
-	"errors"
 	"net/http"
 
 	"github.com/pantalan/pantalan/internal/domain"
-	"github.com/pantalan/pantalan/internal/service"
 )
 
 type HTTPAccessLog struct {
@@ -48,12 +46,13 @@ func (h *handler) putHTTPAccessLog(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, domain.InvalidField("enabled", "enabled is required"))
 		return
 	}
-	if err := h.deps.Serving.SetHTTPAccessCapture(r.Context(), r.PathValue("id"), *change.Enabled); err != nil {
-		if errors.Is(err, service.ErrHTTPAccessLogUnavailable) {
-			h.writeJSON(w, http.StatusServiceUnavailable, ErrorResponse{Error: err.Error()})
-		} else {
-			h.writeError(w, err)
-		}
+	confirmed, err := h.deps.Serving.SetHTTPAccessCapture(r.Context(), r.PathValue("id"), *change.Enabled)
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	if !confirmed {
+		h.writeJSON(w, http.StatusAccepted, map[string]bool{"confirmed": false})
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)

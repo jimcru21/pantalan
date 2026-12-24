@@ -10,50 +10,110 @@ import (
 var ErrHTTPAccessLogUnavailable = errors.New("HTTP Access Log is unavailable on the serving Node")
 
 type HTTPAccessLogSnapshot struct {
+	// Current means the recorder matches the requested capture session.
+	Current bool
 	// Generation changes on enablement and proxy restart, invalidating a paused copy.
 	Generation string
 	Entries    []domain.HTTPAccessEntry
 }
 
-// HTTPAccessLogs is the proxy's in-memory recorder. The installation Node
-// supports it; this slice does not enable capture on an added Node.
+// HTTPAccessLogs is the proxy's in-memory recorder. A session change discards
+// old rows; reading with the wrong session never returns them.
 type HTTPAccessLogs interface {
-	ReadHTTPAccessLog(app string) HTTPAccessLogSnapshot
-	SetHTTPAccessApps(enabled map[string]bool)
+	ReadHTTPAccessLog(app, session string) HTTPAccessLogSnapshot
+	SetHTTPAccessApps(sessions map[string]string)
 }
 
-func (n localNode) HTTPAccessLogs() (HTTPAccessLogs, error) {
+func (n localNode) ReadHTTPAccessLog(_ context.Context, app, session string) (HTTPAccessLogSnapshot, error) {
 	if logs, ok := n.router.(HTTPAccessLogs); ok {
-		return logs, nil
+		return logs.ReadHTTPAccessLog(app, session), nil
 	}
-	return nil, ErrHTTPAccessLogUnavailable
+	return HTTPAccessLogSnapshot{}, ErrHTTPAccessLogUnavailable
 }
 
-func (n linkNode) HTTPAccessLogs() (HTTPAccessLogs, error) {
-	return nil, ErrHTTPAccessLogUnavailable
-}
-
-// syncLocalHTTPAccessLogs keeps history for the same App even when its routes
-// change. The caller holds changing, just as when handing over the routes.
-func (s *Serving) syncLocalHTTPAccessLogs(ctx context.Context) {
-	logs, err := s.deps.AppNodes.adapter(domain.FirstNodeID).HTTPAccessLogs()
-	if err != nil {
-		return
+func (n localNode) SyncHTTPAccessApps(_ context.Context, sessions map[string]string) error {
+	if logs, ok := n.router.(HTTPAccessLogs); ok {
+		logs.SetHTTPAccessApps(sessions)
+		return nil
 	}
-	s.syncHTTPAccessApps(ctx, domain.FirstNodeID, logs)
+	return ErrHTTPAccessLogUnavailable
 }
 
-func (s *Serving) syncHTTPAccessApps(ctx context.Context, node string, logs HTTPAccessLogs) {
-	var enabled map[string]bool
-	for id, app := range s.apps {
-		if app.HTTPAccessCapture && s.Node(ctx, app) == node {
-			if enabled == nil {
-				enabled = make(map[string]bool)
-			}
-			enabled[id] = true
+type httpAccessLink interface {
+	ReadHTTPAccessLog(context.Context, string, string) (HTTPAccessLogSnapshot, error)
+	SyncHTTPAccessApps(context.Context, map[string]string) error
+}
+
+func (n linkNode) ReadHTTPAccessLog(ctx context.Context, app, session string) (snapshot HTTPAccessLogSnapshot, err error) {
+	err = n.short(ctx, func(ctx context.Context, link NodeLink) error {
+		logs, ok := link.(httpAccessLink)
+		if !ok {
+			return ErrHTTPAccessLogUnavailable
+		}
+		snapshot, err = logs.ReadHTTPAccessLog(ctx, app, session)
+		return err
+	})
+	return
+}
+
+func (n linkNode) SyncHTTPAccessApps(ctx context.Context, sessions map[string]string) error {
+	return n.short(ctx, func(ctx context.Context, link NodeLink) error {
+		logs, ok := link.(httpAccessLink)
+		if !ok {
+			return ErrHTTPAccessLogUnavailable
+		}
+		return logs.SyncHTTPAccessApps(ctx, sessions)
+	})
+}
+
+type httpCaptureSession struct{ node, id string }
+
+// The first Node also restores capture for Apps without a live Deployment.
+// Added Nodes reconcile every assigned App when they connect.
+func (s *Serving) restoreHTTPAccess(ctx context.Context, apps []domain.App) {
+	s.changing.Lock()
+	defer s.changing.Unlock()
+	for _, app := range apps {
+		if app.HTTPAccessCapture {
+			s.apps[app.ID] = app
 		}
 	}
-	logs.SetHTTPAccessApps(enabled)
+	node := domain.FirstNodeID
+	_ = s.syncHTTPAccessApps(ctx, node, s.deps.AppNodes.adapter(node))
+}
+
+// Only the preference is persisted. Keep a session across Deployments on one
+// Node, never across moves, toggle cycles, or controller restarts.
+func (s *Serving) captureSession(app domain.App, node string) string {
+	if !app.HTTPAccessCapture {
+		return ""
+	}
+	session := s.httpCapture[app.ID]
+	if session.node != node {
+		session = httpCaptureSession{node, domain.NewID()}
+		s.httpCapture[app.ID] = session
+	}
+	return session.id
+}
+
+// The caller holds changing, just as when handing over the routes.
+func (s *Serving) syncHTTPAccessApps(ctx context.Context, node string, target AppNode) error {
+	var sessions map[string]string
+	for id, app := range s.apps {
+		if app.HTTPAccessCapture && s.Node(ctx, app) == node {
+			if sessions == nil {
+				sessions = make(map[string]string)
+			}
+			sessions[id] = s.captureSession(app, node)
+		}
+	}
+	err := target.SyncHTTPAccessApps(ctx, sessions)
+	if err != nil && !errors.Is(err, ErrHTTPAccessLogUnavailable) {
+		s.pendingCapture[node] = true
+	} else {
+		delete(s.pendingCapture, node)
+	}
+	return err
 }
 
 func (s *Serving) HTTPAccessLog(ctx context.Context, id string) (node string, available, enabled bool, snapshot HTTPAccessLogSnapshot, err error) {
@@ -64,38 +124,32 @@ func (s *Serving) HTTPAccessLog(ctx context.Context, id string) (node string, av
 		return "", false, false, snapshot, err
 	}
 	node = s.Node(ctx, app)
-	logs, err := s.deps.AppNodes.adapter(node).HTTPAccessLogs()
-	if errors.Is(err, ErrHTTPAccessLogUnavailable) {
-		return node, false, false, snapshot, nil
-	}
-	if err != nil {
-		return node, false, false, snapshot, err
-	}
-	if app.HTTPAccessCapture {
-		snapshot = logs.ReadHTTPAccessLog(id)
+	target := s.deps.AppNodes.adapter(node)
+	snapshot, err = target.ReadHTTPAccessLog(ctx, id, s.captureSession(app, node))
+	if err != nil || !snapshot.Current {
+		return node, false, app.HTTPAccessCapture, HTTPAccessLogSnapshot{}, nil
 	}
 	return node, true, app.HTTPAccessCapture, snapshot, nil
 }
 
-func (s *Serving) SetHTTPAccessCapture(ctx context.Context, id string, enabled bool) error {
+// SetHTTPAccessCapture saves the preference even if the serving Node cannot
+// confirm it yet. Reached and the retry loop apply the latest saved policy.
+func (s *Serving) SetHTTPAccessCapture(ctx context.Context, id string, enabled bool) (confirmed bool, err error) {
 	s.changing.Lock()
 	defer s.changing.Unlock()
 	app, err := s.deps.Apps.GetApp(ctx, id)
 	if err != nil {
-		return err
+		return false, err
 	}
 	node := s.Node(ctx, app)
-	logs, err := s.deps.AppNodes.adapter(node).HTTPAccessLogs()
-	if err != nil {
-		return err
-	}
+	target := s.deps.AppNodes.adapter(node)
 	if app.HTTPAccessCapture != enabled {
 		if err := s.deps.Apps.SetHTTPAccessCapture(ctx, id, enabled); err != nil {
-			return err
+			return false, err
 		}
+		delete(s.httpCapture, id)
 	}
 	app.HTTPAccessCapture = enabled
 	s.apps[id] = app
-	s.syncHTTPAccessApps(ctx, node, logs)
-	return nil
+	return s.syncHTTPAccessApps(context.WithoutCancel(ctx), node, target) == nil, nil
 }

@@ -60,12 +60,10 @@ func (s *Serving) readApps(ctx context.Context, changed ...domain.App) {
 // the Apps as last read (readApps). One whose Node agent isn't connected
 // gets it when it connects (Reached). The caller holds changing.
 func (s *Serving) handOver(ctx context.Context, node string) {
-	if domain.IsFirstNode(node) {
-		s.syncLocalHTTPAccessLogs(ctx)
-	}
 	n, err := s.deps.AppNodes.Reach(node)
 	if err != nil {
 		delete(s.pendingRoutes, node) // Reached sends the current table on reconnect
+		delete(s.pendingCapture, node)
 		return
 	}
 	// As in readApps, ctx may have ended.
@@ -110,10 +108,11 @@ func (s *Serving) handOver(ctx context.Context, node string) {
 	} else {
 		delete(s.pendingRoutes, node)
 	}
+	_ = s.syncHTTPAccessApps(context.WithoutCancel(ctx), node, n)
 }
 
-// RunRouteRetries resends the current table to connected Nodes that did not
-// acknowledge a handover. Never retry a captured table over a newer one.
+// RunRouteRetries resends routes and capture policy to connected Nodes that
+// did not acknowledge them. Rebuild both from current state on every attempt.
 func (s *Serving) RunRouteRetries(ctx context.Context) {
 	ticks := time.NewTicker(5 * time.Second)
 	defer ticks.Stop()
@@ -124,9 +123,14 @@ func (s *Serving) RunRouteRetries(ctx context.Context) {
 		case <-ticks.C:
 		}
 		s.changing.Lock()
-		nodes := make([]string, 0, len(s.pendingRoutes))
+		nodes := make([]string, 0, len(s.pendingRoutes)+len(s.pendingCapture))
 		for node := range s.pendingRoutes {
 			nodes = append(nodes, node)
+		}
+		for node := range s.pendingCapture {
+			if !s.pendingRoutes[node] {
+				nodes = append(nodes, node)
+			}
 		}
 		s.changing.Unlock()
 		for _, node := range nodes {
@@ -136,6 +140,12 @@ func (s *Serving) RunRouteRetries(ctx context.Context) {
 			s.changing.Lock()
 			if s.pendingRoutes[node] {
 				s.handOver(ctx, node)
+			} else if s.pendingCapture[node] {
+				if target, err := s.deps.AppNodes.Reach(node); err == nil {
+					_ = s.syncHTTPAccessApps(ctx, node, target)
+				} else {
+					delete(s.pendingCapture, node) // Reached will sync on reconnect.
+				}
 			}
 			s.changing.Unlock()
 		}

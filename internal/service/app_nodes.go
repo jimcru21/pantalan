@@ -49,7 +49,10 @@ type AppNode interface {
 	StreamProject(ctx context.Context, project, container string, port int) (io.ReadWriteCloser, error)
 	// TakeTraffic takes the Traffic its proxy counted (TrafficCounter).
 	TakeTraffic(ctx context.Context) (map[string]Traffic, error)
-	HTTPAccessLogs() (HTTPAccessLogs, error)
+	// ReadHTTPAccessLog reads only the given capture session ("" checks that capture is off).
+	ReadHTTPAccessLog(ctx context.Context, app, session string) (HTTPAccessLogSnapshot, error)
+	// SyncHTTPAccessApps replaces capture membership, purging absent or replaced sessions.
+	SyncHTTPAccessApps(ctx context.Context, sessions map[string]string) error
 	// PublicIP is its Public IP, "" while it is unknown; ask it through
 	// AppNodes.PublicIP.
 	PublicIP(ctx context.Context) string

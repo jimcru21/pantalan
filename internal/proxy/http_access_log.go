@@ -26,6 +26,7 @@ type accessLogs struct {
 }
 
 type appAccessLog struct {
+	session    string
 	generation string
 	active     bool
 	rows       list.List
@@ -37,15 +38,15 @@ type accessRow struct {
 	inApp *list.Element
 }
 
-// SetHTTPAccessApps preserves enabled Apps' log generation across route changes.
-func (p *Proxy) SetHTTPAccessApps(enabled map[string]bool) {
+// SetHTTPAccessApps preserves each unchanged capture session across route changes.
+func (p *Proxy) SetHTTPAccessApps(sessions map[string]string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	logs := &p.access
 	logs.mu.Lock()
 	defer logs.mu.Unlock()
 	for id, app := range logs.apps {
-		if enabled[id] {
+		if sessions[id] == app.session {
 			continue
 		}
 		app.active = false // an in-flight response must not enter this or a later generation
@@ -54,30 +55,33 @@ func (p *Proxy) SetHTTPAccessApps(enabled map[string]bool) {
 		}
 		delete(logs.apps, id)
 	}
-	for id := range enabled {
-		if logs.apps[id] != nil {
+	for id, session := range sessions {
+		if session == "" || logs.apps[id] != nil {
 			continue
 		}
 		if logs.apps == nil {
 			logs.apps = make(map[string]*appAccessLog)
 		}
-		logs.apps[id] = &appAccessLog{generation: domain.NewID(), active: true}
+		logs.apps[id] = &appAccessLog{session: session, generation: domain.NewID(), active: true}
 	}
 }
 
-func (p *Proxy) ReadHTTPAccessLog(id string) service.HTTPAccessLogSnapshot {
+func (p *Proxy) ReadHTTPAccessLog(id, session string) service.HTTPAccessLogSnapshot {
 	logs := &p.access
 	logs.mu.Lock()
 	defer logs.mu.Unlock()
 	app := logs.apps[id]
 	if app == nil {
+		return service.HTTPAccessLogSnapshot{Current: session == ""}
+	}
+	if app.session != session {
 		return service.HTTPAccessLogSnapshot{}
 	}
 	entries := make([]domain.HTTPAccessEntry, 0, app.rows.Len())
 	for row := app.rows.Front(); row != nil; row = row.Next() {
 		entries = append(entries, row.Value.(*list.Element).Value.(*accessRow).entry)
 	}
-	return service.HTTPAccessLogSnapshot{Generation: app.generation, Entries: entries}
+	return service.HTTPAccessLogSnapshot{Current: true, Generation: app.generation, Entries: entries}
 }
 
 func (logs *accessLogs) record(app *appAccessLog, r *http.Request, host string, start time.Time, status int) {

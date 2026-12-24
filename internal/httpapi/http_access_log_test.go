@@ -13,14 +13,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pantalan/pantalan/internal/domain"
 	"github.com/pantalan/pantalan/internal/proxy"
 )
 
 type accessLogResponse struct {
-	Available bool   `json:"available"`
-	Enabled   bool   `json:"enabled"`
-	NodeName  string `json:"node_name"`
-	Entries   []struct {
+	Available  bool   `json:"available"`
+	Enabled    bool   `json:"enabled"`
+	NodeName   string `json:"node_name"`
+	Generation string `json:"generation"`
+	Entries    []struct {
 		At              time.Time `json:"at"`
 		Method          string    `json:"method"`
 		Domain          string    `json:"domain"`
@@ -279,7 +281,17 @@ func TestHTTPAccessLogEvictsAndOnlyPreferenceSurvivesRestart(t *testing.T) {
 	}
 }
 
-func TestHTTPAccessLogIsUnavailableOnAnAddedServingNode(t *testing.T) {
+func TestHTTPAccessLogRestoresAnUndeployedAppsPreference(t *testing.T) {
+	s := newSeam(t, withProxy())
+	app := s.createApp("not-deployed")
+	setAccessCapture(s, app, true)
+	s.restart()
+	if res := readAccessLog(s, app); !res.Available || !res.Enabled || len(res.Entries) != 0 {
+		t.Fatalf("restart lost the empty capture on the assigned Node: %+v", res)
+	}
+}
+
+func TestHTTPAccessLogFollowsOnlyTheServingNode(t *testing.T) {
 	s := newSeam(t, withProxy())
 	backend := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	t.Cleanup(backend.Close)
@@ -293,19 +305,136 @@ func TestHTTPAccessLogIsUnavailableOnAnAddedServingNode(t *testing.T) {
 	if res := s.moveNode(app, node); res.status != http.StatusAccepted {
 		t.Fatalf("request move: %d %s", res.status, res.body)
 	}
-	if got := s.throughProxy(host); got != http.StatusOK {
-		t.Fatalf("original proxy during move: %d", got)
+	rec := httptest.NewRecorder()
+	s.proxy.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://"+host+"/only-on-source", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("original proxy during move: %d", rec.Code)
 	}
-	if res := readAccessLog(s, app); !res.Available || !res.Enabled || res.NodeName != "node" || len(res.Entries) != 1 {
-		t.Fatalf("moved before cutover: %+v", res)
+	original := readAccessLog(s, app)
+	if !original.Available || !original.Enabled || original.NodeName != "node" || len(original.Entries) != 1 {
+		t.Fatalf("moved before cutover: %+v", original)
+	}
+
+	s.builder.fail("candidate build failed")
+	s.runQueued()
+	if failed := readAccessLog(s, app); !failed.Available || failed.NodeName != "node" ||
+		failed.Generation != original.Generation || len(failed.Entries) != 1 {
+		t.Fatalf("failed move lost the source log: %+v", failed)
+	}
+	s.builder.fail("")
+	if res := s.moveNode(app, node); res.status != http.StatusAccepted {
+		t.Fatalf("retry move: %d %s", res.status, res.body)
 	}
 	s.runQueued()
-	agent.waitServes(host, http.StatusOK)
-	if res := readAccessLog(s, app); res.Available || res.Enabled || res.NodeName != "added-log-node" || len(res.Entries) != 0 {
-		t.Fatalf("added Node: %+v", res)
+	if got := agent.request(host); got.status != http.StatusOK {
+		t.Fatalf("destination proxy: %+v", got)
 	}
-	if res := s.do(http.MethodPut, accessLogPath(app), `{"enabled":true}`, withToken(adminToken)); res.status != http.StatusServiceUnavailable {
-		t.Fatalf("enabled on added Node: %d %s", res.status, res.body)
+	moved := readAccessLog(s, app)
+	if !moved.Available || !moved.Enabled || moved.NodeName != "added-log-node" || moved.Generation == original.Generation ||
+		len(moved.Entries) != 1 || moved.Entries[0].Path != "/" || moved.Entries[0].Domain != host || moved.Entries[0].Status != http.StatusOK {
+		t.Fatalf("destination mixed in source history or missed its first request: %+v", moved)
+	}
+	if got := s.throughProxy(host); got != http.StatusNotFound {
+		t.Fatalf("first proxy after cutover: %d", got)
+	}
+
+	if res := s.moveNode(app, domain.FirstNodeID); res.status != http.StatusAccepted {
+		t.Fatalf("move back: %d %s", res.status, res.body)
+	}
+	s.runQueued()
+	if got := s.throughProxy(host); got != http.StatusOK {
+		t.Fatalf("first proxy after moving back: %d", got)
+	}
+	if got := agent.request(host); got.status != http.StatusNotFound {
+		t.Fatalf("added proxy after moving back: %+v", got)
+	}
+	if returned := readAccessLog(s, app); !returned.Available || !returned.Enabled || returned.NodeName != "node" ||
+		returned.Generation == original.Generation || len(returned.Entries) != 1 || returned.Entries[0].Path != "/" {
+		t.Fatalf("move back restored previously served rows: %+v", returned)
+	}
+}
+
+func TestHTTPAccessLogPurgesAfterAnUnconfirmedDisableOnAnAddedNode(t *testing.T) {
+	s := newSeam(t)
+	const host = "remote-log.example.test"
+	app, node, agent := s.liveOnAppNode("remote-log")
+	send := func(target string) {
+		t.Helper()
+		if got := agent.requestAt(host, target, "192.0.2.77:1234"); got.status != http.StatusOK {
+			t.Fatalf("added App Node %s: %+v", target, got)
+		}
+	}
+	for _, method := range []string{http.MethodGet, http.MethodPut} {
+		if res := s.do(method, accessLogPath(app), `{"enabled":true}`); res.status != http.StatusUnauthorized {
+			t.Fatalf("unauthenticated %s: %d", method, res.status)
+		}
+	}
+	send("/before-enable")
+	if log := readAccessLog(s, app); !log.Available || log.Enabled || len(log.Entries) != 0 {
+		t.Fatalf("linked capture was not initially off: %+v", log)
+	}
+	setAccessCapture(s, app, true)
+	send("/first%3Cb%3E?secret=hidden")
+	first := readAccessLog(s, app)
+	if !first.Available || !first.Enabled || len(first.Entries) != 1 || first.Entries[0].Path != "/first<b>" {
+		t.Fatalf("linked log did not contain just the sanitized request: %+v", first)
+	}
+
+	s.deployNow(app, "v2")
+	send("/after-redeploy")
+	redeployed := readAccessLog(s, app)
+	if redeployed.Generation != first.Generation || len(redeployed.Entries) != 2 || redeployed.Entries[1].Path != "/after-redeploy" {
+		t.Fatalf("same-Node redeploy lost history: %+v", redeployed)
+	}
+	for i := range 201 {
+		send(fmt.Sprintf("/bounded-%03d", i))
+	}
+	if bounded := readAccessLog(s, app); len(bounded.Entries) != 200 || bounded.Entries[0].Path != "/bounded-001" {
+		t.Fatalf("linked proxy did not evict the oldest rows (got %d)", len(bounded.Entries))
+	}
+	s.usageMinute()
+	points := s.usage("/api/v1/apps/"+app+"/usage", "1h").Buckets
+	if latest := points[len(points)-1]; val(latest.Requests) != 204 || val(latest.Errors) != 0 {
+		t.Fatalf("Traffic no longer counted the requests through the linked proxy: %+v", latest)
+	}
+
+	agent.cut()
+	s.nodeInList(node, `{"status":{"level":"unreachable","reasons":["Its Node agent isn't connected"]}}`)
+	if lost := readAccessLog(s, app); lost.Available || !lost.Enabled || lost.NodeName != "node-b" || len(lost.Entries) != 0 {
+		t.Fatalf("unreachable Node presented stale output or lost the preference: %+v", lost)
+	}
+	if res := s.do(http.MethodPut, accessLogPath(app), `{"enabled":false}`, withToken(adminToken)); res.status != http.StatusAccepted {
+		t.Fatalf("unconfirmed disable: %d %s", res.status, res.body)
+	}
+	send("/while-disconnected")
+	if lost := readAccessLog(s, app); lost.Available || lost.Enabled || len(lost.Entries) != 0 {
+		t.Fatalf("disable preference not saved or purge reported before confirmation: %+v", lost)
+	}
+
+	s.restart() // The previous proxy process still has its buffer.
+	s.reconnected(node, agent)
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		disabled := readAccessLog(s, app)
+		if disabled.Available && !disabled.Enabled && len(disabled.Entries) == 0 {
+			break
+		}
+		if !time.Now().Before(deadline) {
+			t.Fatalf("recovery did not confirm purge: %+v", disabled)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	send("/while-disabled")
+	setAccessCapture(s, app, true)
+	send("/after-re-enable")
+	resumed := readAccessLog(s, app)
+	if !resumed.Available || !resumed.Enabled || resumed.Generation == first.Generation ||
+		len(resumed.Entries) != 1 || resumed.Entries[0].Path != "/after-re-enable" {
+		t.Fatalf("re-enable restored old rows or missed the new one: %+v", resumed)
+	}
+	setAccessCapture(s, app, false)
+	if disabled := readAccessLog(s, app); !disabled.Available || disabled.Enabled || len(disabled.Entries) != 0 {
+		t.Fatalf("connected Node did not confirm disable and purge: %+v", disabled)
 	}
 }
 

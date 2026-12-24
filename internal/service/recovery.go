@@ -67,6 +67,7 @@ func (d *Deployer) Recover(ctx context.Context) error {
 			return err
 		}
 	}
+	d.deps.Serving.restoreHTTPAccess(ctx, apps)
 	return nil
 }
 

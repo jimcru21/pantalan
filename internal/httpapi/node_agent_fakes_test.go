@@ -101,11 +101,15 @@ func (fa *fakeNodeAgent) request(host string) proxied {
 }
 
 func (fa *fakeNodeAgent) requestFrom(host, addr string) proxied {
+	return fa.requestAt(host, "/", addr)
+}
+
+func (fa *fakeNodeAgent) requestAt(host, target, addr string) proxied {
 	fa.mu.Lock()
 	p := fa.proxy
 	fa.mu.Unlock()
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "http://"+host+"/", nil)
+	req := httptest.NewRequest(http.MethodGet, "http://"+host+target, nil)
 	req.RemoteAddr = addr
 	p.ServeHTTP(rec, req)
 	return proxied{status: rec.Code, location: rec.Header().Get("Location"), body: rec.Body.String(), retryAfter: rec.Header().Get("Retry-After")}

@@ -82,11 +82,13 @@ type Agent struct {
 	NoHTTPS      error
 	Log          *slog.Logger
 
-	mu       sync.Mutex
-	removing bool           // once Pantalan has removed the Node
-	replaced string         // the binary it swapped in, once it has
-	streams  sync.WaitGroup // connections to the Node's Docker and loopback, registry relays and changes to the Firewall
-	changing sync.RWMutex   // read-locked by each change to the Firewall, which a restart waits for
+	mu               sync.Mutex
+	removing         bool           // once Pantalan has removed the Node
+	replaced         string         // the binary it swapped in, once it has
+	streams          sync.WaitGroup // connections to the Node's Docker and loopback, registry relays and changes to the Firewall
+	changing         sync.RWMutex   // read-locked by each change to the Firewall, which a restart waits for
+	accessMu         sync.Mutex
+	accessConnection uint64
 	domains
 }
 
@@ -305,6 +307,8 @@ func (a *Agent) handler() http.Handler {
 	mux.HandleFunc("PUT "+signedPath, a.install)
 	mux.HandleFunc("DELETE "+signedPath, a.discard)
 	mux.HandleFunc("POST "+trafficPath, a.takeTraffic)
+	mux.HandleFunc("GET "+httpAccessPath, a.readHTTPAccessLog)
+	mux.HandleFunc("PUT "+httpAccessPath, a.httpAccessSync())
 	return mux
 }
 
