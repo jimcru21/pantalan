@@ -46,14 +46,20 @@ type Serving struct {
 	// apps is, by ID, the Apps as last read, which each App Node's table
 	// is worked out from (readApps). Guarded by changing.
 	apps map[string]domain.App
+	// httpCapture is the active capture session by App ID. Guarded by changing.
+	httpCapture map[string]httpCaptureSession
+	// httpCaptureNodes tracks Apps that may still have capture on each Node,
+	// including prior serving Nodes. Only an acknowledged policy clears them.
+	httpCaptureNodes map[string]map[string]string
 	// retiring keeps the old public route until a Node move writes DNS.
 	// Guarded by changing.
 	retiring map[string]*moveRetirement
-	// pendingRoutes is the connected Nodes that didn't acknowledge a handover.
+	// Retried independently: a failure to sync capture must not reinstall routes.
 	// Guarded by changing.
-	pendingRoutes map[string]bool
-	bans          domain.AppBanState
-	banReadings   map[string]map[string]appBanReading
+	pendingRoutes  map[string]bool
+	pendingCapture map[string]bool
+	bans           domain.AppBanState
+	banReadings    map[string]map[string]appBanReading
 }
 
 // ServingDeps is what Serving routes Domains with.
@@ -68,7 +74,8 @@ type ServingDeps struct {
 
 func NewServing(deps ServingDeps) *Serving {
 	return &Serving{deps: deps, live: map[string]liveRoute{}, apps: map[string]domain.App{},
-		retiring: map[string]*moveRetirement{}, pendingRoutes: map[string]bool{},
+		retiring: map[string]*moveRetirement{}, pendingRoutes: map[string]bool{}, pendingCapture: map[string]bool{},
+		httpCapture: make(map[string]httpCaptureSession), httpCaptureNodes: make(map[string]map[string]string),
 		banReadings: make(map[string]map[string]appBanReading)}
 }
 
@@ -262,13 +269,14 @@ func (s *Serving) Deleted(ctx context.Context, app domain.App, _ []domain.Deploy
 	s.changing.Lock()
 	node := s.Node(ctx, app) // where its Certificates are
 	s.set(app.ID, liveRoute{})
-	s.readApps(ctx, app)
+	s.readApps(ctx)
+	delete(s.apps, app.ID) // another App may take its hostnames
+	delete(s.httpCapture, app.ID)
 	s.handOver(ctx, node)
 	if r := s.retiring[app.ID]; r != nil {
 		delete(s.retiring, app.ID)
 		s.handOver(ctx, liveAt(r.previous).node)
 	}
-	delete(s.apps, app.ID) // another App may take its hostnames
 	s.changing.Unlock()
 	for _, dom := range app.Domains {
 		if err := s.certs.drop(ctx, node, dom.Hostname); err != nil {

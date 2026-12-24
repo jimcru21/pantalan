@@ -124,6 +124,8 @@ export const appPaths = {
     `${deploymentLog(appId, deploymentId)}/stream`,
   /** The App Log as Server-Sent Events. */
   appLogStream: (appId: string) => `${app(appId)}/log/stream`,
+  /** GET recent HTTP responses and PUT the capture preference. */
+  httpAccessLog: (appId: string) => `${app(appId)}/http-access-log`,
   /** GET the memory and CPU of the App's live container. */
   stats: (appId: string) => `${app(appId)}/stats`,
   /** GET the App's Usage history over a range, a UsageRangeName. */

@@ -60,6 +60,7 @@ import { StateButtons, type StateAction } from "@/components/state-buttons";
 import { UsageFacts } from "@/components/usage";
 import { formatAge, formatRevision, formatTook, revisionLabel, startedAt } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import type { AppLogsTabContext } from "@/pages/AppLogsLayout";
 import { SettingsSection } from "@/settings/SettingsSection";
 import { ActionsReserve, MetaReserve, Page } from "@/shell/Page";
 import { type Tab, TabLink, Tabs } from "@/shell/Tabs";
@@ -302,7 +303,7 @@ function appTabs(appId: string, app?: App, deployments?: AppDeployments): Tab[] 
     // null: the count is still loading, and its place is held.
     [`${base}/env`, "Env vars", app ? app.env_names.length : null],
     [`${base}/deployments`, "Deployments", deployments?.total ?? null],
-    [`${base}/logs`, "Logs"],
+    [`${base}/logs`, "Logs", undefined, true],
     [`${base}/usage`, "Usage"],
     [`${base}/domains`, "Domains", app ? app.domains.length : null],
     [`${base}/volumes`, "Volumes", app ? app.volumes.length : null],
@@ -564,13 +565,15 @@ export function AppDeploymentsTab() {
 
 /** The Logs tab: the App Log, as tall as the window allows. */
 export function AppLogsTab() {
-  const { app } = useTab();
+  const { app, messageFilter } = useOutletContext<AppLogsTabContext>();
   if (!app.deployment_summary) return <Loading what="Deployments" />;
   return (
     <AppLog
+      key={app.id}
       app={app}
       liveID={app.deployment_summary.live?.id}
-      logClass="h-[calc(100vh-22rem)] min-h-80 max-h-none"
+      logClass="h-[calc(100dvh-27rem)] min-h-80 max-h-none"
+      messageFilter={messageFilter}
     />
   );
 }

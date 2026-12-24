@@ -21,6 +21,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/pantalan/pantalan/internal/domain"
@@ -102,10 +103,11 @@ func health() *http.HTTP2Config {
 
 // Link is Pantalan's end of a Node agent's connection.
 type Link struct {
-	conn net.Conn
-	cc   *http.ClientConn
-	done chan struct{}
-	once sync.Once
+	conn               net.Conn
+	cc                 *http.ClientConn
+	done               chan struct{}
+	once               sync.Once
+	httpAccessRevision atomic.Uint64
 }
 
 // Endpoint is the Node agents' endpoint on the Dashboard listener: at

@@ -26,6 +26,7 @@ type AppRepository interface {
 	// no such App, and the errors CreateApp does.
 	UpdateApp(ctx context.Context, app domain.App) error
 	SetAppNode(ctx context.Context, appID, nodeID string) error
+	SetHTTPAccessCapture(ctx context.Context, appID string, enabled bool) error
 	// SetAppEnv replaces the env vars of the App with ID id. It returns
 	// domain.ErrNotFound when there is no such App.
 	SetAppEnv(ctx context.Context, id string, env map[string]string) error

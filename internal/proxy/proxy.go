@@ -44,6 +44,7 @@ type Proxy struct {
 	// traffic is each App's counts since the last TakeTraffic.
 	trafficMu sync.Mutex
 	traffic   map[string]*counter
+	access    accessLogs
 }
 
 // route either proxies to upstream, counting the Traffic of app, or,
@@ -202,10 +203,15 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	host = strings.ToLower(host)
 	p.mu.RLock()
 	rt, ok := p.routes[host]
+	capture := p.access.apps[rt.app]
 	p.mu.RUnlock()
 	if !ok {
 		http.Error(w, "no app is configured for this domain", http.StatusNotFound)
 		return
+	}
+	var received time.Time
+	if capture != nil {
+		received = time.Now()
 	}
 	// A refresh must not change the peer's identity between admission,
 	// rate limiting, and upstream forwarding.
@@ -216,6 +222,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		trusted = p.fromCloudflare(peer)
 	}
 	if rt.cloudflareOnly && !trusted {
+		p.access.record(capture, r, host, received, http.StatusForbidden)
 		http.Error(w, http.StatusText(http.StatusForbidden), http.StatusForbidden)
 		return
 	}
@@ -258,6 +265,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		if rt.bans != nil && attributable {
 			if wait := rt.bans.remaining(ip, time.Now(), rt.banRev); wait > 0 {
+				p.access.record(capture, r, host, received, http.StatusTooManyRequests)
 				rejectPublicRequest(w, wait)
 				return
 			}
@@ -270,6 +278,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 					wait = banned
 				}
 			}
+			p.access.record(capture, r, host, received, http.StatusTooManyRequests)
 			rejectPublicRequest(w, wait)
 			return
 		}
@@ -279,8 +288,12 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	start := time.Now()
 	rec := &recorder{ResponseWriter: w, answered: func(status int) { p.count(rt.app, time.Since(start), status) }}
+	if capture != nil {
+		rec.recorded = func(status int) { p.access.record(capture, r, host, received, status) }
+	}
 	rt.proxy.ServeHTTP(rec, r)
 	rec.answer(http.StatusOK) // nothing written: an empty 200
+	rec.record(http.StatusOK)
 }
 
 // TakeTraffic returns the Traffic of each App with a route or a request
@@ -335,6 +348,7 @@ func (b *bufferPool) Put(buf []byte) { b.Pool.Put(&buf) }
 type recorder struct {
 	http.ResponseWriter
 	answered func(status int)
+	recorded func(status int)
 	done     bool
 }
 
@@ -345,22 +359,35 @@ func (r *recorder) answer(status int) {
 	}
 }
 
+func (r *recorder) record(status int) {
+	if r.recorded != nil {
+		r.recorded(status)
+		r.recorded = nil
+	}
+}
+
 func (r *recorder) WriteHeader(status int) {
 	if status >= 200 || status == http.StatusSwitchingProtocols { // 103 Early Hints come before the answer
 		r.answer(status)
+		r.record(status)
 	}
 	r.ResponseWriter.WriteHeader(status)
 }
 
 func (r *recorder) Write(b []byte) (int, error) {
 	r.answer(http.StatusOK)
+	r.record(http.StatusOK)
 	return r.ResponseWriter.Write(b)
 }
 
 // Hijack is how httputil.ReverseProxy switches protocols.
 func (r *recorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	r.answer(http.StatusSwitchingProtocols)
-	return http.NewResponseController(r.ResponseWriter).Hijack()
+	conn, rw, err := http.NewResponseController(r.ResponseWriter).Hijack()
+	if err == nil {
+		r.record(http.StatusSwitchingProtocols)
+	}
+	return conn, rw, err
 }
 
 // Unwrap lets http.ResponseController flush through to w.

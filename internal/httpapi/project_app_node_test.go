@@ -18,11 +18,11 @@ import (
 
 // readyAppNode adds a ready App Node named hostname whose Node agent is
 // connected, and returns its ID, its Docker's socket and its agent.
-func (s *seam) readyAppNode(hostname string) (id string, docker *fakeNodeDocker, agent *fakeNodeAgent) {
+func (s *seam) readyAppNode(hostname string, opts ...agentOption) (id string, docker *fakeNodeDocker, agent *fakeNodeAgent) {
 	s.t.Helper()
 	id, secret := s.addAppNode()
 	docker = newFakeNodeDocker(s.t)
-	agent = s.startNodeAgent(secret, hostname, withDocker(docker.socket))
+	agent = s.startNodeAgent(secret, hostname, append([]agentOption{withDocker(docker.socket)}, opts...)...)
 	s.nodeInList(id, `{"id":"`+id+`","role":"app","name":"`+hostname+`","status":{"level":"ok","reasons":["Healthy"]}}`)
 	return id, docker, agent
 }

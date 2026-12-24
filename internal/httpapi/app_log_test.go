@@ -188,6 +188,26 @@ func TestAReconnectedAppLogGoesOnAfterTheLastLineItGot(t *testing.T) {
 	}
 }
 
+func TestAnAppLogKeepsPlainTextFragmentsAndResumesBetweenThem(t *testing.T) {
+	s := newSeam(t)
+	app, ctr := s.liveApp("web")
+	prefix := strings.Repeat("x", 16_384-len("Across")) + "Across"
+	s.runtime.print(ctr, prefix)
+	es := s.stream(appLogPath(app), withToken(adminToken))
+	first, ok := es.next()
+	if !ok || first.event != "message" || first.id == "" || first.data != prefix {
+		t.Fatalf("first fragment was not sent as plain text with a cursor: event %q, bytes %d", first.event, len(first.data))
+	}
+	es.close()
+
+	s.runtime.print(ctr, "Boundary\n")
+	s.runtime.printErr(ctr, "next on stderr\n")
+	reconnected := s.stream(appLogPath(app), withToken(adminToken), withHeader("Last-Event-ID", first.id))
+	if text, _ := textUntil(t, reconnected, "next on stderr\n"); text != "Boundary\nnext on stderr\n" {
+		t.Fatalf("resumed mid-line: %q", text)
+	}
+}
+
 func TestAnAppLogReconnectingAfterItsContainerWasReplacedIsDone(t *testing.T) {
 	s := newSeam(t)
 	app, ctr := s.liveApp("web")

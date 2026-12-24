@@ -22,6 +22,8 @@ import { sessionState } from "@/api/sessions";
 export type LogStream = {
   /** The output so far: at most LogReplay, starting at a line's start. */
   text: string;
+  /** Absolute text offsets immediately after each retained App Log fragment. */
+  appLog?: { offset: number; ends: ReadonlyMap<number, string> };
   /** Earlier output isn't in `text`: the server skipped it, or it was dropped here. */
   omitted: boolean;
   /**
@@ -42,6 +44,10 @@ export type LogStream = {
 export type StreamOptions = {
   /** Keep the stream going, until done, when no page shows it. */
   keepRunning?: boolean;
+  /** Retain the App Log message IDs, even when only the plain preview is open. */
+  appLog?: boolean;
+  /** Include App Log timestamps in the returned snapshot. */
+  formatted?: boolean;
   /** Named events besides message, omitted and done to record in `events`. */
   events?: string[];
 };
@@ -49,9 +55,11 @@ export type StreamOptions = {
 type Entry = {
   source: EventSource;
   snapshot: LogStream;
+  formatted?: LogStream;
   listeners: Set<() => void>;
   keepRunning: boolean;
   events: string[];
+  appLog?: { offset: number; ends: Map<number, string> };
   /** The animation frame that will tell listeners of the latest change, if one is due. */
   frame: number;
 };
@@ -76,8 +84,13 @@ class Streams {
     };
   }
 
-  snapshot(url: string): LogStream | undefined {
-    return this.entries.get(url)?.snapshot;
+  snapshot(url: string, formatted = false): LogStream | undefined {
+    const entry = this.entries.get(url);
+    if (!formatted || !entry?.appLog) return entry?.snapshot;
+    return (entry.formatted ??= {
+      ...entry.snapshot,
+      appLog: { offset: entry.appLog.offset, ends: new Map(entry.appLog.ends) },
+    });
   }
 
   /**
@@ -91,6 +104,8 @@ class Streams {
     entry.source.close();
     entry.source = new EventSource(url);
     entry.snapshot = notOpen;
+    entry.formatted = undefined;
+    if (entry.appLog) entry.appLog = { offset: 0, ends: new Map() };
     this.listen(url, entry);
     entry.listeners.forEach((l) => l());
   }
@@ -99,13 +114,14 @@ class Streams {
     for (const [url, entry] of this.entries) this.drop(url, entry);
   }
 
-  private open(url: string, { keepRunning = false, events = [] }: StreamOptions): Entry {
+  private open(url: string, { keepRunning = false, events = [], appLog }: StreamOptions): Entry {
     const entry: Entry = {
       source: new EventSource(url),
       snapshot: notOpen,
       listeners: new Set(),
       keepRunning,
       events,
+      appLog: appLog ? { offset: 0, ends: new Map() } : undefined,
       frame: 0,
     };
     this.entries.set(url, entry);
@@ -119,6 +135,7 @@ class Streams {
     const update = (change: Partial<LogStream>) => {
       if (entry.source !== source) return; // restarted since
       entry.snapshot = { ...entry.snapshot, ...change };
+      entry.formatted = undefined;
       // One render a frame however many lines arrive: a render a line lays
       // the whole log out again each time, seconds for a backlog of long lines.
       entry.frame ||= requestAnimationFrame(() => {
@@ -129,7 +146,23 @@ class Streams {
       if (entry.listeners.size === 0 && entry.snapshot.state !== "open") this.drop(url, entry);
     };
 
-    source.addEventListener("message", (e) => update(append(entry.snapshot, e.data)));
+    source.addEventListener("message", (e) => {
+      if (entry.source !== source || !e.data) return;
+      const change = append(entry.snapshot, e.data);
+      const replay = entry.appLog;
+      if (!replay) {
+        update(change);
+        return;
+      }
+      const end = replay.offset + entry.snapshot.text.length + e.data.length;
+      replay.offset = end - change.text.length;
+      for (const previous of replay.ends.keys()) {
+        if (previous > replay.offset) break;
+        replay.ends.delete(previous);
+      }
+      if (change.text.length > 0) replay.ends.set(end, e.lastEventId);
+      update(change);
+    });
     source.addEventListener(StreamOmitted, () => update({ omitted: true }));
     source.addEventListener(StreamDone, (e) => {
       source.close(); // or the browser would reconnect
@@ -166,7 +199,7 @@ export function onRefused(source: EventSource, refused: () => void): void {
 
 // Appends text, dropping whole lines from the top past LogReplay, the
 // server's first replay.
-function append(log: LogStream, text: string): Partial<LogStream> {
+function append(log: LogStream, text: string): Pick<LogStream, "text"> & { omitted?: true } {
   const all = log.text + text;
   if (all.length <= LogReplay) return { text: all };
   const cut = all.indexOf("\n", all.length - LogReplay - 1);
@@ -192,18 +225,22 @@ const notOpen: LogStream = { text: "", omitted: false, state: "open", events: {}
 export function useLogStream(url: string | undefined, options: StreamOptions = {}): LogStream {
   const streams = useContext(StreamsContext);
   if (!streams) throw new Error("useLogStream needs a <StreamsProvider>");
-  const { keepRunning } = options;
+  const { keepRunning, appLog, formatted } = options;
   const events = options.events?.join(" ") ?? ""; // a stable dependency
   const subscribe = useCallback(
     (listener: () => void) =>
       url
-        ? streams.subscribe(url, { keepRunning, events: events ? events.split(" ") : [] }, listener)
+        ? streams.subscribe(
+            url,
+            { keepRunning, appLog, events: events ? events.split(" ") : [] },
+            listener,
+          )
         : () => {},
-    [streams, url, keepRunning, events],
+    [streams, url, keepRunning, appLog, events],
   );
   const getSnapshot = useCallback(
-    () => (url ? streams.snapshot(url) : undefined) ?? notOpen,
-    [streams, url],
+    () => (url ? streams.snapshot(url, formatted) : undefined) ?? notOpen,
+    [streams, url, formatted],
   );
   return useSyncExternalStore(subscribe, getSnapshot);
 }

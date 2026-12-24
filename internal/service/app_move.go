@@ -157,11 +157,15 @@ func (s *Serving) publishMove(ctx context.Context, appID, node string, publish f
 		}
 		origins[dom.Hostname] = expires
 	}
+	before := s.Node(ctx, app)
 	if err := publish(ctx, dest, app); err != nil {
 		return app, nil, err
 	}
 	app.NodeID, app.PendingNodeID = node, ""
+	ctx = context.WithoutCancel(ctx) // The cutover is committed.
 	s.readApps(ctx, app)
+	_ = s.syncHTTPAccessApps(ctx, before, s.deps.AppNodes.adapter(before))
+	_ = s.syncHTTPAccessApps(ctx, node, dest)
 	for hostname, expires := range origins {
 		s.certs.adoptOrigin(hostname, node, expires)
 	}

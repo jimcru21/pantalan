@@ -61,12 +61,15 @@ func (d *Deployer) Recover(ctx context.Context) error {
 			return err
 		}
 		d.deps.Serving.retiring[dep.AppID] = &moveRetirement{previous: dep, hosts: hosts}
+		// The source proxy can outlive a controller restart during cutover.
+		d.deps.Serving.rememberHTTPAccessApps(liveAt(dep).node, map[string]string{dep.AppID: ""})
 	}
 	for _, app := range apps {
 		if err := d.restoreRoute(ctx, app); err != nil {
 			return err
 		}
 	}
+	d.deps.Serving.restoreHTTPAccess(ctx, apps)
 	return nil
 }
 

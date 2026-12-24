@@ -77,7 +77,17 @@ const dashboardPages: RouteObject[] = [
       { index: true, lazy: loadPage(loadApp, "AppOverviewTab") },
       { path: "env", lazy: loadPage(loadApp, "AppEnvTab") },
       { path: "deployments", lazy: loadPage(loadApp, "AppDeploymentsTab") },
-      { path: "logs", lazy: loadPage(loadApp, "AppLogsTab") },
+      {
+        path: "logs",
+        lazy: loadPage(() => import("@/pages/AppLogsLayout"), "AppLogsLayout"),
+        children: [
+          { index: true, lazy: loadPage(loadApp, "AppLogsTab") },
+          {
+            path: "http",
+            lazy: loadPage(() => import("@/pages/AppHTTPAccessLogTab"), "AppHTTPAccessLogTab"),
+          },
+        ],
+      },
       { path: "usage", lazy: loadPage(() => import("@/pages/AppUsageTab"), "AppUsageTab") },
       { path: "domains", lazy: loadPage(loadApp, "AppDomainsTab") },
       { path: "volumes", lazy: loadPage(loadApp, "AppVolumesTab") },
