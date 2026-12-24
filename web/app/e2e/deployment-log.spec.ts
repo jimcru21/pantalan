@@ -522,6 +522,32 @@ test.describe("the Deployment Log", () => {
     }
 
     const clear = region.getByRole("button", { name: "Clear filter" });
+    const longLine = "x".repeat(16_384 - "Across".length) + "AcrossBoundary";
+    const before = "AcrossBoundary before on stdout";
+    const after = "AcrossBoundary after on stdout";
+    await run("docker", [
+      "exec",
+      container,
+      "sh",
+      "-c",
+      'printf "%s\\n%s\\n%s\\n" "$1" "$2" "$3" > /proc/1/fd/1',
+      "smoke-log",
+      before,
+      longLine,
+      after,
+    ]);
+    const fragmentTime = (await run("docker", ["logs", "--timestamps", container])).stdout.match(
+      /(?:^|\n)(\S+) x{16378}Across\n?\d{4}-\S+ Boundary/,
+    )?.[1];
+    if (!fragmentTime) throw new Error("expected the first long-line fragment's recorded time");
+    await filter.fill("acrossboundary");
+    const messages = log.getByText(/AcrossBoundary/);
+    await expect(messages).toHaveText([before, longLine, after]);
+    await expect(log.locator(`time[datetime="${fragmentTime}"]`)).toHaveText(
+      new Date(fragmentTime).toISOString(),
+    );
+    await clear.press("Enter");
+
     await expect(filter).toHaveAccessibleDescription("Only filters loaded output.");
     await print("detail [.*]", 80);
     await print("detail X");

@@ -182,23 +182,28 @@ CMD ["httpd", "-f", "-p", "8080", "-h", "/tmp"]
     await send("/before-unconfirmed-disable");
     await expect(log.getByText("/before-unconfirmed-disable", { exact: true })).toBeVisible();
     const logURL = `**${appPath}/http-access-log`;
-    let disconnected = false;
+    let enabled = true;
     await page.route(logURL, async (route) => {
       if (route.request().method() === "PUT") {
-        disconnected = true;
+        expect(route.request().postDataJSON()).toEqual({ enabled: false });
+        enabled = false;
         await route.fulfill({ status: 202, json: { confirmed: false } });
-      } else if (disconnected) {
-        await route.fulfill({
-          json: { available: false, enabled: false, node_name: "Added Node", entries: [] },
-        });
       } else {
-        await route.continue();
+        await route.fulfill({
+          json: { available: false, enabled, node_name: "Added Node", entries: [] },
+        });
       }
     });
-    await recent.getByRole("button", { name: "Disable capture" }).press("Enter");
-    await expect(
-      recent.getByText("The serving Node has not confirmed the capture state or purge."),
-    ).toBeVisible();
+    const pending = recent.getByText(
+      "Not all relevant Nodes have confirmed the capture state or purge.",
+    );
+    await expect(pending).toBeVisible();
+    await expect(log).toHaveCount(0);
+    const disable = recent.getByRole("button", { name: "Disable capture" });
+    await disable.press("Enter");
+    await expect(disable).toHaveCount(0);
+    await expect(pending).toBeVisible();
+    await expect(recent.getByRole("button", { name: "Enable capture" })).toHaveCount(0);
     await expect(recent.getByText("Added Node", { exact: true })).toBeVisible();
     await expect(recent.getByText("Capture is disabled.")).toHaveCount(0);
     await expect(log).toHaveCount(0);

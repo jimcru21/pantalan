@@ -22,7 +22,7 @@ import { sessionState } from "@/api/sessions";
 export type LogStream = {
   /** The output so far: at most LogReplay, starting at a line's start. */
   text: string;
-  /** Absolute text offsets immediately after each retained App Log message. */
+  /** Absolute text offsets immediately after each retained App Log fragment. */
   appLog?: { offset: number; ends: ReadonlyMap<number, string> };
   /** Earlier output isn't in `text`: the server skipped it, or it was dropped here. */
   omitted: boolean;
@@ -44,8 +44,10 @@ export type LogStream = {
 export type StreamOptions = {
   /** Keep the stream going, until done, when no page shows it. */
   keepRunning?: boolean;
-  /** Retain the App Log message IDs, which carry the container's timestamps. */
+  /** Retain the App Log message IDs, even when only the plain preview is open. */
   appLog?: boolean;
+  /** Include App Log timestamps in the returned snapshot. */
+  formatted?: boolean;
   /** Named events besides message, omitted and done to record in `events`. */
   events?: string[];
 };
@@ -53,6 +55,7 @@ export type StreamOptions = {
 type Entry = {
   source: EventSource;
   snapshot: LogStream;
+  formatted?: LogStream;
   listeners: Set<() => void>;
   keepRunning: boolean;
   events: string[];
@@ -81,16 +84,13 @@ class Streams {
     };
   }
 
-  snapshot(url: string): LogStream | undefined {
+  snapshot(url: string, formatted = false): LogStream | undefined {
     const entry = this.entries.get(url);
-    if (entry?.appLog && !entry.snapshot.appLog) {
-      // Copy once per observed snapshot, not for each message in a burst.
-      entry.snapshot = {
-        ...entry.snapshot,
-        appLog: { offset: entry.appLog.offset, ends: new Map(entry.appLog.ends) },
-      };
-    }
-    return entry?.snapshot;
+    if (!formatted || !entry?.appLog) return entry?.snapshot;
+    return (entry.formatted ??= {
+      ...entry.snapshot,
+      appLog: { offset: entry.appLog.offset, ends: new Map(entry.appLog.ends) },
+    });
   }
 
   /**
@@ -104,6 +104,7 @@ class Streams {
     entry.source.close();
     entry.source = new EventSource(url);
     entry.snapshot = notOpen;
+    entry.formatted = undefined;
     if (entry.appLog) entry.appLog = { offset: 0, ends: new Map() };
     this.listen(url, entry);
     entry.listeners.forEach((l) => l());
@@ -134,6 +135,7 @@ class Streams {
     const update = (change: Partial<LogStream>) => {
       if (entry.source !== source) return; // restarted since
       entry.snapshot = { ...entry.snapshot, ...change };
+      entry.formatted = undefined;
       // One render a frame however many lines arrive: a render a line lays
       // the whole log out again each time, seconds for a backlog of long lines.
       entry.frame ||= requestAnimationFrame(() => {
@@ -159,7 +161,7 @@ class Streams {
         replay.ends.delete(previous);
       }
       if (change.text.length > 0) replay.ends.set(end, e.lastEventId);
-      update({ ...change, appLog: undefined });
+      update(change);
     });
     source.addEventListener(StreamOmitted, () => update({ omitted: true }));
     source.addEventListener(StreamDone, (e) => {
@@ -223,7 +225,7 @@ const notOpen: LogStream = { text: "", omitted: false, state: "open", events: {}
 export function useLogStream(url: string | undefined, options: StreamOptions = {}): LogStream {
   const streams = useContext(StreamsContext);
   if (!streams) throw new Error("useLogStream needs a <StreamsProvider>");
-  const { keepRunning, appLog } = options;
+  const { keepRunning, appLog, formatted } = options;
   const events = options.events?.join(" ") ?? ""; // a stable dependency
   const subscribe = useCallback(
     (listener: () => void) =>
@@ -237,8 +239,8 @@ export function useLogStream(url: string | undefined, options: StreamOptions = {
     [streams, url, keepRunning, appLog, events],
   );
   const getSnapshot = useCallback(
-    () => (url ? streams.snapshot(url) : undefined) ?? notOpen,
-    [streams, url],
+    () => (url ? streams.snapshot(url, formatted) : undefined) ?? notOpen,
+    [streams, url, formatted],
   );
   return useSyncExternalStore(subscribe, getSnapshot);
 }

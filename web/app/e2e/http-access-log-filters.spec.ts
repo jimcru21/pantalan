@@ -227,6 +227,7 @@ test("narrows loaded HTTP responses by literal text and status, then clears both
   await expect(panel.getByText("Capture is disabled.")).toBeVisible();
   log.available = false;
   await expect(panel.getByText("HTTP Access Log is unavailable.")).toBeVisible();
+  await expect(panel.getByRole("button", { name: "Enable capture" })).toHaveCount(0);
   await expect(panel.getByText("No matches in loaded responses.")).toHaveCount(0);
 
   log.available = true;
@@ -247,4 +248,51 @@ test("narrows loaded HTTP responses by literal text and status, then clears both
     body: await panel.screenshot(),
     contentType: "image/png",
   });
+});
+
+test("discards paused HTTP rows offline and resumes only with fresh responses", async ({
+  page,
+  context,
+  admin,
+  api,
+}) => {
+  const projectId = await createProject(api, "Offline HTTP");
+  const appId = await createApp(api, projectId, "shop");
+  const path = `/api/v1/apps/${appId}/http-access-log`;
+  const log = await httpFixture(
+    page,
+    appId,
+    Array.from({ length: 40 }, (_, i) => entry(`/old-${i}`, 200, i)),
+  );
+  await openLogs(page, admin, `/apps/${appId}/logs/http`);
+  const rows = page.getByRole("log", { name: "Captured HTTP responses" });
+  const jump = page.getByRole("button", { name: "Jump to latest" });
+  const unavailable = page.getByText("HTTP Access Log is unavailable.");
+  await expect(rows.getByRole("cell", { name: "/old-39" })).toBeVisible();
+  await rows.press("Home");
+  await expect(jump).toBeVisible();
+
+  await context.setOffline(true);
+  await expect(unavailable).toBeVisible();
+  await expect(rows).toHaveCount(0);
+  await expect(jump).toHaveCount(0);
+
+  log.entries = [entry("/after-reconnect", 200, 1)];
+  const { promise: waitForReconnect, resolve: resume } = Promise.withResolvers<void>();
+  await page.route(`**${path}`, async (route) => {
+    await waitForReconnect;
+    await route.fulfill({ json: log });
+  });
+  try {
+    const refresh = page.waitForRequest(`**${path}`);
+    await context.setOffline(false);
+    await refresh;
+    await expect(rows).toHaveCount(0);
+    await expect(unavailable).toBeVisible();
+  } finally {
+    resume();
+  }
+  await expect(rows.getByRole("cell", { name: "/after-reconnect" })).toBeVisible();
+  await expect(rows.getByRole("cell", { name: "/old-39" })).toHaveCount(0);
+  await expect(jump).toHaveCount(0);
 });

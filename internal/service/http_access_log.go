@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"maps"
 
 	"github.com/pantalan/pantalan/internal/domain"
 )
@@ -108,28 +109,75 @@ func (s *Serving) syncHTTPAccessApps(ctx context.Context, node string, target Ap
 		}
 	}
 	err := target.SyncHTTPAccessApps(ctx, sessions)
-	if err != nil && !errors.Is(err, ErrHTTPAccessLogUnavailable) {
-		s.pendingCapture[node] = true
-	} else {
+	switch {
+	case err == nil:
 		delete(s.pendingCapture, node)
+		if len(sessions) == 0 {
+			delete(s.httpCaptureNodes, node)
+		} else {
+			s.httpCaptureNodes[node] = sessions
+		}
+	case errors.Is(err, ErrHTTPAccessLogUnavailable):
+		delete(s.pendingCapture, node) // Reached syncs again after an upgrade.
+	default:
+		// The policy may have reached the proxy even if its answer did not.
+		s.rememberHTTPAccessApps(node, sessions)
+		s.pendingCapture[node] = true
 	}
 	return err
 }
 
+func (s *Serving) rememberHTTPAccessApps(node string, sessions map[string]string) {
+	if known := s.httpCaptureNodes[node]; known != nil {
+		maps.Copy(known, sessions)
+	} else if len(sessions) > 0 {
+		s.httpCaptureNodes[node] = sessions
+	}
+}
+
+func (s *Serving) mayStillCapture(id string) bool {
+	for _, apps := range s.httpCaptureNodes {
+		if _, ok := apps[id]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+type httpAccessPolicy struct {
+	node, session string
+	enabled       bool
+}
+
+func (s *Serving) httpAccessPolicy(ctx context.Context, id string) (httpAccessPolicy, error) {
+	app, err := s.deps.Apps.GetApp(ctx, id)
+	if err != nil {
+		return httpAccessPolicy{}, err
+	}
+	node := s.Node(ctx, app)
+	return httpAccessPolicy{node, s.captureSession(app, node), app.HTTPAccessCapture}, nil
+}
+
 func (s *Serving) HTTPAccessLog(ctx context.Context, id string) (node string, available, enabled bool, snapshot HTTPAccessLogSnapshot, err error) {
 	s.changing.Lock()
-	defer s.changing.Unlock()
-	app, err := s.deps.Apps.GetApp(ctx, id)
+	before, err := s.httpAccessPolicy(ctx, id)
+	s.changing.Unlock()
 	if err != nil {
 		return "", false, false, snapshot, err
 	}
-	node = s.Node(ctx, app)
-	target := s.deps.AppNodes.adapter(node)
-	snapshot, err = target.ReadHTTPAccessLog(ctx, id, s.captureSession(app, node))
-	if err != nil || !snapshot.Current {
-		return node, false, app.HTTPAccessCapture, HTTPAccessLogSnapshot{}, nil
+
+	rows, readErr := s.deps.AppNodes.adapter(before.node).ReadHTTPAccessLog(ctx, id, before.session)
+
+	s.changing.Lock()
+	defer s.changing.Unlock()
+	now, err := s.httpAccessPolicy(ctx, id)
+	if err != nil {
+		return "", false, false, snapshot, err
 	}
-	return node, true, app.HTTPAccessCapture, snapshot, nil
+	if readErr != nil || !rows.Current || now != before || !now.enabled && s.mayStillCapture(id) {
+		return now.node, false, now.enabled, snapshot, nil
+	}
+	return now.node, true, now.enabled, rows, nil
 }
 
 // SetHTTPAccessCapture saves the preference even if the serving Node cannot
@@ -151,5 +199,6 @@ func (s *Serving) SetHTTPAccessCapture(ctx context.Context, id string, enabled b
 	}
 	app.HTTPAccessCapture = enabled
 	s.apps[id] = app
-	return s.syncHTTPAccessApps(context.WithoutCancel(ctx), node, target) == nil, nil
+	err = s.syncHTTPAccessApps(context.WithoutCancel(ctx), node, target)
+	return err == nil && (enabled || !s.mayStillCapture(id)), nil
 }

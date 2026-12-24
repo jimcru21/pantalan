@@ -41,7 +41,7 @@ export function AppLog({
   messageFilter?: { text: string; setText: (text: string) => void };
 }) {
   const url = appPaths.appLogStream(app.id);
-  const stream = useLogStream(url, { appLog: true });
+  const stream = useLogStream(url, { appLog: true, formatted: !!messageFilter });
   const isStreamOpen = useIsLogStreamOpen(url);
   const followAgain = useRestartLogStream(url);
   const ended = stream.state === "done" ? stream.done : undefined;
@@ -126,11 +126,17 @@ const AppLogRows = memo(function AppLogRows({
   if (!appLog) return text;
   const query = filter.toLowerCase();
   const rows: ReactNode[] = [];
-  let start = 0;
-  for (const [end, cursor] of appLog.ends) {
-    const next = end - appLog.offset;
+  const fragments = appLog.ends.entries();
+  let fragment = fragments.next();
+  for (let start = 0; start < text.length && !fragment.done;) {
+    // Docker can split one line across messages; use its first retained fragment's time.
+    const cursor = fragment.value[1];
+    const newline = text.indexOf("\n", start);
+    const next = newline < 0 ? text.length : newline + 1;
     const message = text.slice(start, next);
     start = next;
+    const end = appLog.offset + next;
+    while (!fragment.done && fragment.value[0] <= end) fragment = fragments.next();
     if (query && !message.toLowerCase().includes(query)) continue;
 
     // The existing reconnect cursor is "<Deployment ID>@<Unix nanoseconds>".

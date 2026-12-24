@@ -10,11 +10,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/pantalan/pantalan/internal/domain"
+	"github.com/pantalan/pantalan/internal/nodelink"
 	"github.com/pantalan/pantalan/internal/proxy"
+	"github.com/pantalan/pantalan/internal/service"
 )
 
 type accessLogResponse struct {
@@ -351,6 +354,155 @@ func TestHTTPAccessLogFollowsOnlyTheServingNode(t *testing.T) {
 	if returned := readAccessLog(s, app); !returned.Available || !returned.Enabled || returned.NodeName != "node" ||
 		returned.Generation == original.Generation || len(returned.Entries) != 1 || returned.Entries[0].Path != "/" {
 		t.Fatalf("move back restored previously served rows: %+v", returned)
+	}
+}
+
+func TestHTTPAccessLogDisableWaitsForTheDisconnectedMoveSource(t *testing.T) {
+	s := withCloudflare(t, withProxy())
+	const host = "shop.example.com"
+	source, _, agent := s.readyAppNode("source")
+	agent.publicIP.set(nodeBIP)
+	s.onNode(source)
+	_, upstream := s.backendOn(source)
+	s.runtime.listenAt(upstream)
+	app := s.createPrivateApp("shop")
+	s.mustAddDomain(app, host)
+	s.deployNow(app, "v1")
+	s.waitPointing(map[string]string{host: nodeBIP})
+	setAccessCapture(s, app, true)
+	if got := agent.requestAt(host, "/before-move", "192.0.2.1:1234"); got.status != http.StatusOK {
+		t.Fatalf("source before move: %+v", got)
+	}
+	if before := readAccessLog(s, app); !before.Available || len(before.Entries) != 1 {
+		t.Fatalf("source did not capture before move: %+v", before)
+	}
+
+	if res := s.moveNode(app, domain.FirstNodeID); res.status != http.StatusAccepted {
+		t.Fatalf("request move: %d %s", res.status, res.body)
+	}
+	build := s.builder.hold()
+	defer build.finish()
+	live := s.runQueuedInBackground()
+	build.started(t)
+	agent.cut()
+	s.nodeInList(source, `{"status":{"level":"unreachable","reasons":["Its Node agent isn't connected"]}}`)
+	build.finish()
+	<-live
+
+	if moved := readAccessLog(s, app); !moved.Available || !moved.Enabled || moved.NodeName != "node" || len(moved.Entries) != 0 {
+		t.Fatalf("cutover did not isolate the destination: %+v", moved)
+	}
+	if got := agent.requestAt(host, "/during-retirement", "192.0.2.1:1234"); got.status != http.StatusOK {
+		t.Fatalf("disconnected source is no longer serving: %+v", got)
+	}
+	s.onNode(domain.FirstNodeID)
+	if other := s.createPrivateApp("other"); !readAccessLog(s, other).Available {
+		t.Fatal("an unrelated App's confirmation depends on the move source")
+	}
+	if res := s.do(http.MethodPut, accessLogPath(app), `{"enabled":false}`, withToken(adminToken)); res.status != http.StatusAccepted {
+		t.Fatalf("disable with the source disconnected: %d %s", res.status, res.body)
+	}
+	assertPending := func() {
+		t.Helper()
+		if log := readAccessLog(s, app); log.Available || log.Enabled || len(log.Entries) != 0 {
+			t.Fatalf("reported purge before source acknowledged it: %+v", log)
+		}
+	}
+	assertPending()
+	s.restart()
+	assertPending()
+	s.reconnected(source, agent)
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		log := readAccessLog(s, app)
+		if log.Available && !log.Enabled && len(log.Entries) == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("source did not confirm purge after reconnect: %+v", log)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	setAccessCapture(s, app, true)
+	if got := s.throughProxy(host); got != http.StatusOK {
+		t.Fatalf("destination after re-enable: %d", got)
+	}
+	if resumed := readAccessLog(s, app); !resumed.Available || len(resumed.Entries) != 1 || resumed.Entries[0].Path != "/" {
+		t.Fatalf("re-enable did not start with only the new request: %+v", resumed)
+	}
+}
+
+type heldAccessLogProxy struct {
+	*proxy.Proxy
+	read, release chan struct{}
+}
+
+func (p heldAccessLogProxy) ReadHTTPAccessLog(app, session string) service.HTTPAccessLogSnapshot {
+	snapshot := p.Proxy.ReadHTTPAccessLog(app, session)
+	close(p.read)
+	<-p.release
+	return snapshot
+}
+
+func TestHTTPAccessLogStalledLinkedReadDoesNotBlockChangesOrReturnStaleRows(t *testing.T) {
+	for _, change := range []string{"disable", "move"} {
+		t.Run(change, func(t *testing.T) {
+			s := newSeam(t, withProxy())
+			read, release := make(chan struct{}), make(chan struct{})
+			unblock := sync.OnceFunc(func() { close(release) })
+			defer unblock()
+			node, _, agent := s.readyAppNode("source", func(a *nodelink.Agent) {
+				a.Proxy = heldAccessLogProxy{a.Proxy.(*proxy.Proxy), read, release}
+			})
+			s.onNode(node)
+			_, upstream := s.backendOn(node)
+			s.runtime.listenAt(upstream)
+			app := s.createApp("shop")
+			s.deployNow(app, "v1")
+			setAccessCapture(s, app, true)
+			if got := agent.requestAt("shop.example.test", "/before-change", "192.0.2.1:1234"); got.status != http.StatusOK {
+				t.Fatalf("source before change: %+v", got)
+			}
+			s.onNode(domain.FirstNodeID)
+			other, _ := s.liveApp("here")
+			result := inBackground(func() response { return s.get(accessLogPath(app), withToken(adminToken)) })
+			select {
+			case <-read:
+			case <-time.After(5 * time.Second):
+				t.Fatal("linked log read did not reach the proxy")
+			}
+
+			changed := inBackground(func() response { return s.setEnabled(other, "here.example.test", false) })
+			if res := waitFor(t, changed); res.status != http.StatusOK {
+				t.Fatalf("unrelated Domain change: %d %s", res.status, res.body)
+			}
+			if got := s.throughProxy("here.example.test"); got != http.StatusNotFound {
+				t.Fatalf("unrelated Domain still serves after being turned off: %d", got)
+			}
+			nodeName := "source"
+			if change == "disable" {
+				disabled := inBackground(func() response {
+					return s.do(http.MethodPut, accessLogPath(app), `{"enabled":false}`, withToken(adminToken))
+				})
+				if res := waitFor(t, disabled); res.status != http.StatusNoContent {
+					t.Fatalf("disable during stalled read: %d %s", res.status, res.body)
+				}
+			} else {
+				moved := inBackground(func() response { return s.moveNode(app, domain.FirstNodeID) })
+				if res := waitFor(t, moved); res.status != http.StatusAccepted {
+					t.Fatalf("move during stalled read: %d %s", res.status, res.body)
+				}
+				s.runQueued()
+				nodeName = "node"
+			}
+			unblock()
+			res := waitFor(t, result)
+			var log accessLogResponse
+			if res.status != http.StatusOK || json.Unmarshal([]byte(res.body), &log) != nil ||
+				log.NodeName != nodeName || log.Available || len(log.Entries) != 0 || log.Enabled != (change == "move") {
+				t.Fatalf("stalled read returned stale state after %s: %d %s", change, res.status, res.body)
+			}
+		})
 	}
 }
 

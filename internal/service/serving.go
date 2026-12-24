@@ -48,6 +48,9 @@ type Serving struct {
 	apps map[string]domain.App
 	// httpCapture is the active capture session by App ID. Guarded by changing.
 	httpCapture map[string]httpCaptureSession
+	// httpCaptureNodes tracks Apps that may still have capture on each Node,
+	// including prior serving Nodes. Only an acknowledged policy clears them.
+	httpCaptureNodes map[string]map[string]string
 	// retiring keeps the old public route until a Node move writes DNS.
 	// Guarded by changing.
 	retiring map[string]*moveRetirement
@@ -72,7 +75,8 @@ type ServingDeps struct {
 func NewServing(deps ServingDeps) *Serving {
 	return &Serving{deps: deps, live: map[string]liveRoute{}, apps: map[string]domain.App{},
 		retiring: map[string]*moveRetirement{}, pendingRoutes: map[string]bool{}, pendingCapture: map[string]bool{},
-		httpCapture: make(map[string]httpCaptureSession), banReadings: make(map[string]map[string]appBanReading)}
+		httpCapture: make(map[string]httpCaptureSession), httpCaptureNodes: make(map[string]map[string]string),
+		banReadings: make(map[string]map[string]appBanReading)}
 }
 
 // Follow has certs and dns follow where each Domain is served: Serving

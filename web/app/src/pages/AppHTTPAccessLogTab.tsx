@@ -1,5 +1,5 @@
-import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { onlineManager, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@ui-sdk/react/button";
 import { Input } from "@ui-sdk/react/input";
 import { useOutletContext } from "react-router";
@@ -61,14 +61,33 @@ export function AppHTTPAccessLogTab() {
       void client.invalidateQueries({ queryKey });
     },
   });
-  const { data, isError } = useQuery({
+  const online = useSyncExternalStore(
+    onlineManager.subscribe,
+    () => onlineManager.isOnline(),
+    () => true,
+  );
+  const { data, isError, fetchStatus } = useQuery({
     queryKey,
     queryFn: ({ signal }) => request<HTTPAccessLog>(path, { signal }),
     enabled: !capture.isPending,
     refetchInterval: 1_000,
+    refetchOnReconnect: "always",
     gcTime: 0,
     retry: false,
   });
+  const offline = !online || fetchStatus === "paused";
+  const requestUnavailable = offline || isError;
+  useLayoutEffect(() => {
+    // Don't show the last successful response while the reconnect fetch is still pending.
+    if (offline && data?.available) {
+      client.setQueryData<HTTPAccessLog>([path], {
+        ...data,
+        available: false,
+        generation: undefined,
+        entries: [],
+      });
+    }
+  }, [client, data, offline, path]);
 
   return (
     <Panel title="Recent HTTP Access Log">
@@ -78,23 +97,20 @@ export function AppHTTPAccessLogTab() {
             <p className="m-0 text-meta text-muted-foreground">
               Serving Node: <span className="font-medium text-foreground">{data.node_name}</span>
             </p>
-            {data.available && !isError && (
-              <>
-                {!data.enabled && <p className="m-0 font-medium">Capture is disabled.</p>}
-                <p id={note} className="m-0 text-meta text-muted-foreground">
-                  {data.enabled
+            {data.available && !requestUnavailable && !data.enabled && (
+              <p className="m-0 font-medium">Capture is disabled.</p>
+            )}
+            {!requestUnavailable && (
+              <p id={note} className="m-0 text-meta text-muted-foreground">
+                {!data.available
+                  ? "Not all relevant Nodes have confirmed the capture state or purge."
+                  : data.enabled
                     ? "Disabling capture clears recent responses."
                     : "Paths can contain secrets even without query strings. Recent responses are kept in memory only."}
-                </p>
-              </>
-            )}
-            {data.available === false && !isError && (
-              <p className="m-0 text-meta text-muted-foreground">
-                The serving Node has not confirmed the capture state or purge.
               </p>
             )}
           </div>
-          {data.available && !isError && (
+          {(data.enabled || data.available) && !requestUnavailable && (
             <Button
               className={data.enabled ? buttonClass.danger : buttonClass.primary}
               aria-describedby={note}
@@ -102,7 +118,7 @@ export function AppHTTPAccessLogTab() {
               focusableWhenDisabled
               data-agent-confirm={
                 data.enabled
-                  ? "Stops capture and clears recent responses"
+                  ? "Turns off capture and asks the Nodes to clear recent responses"
                   : "Enables capture of request paths, which can contain secrets"
               }
               onClick={() => capture.mutate(!data.enabled)}
@@ -113,7 +129,7 @@ export function AppHTTPAccessLogTab() {
         </div>
       )}
       {capture.error && <Alert>{capture.error.message}</Alert>}
-      {isError || data?.available === false ? (
+      {requestUnavailable || data?.available === false ? (
         <Alert>HTTP Access Log is unavailable.</Alert>
       ) : !data ? (
         <div className="px-4 py-3">

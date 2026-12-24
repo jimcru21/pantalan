@@ -265,12 +265,19 @@ describe("the App Log", () => {
       ...appPageApi(other, [aDeployment({ id: "dep-2", app_id: "app8" })]),
       ...appsListApi([anAppListItem(app), anAppListItem(other)]),
     });
-    print(stream, "Overview output\n");
+    act(() => stream.emit("Overview output\n", { id: "dep-1@1794230239000000042" }));
+    expect(log).toHaveTextContent("Overview output");
+    expect(log.querySelector("time")).not.toBeInTheDocument();
     scrollLog(log, 100);
 
     await user.click(screen.getByRole("link", { name: "Open Logs" }));
     await waitFor(() => expect(screen.queryByText("Auto-scroll paused")).not.toBeInTheDocument());
     const logsTab = await screen.findByRole("log", { name: "App Log" });
+    expect(logsTab).toHaveTextContent("Overview output");
+    expect(logsTab.querySelector("time")).toHaveAttribute(
+      "datetime",
+      "2026-11-09T13:17:19.000000042Z",
+    );
     print(latest(eventSources), "Logs tab output\n");
     expect(logsTab).toHaveTextContent("Logs tab output");
     scrollLog(logsTab, 100);
