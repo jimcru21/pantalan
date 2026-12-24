@@ -164,6 +164,38 @@
       },
       "iconSvg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 64 64\">\n  <title>Vaultwarden: a lock inside a shield</title>\n  <path fill=\"#204a87\" d=\"M32 3 57 13v17c0 14-10 24-25 31C17 54 7 44 7 30V13z\"/>\n  <path fill=\"none\" stroke=\"#fff\" stroke-width=\"4\" d=\"M25 29v-5a7 7 0 0 1 14 0v5\"/>\n  <rect x=\"20\" y=\"28\" width=\"24\" height=\"18\" rx=\"3\" fill=\"#fff\"/>\n  <circle cx=\"32\" cy=\"36\" r=\"3\" fill=\"#204a87\"/>\n</svg>\n",
       "guideMarkdown": "# Getting started\n\nRead the upstream Vaultwarden documentation before deploying."
+    },
+    {
+      "definition": {
+        "schemaVersion": 1,
+        "slug": "workbench",
+        "revision": 1,
+        "applicationVersion": "1.0.0",
+        "name": "Workbench",
+        "category": "Development",
+        "description": "A test App with persistent storage.",
+        "icon": { "file": "icon.svg", "license": "MIT", "attribution": "Pantalan" },
+        "guide": "guide.md",
+        "upstream": {
+          "repository": "https://example.test/workbench",
+          "documentation": "https://example.test/workbench/docs"
+        },
+        "project": "project",
+        "inputs": [
+          { "name": "project", "type": "project", "required": true },
+          { "name": "app-node", "type": "app-node", "required": true }
+        ],
+        "apps": [
+          {
+            "name": "workbench",
+            "image": "localhost:1/pantalan/workbench:1.0.0",
+            "node": "app-node",
+            "volumes": [{ "name": "data", "mountPath": "/data" }]
+          }
+        ]
+      },
+      "iconSvg": "<svg xmlns=\"http://www.w3.org/2000/svg\"><path d=\"M0 0h3v3z\"/></svg>",
+      "guideMarkdown": "# Workbench guide\n\nWorkbench saves data in /data."
     }
   ]
 }

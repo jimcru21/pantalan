@@ -79,6 +79,8 @@ type Deployer struct {
 	// locked while DeleteApp runs, so no Deployment starts on an App
 	// that is being deleted.
 	starting sync.RWMutex
+	// Initial Setup admissions gate a worker until its queued row exists.
+	initialAdmissions sync.Map
 	// volumes is held while an App's Volumes change, and while removed
 	// Volumes' files are deleted after a go-live.
 	volumes sync.Mutex
@@ -149,10 +151,11 @@ func (d *Deployer) Start(ctx context.Context, appID, ref string, noCache bool) (
 // enqueue records dep, given its App, ref and Source, as a new queued
 // Deployment and hands it to the scheduler.
 func (d *Deployer) enqueue(ctx context.Context, dep domain.Deployment) (domain.Deployment, error) {
-	if err := domain.ValidateRef(dep.Ref); err != nil {
+	var err error
+	dep, err = d.prepareDeployment(domain.NewID(), dep)
+	if err != nil {
 		return domain.Deployment{}, err
 	}
-	dep.ID, dep.Status, dep.CreatedAt = domain.NewID(), domain.DeploymentQueued, d.now().UTC()
 	if err := d.deps.Deployments.SaveDeployment(ctx, dep); err != nil {
 		return domain.Deployment{}, fmt.Errorf("save deployment: %w", err)
 	}
@@ -162,8 +165,54 @@ func (d *Deployer) enqueue(ctx context.Context, dep domain.Deployment) (domain.D
 	return dep, nil
 }
 
+func (d *Deployer) prepareDeployment(id string, dep domain.Deployment) (domain.Deployment, error) {
+	if err := domain.ValidateRef(dep.Ref); err != nil {
+		return domain.Deployment{}, err
+	}
+	dep.ID, dep.Status, dep.CreatedAt = id, domain.DeploymentQueued, d.now().UTC()
+	return dep, nil
+}
+
+// startTemplateDeployment reserves queue capacity before storing the row, so a
+// full queue leaves a blocked Setup, not a stranded queued Deployment. Once the
+// row exists, ordinary recovery can dispatch it even if Setup hasn't checkpointed.
+func (d *Deployer) startTemplateDeployment(ctx context.Context, accepted domain.App, deploymentID string) error {
+	d.starting.RLock()
+	defer d.starting.RUnlock()
+	app, err := d.deps.Apps.GetApp(ctx, accepted.ID)
+	if err != nil {
+		return err
+	}
+	if app.PendingNodeID != "" || app.ProjectID != accepted.ProjectID || app.NodeID != accepted.NodeID {
+		return domain.ConflictingField("node_id", "The App's placement has changed. Restore it before resuming.")
+	}
+	dep, err := d.prepareDeployment(deploymentID, domain.Deployment{
+		AppID: accepted.ID, Ref: accepted.Image, BuildType: accepted.BuildType,
+	})
+	if err != nil {
+		return err
+	}
+	admitted := make(chan struct{})
+	d.initialAdmissions.Store(dep.ID, admitted)
+	defer func() {
+		close(admitted)
+		d.initialAdmissions.Delete(dep.ID)
+	}()
+	if err := d.deps.Scheduler.Enqueue(dep.ID); err != nil {
+		return domain.ConflictingField("deployment", "The Deployment queue didn't accept the first Deployment. Resume to try again.")
+	}
+	return d.deps.Deployments.SaveDeployment(ctx, dep)
+}
+
 // Run executes a queued deployment end to end. It is the queue's job handler.
 func (d *Deployer) Run(ctx context.Context, deploymentID string) error {
+	if admitted, ok := d.initialAdmissions.Load(deploymentID); ok {
+		select {
+		case <-admitted.(chan struct{}):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
 	dep, err := d.deps.Deployments.GetDeployment(ctx, deploymentID)
 	if err != nil {
 		return err
@@ -369,13 +418,12 @@ func (d *Deployer) start(ctx context.Context, rt Runtime, app domain.App, dep *d
 	return d.healthy(ctx, rt, app.ID, *dep, logs)
 }
 
-// takeUp reads dep again, as it may have been cancelled while it waited
-// for its App, and unless it was, lets c cancel it until it starts.
+// takeUp reads dep again after waiting for its App and only takes queued work.
 func (d *Deployer) takeUp(ctx context.Context, dep *domain.Deployment, c cancelRun) (bool, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	stored, err := d.deps.Deployments.GetDeployment(ctx, dep.ID)
-	if err != nil || stored.Status == domain.DeploymentCancelled {
+	if err != nil || stored.Status != domain.DeploymentQueued {
 		return false, err
 	}
 	*dep = stored

@@ -221,6 +221,16 @@ Only then does `serve` ensure the TLS certificate, prune expired sessions
 and start the daily maintenance tick, and last start the Node sampler, the
 queue and the listeners.
 
+The Template Setup worker picks up pending Setups after Deployment recovery.
+Each Setup stores the resolved plan and reserves the App, Volume and first
+Deployment IDs before doing anything. Committed resources are found only by
+those IDs, never by name. Checkpoints make the created resource links visible
+and distinguish a deleted resource from one not created yet. A full Deployment
+queue blocks Setup without leaving a queued Deployment row. The Setup admission
+holds its worker until the durable Deployment row exists. If Pantalan stops
+after that row commits but before the Setup completes, ordinary Deployment
+recovery takes the row and Setup records completion without enqueueing it again.
+
 ## Dashboard listener
 
 One HTTPS listener on `PANTALAN_DASHBOARD_ADDR` (default `:8443`) serves the
@@ -356,6 +366,21 @@ shadcn/ui components style it, and Recharts draws the sparklines.
   unsaved choices as strings keyed by declaration input name, including App
   Node IDs; an empty string means unset. It discards the draft when the
   Admin leaves the review.
+- **Template Setup.** Review offers confirmation only when Pantalan can apply
+  the whole declaration. This version supports one Image App and one Volume,
+  with the Project and App Node references and an editable App name. A Template
+  with other resources, settings or readiness checks can still be reviewed.
+  `PUT /api/v1/projects/{id}/template-setups/{setup}` confirms the review,
+  taking its existing `identity`, the draft `inputs`, and a `name` override
+  when the declaration has no App name input. `setup` is a client-generated
+  UUID; repeating it in that Project with the same identity returns the
+  original Setup, including after a Catalog refresh. A stale new confirmation
+  requires fresh review and has no side effects. Pending work continues
+  without the Dashboard.
+  The Project’s **Template Setups** list and each Setup page show created
+  resources, blockers and the first Deployment. A blocked Setup can be
+  resumed or abandoned without deleting resources. **Deployment queued**
+  completes Setup; the ordinary App owns Deployment health, logs and retry.
 - **Development.** `make web-dev`, or the compose stack's `web` service,
   runs Vite with hot reload and proxies `/api` to Pantalan. Vite serves
   `index.html` for every path, so the page gate and the CSP don't apply

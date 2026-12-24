@@ -810,6 +810,15 @@ type CloudflareConnections interface {
 	DeleteCloudflareConnection(ctx context.Context) error
 }
 
+type TemplateSetupStore interface {
+	CreateTemplateSetup(context.Context, TemplateSetupRecord) error
+	GetTemplateSetup(ctx context.Context, project, id string) (TemplateSetupRecord, error)
+	ListTemplateSetups(ctx context.Context, project string) ([]TemplateSetupRecord, error)
+	PendingTemplateSetups(context.Context) ([]TemplateSetupRecord, error)
+	UpdateTemplateSetup(context.Context, TemplateSetupRecord, domain.TemplateSetupStatus) error
+	CheckTemplateAppName(ctx context.Context, project, name string) error
+}
+
 type CatalogStore interface {
 	ReadCatalog(context.Context) (domain.CatalogSnapshot, error)
 	SaveCatalog(context.Context, domain.CatalogSnapshot) error

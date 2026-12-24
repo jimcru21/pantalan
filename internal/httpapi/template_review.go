@@ -6,23 +6,16 @@ import (
 	"net/http"
 
 	"github.com/pantalan/pantalan/internal/domain"
+	"github.com/pantalan/pantalan/internal/service"
 )
-
-// TemplateReviewIdentity identifies exactly the accepted Template being reviewed.
-type TemplateReviewIdentity struct {
-	Repository string `json:"repository"`
-	Tag        string `json:"tag"`
-	SHA256     string `json:"sha256"`
-	Slug       string `json:"slug"`
-	Revision   int64  `json:"revision"`
-}
 
 // TemplateReview is a read-only projection of an accepted Template in an existing Project.
 type TemplateReview struct {
-	Identity    TemplateReviewIdentity    `json:"identity"`
-	Project     domain.Project            `json:"project"`
-	Declaration TemplateReviewDeclaration `json:"declaration"`
-	AppNodes    []TemplateReviewNode      `json:"app_nodes"`
+	Identity     domain.TemplateReviewIdentity `json:"identity"`
+	Project      domain.Project                `json:"project"`
+	Declaration  TemplateReviewDeclaration     `json:"declaration"`
+	AppNodes     []TemplateReviewNode          `json:"app_nodes"`
+	SetupBlocker string                        `json:"setup_blocker,omitempty"`
 }
 
 type TemplateReviewDeclaration struct {
@@ -112,7 +105,8 @@ func (h *handler) reviewTemplate(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	h.writeJSON(w, http.StatusOK, TemplateReview{
-		Identity: TemplateReviewIdentity{Repository: snapshot.Repository, Tag: snapshot.Tag, SHA256: snapshot.SHA256, Slug: slug, Revision: template.Revision},
+		Identity: domain.TemplateReviewIdentity{Repository: snapshot.Repository, Tag: snapshot.Tag, SHA256: snapshot.SHA256, Slug: slug, Revision: template.Revision},
 		Project:  project, Declaration: template.TemplateReviewDeclaration, AppNodes: eligible,
+		SetupBlocker: service.TemplateSetupOffer(raw),
 	})
 }

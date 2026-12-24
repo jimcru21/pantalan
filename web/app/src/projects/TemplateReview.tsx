@@ -1,11 +1,13 @@
 import { Input } from "@ui-sdk/react/input";
 import { ArrowLeft, ChevronDown } from "lucide-react";
-import { useId, useState } from "react";
+import { useId, useRef, useState, type FormEvent } from "react";
+import { useNavigate } from "react-router";
 import { useTemplateReview } from "@/api/catalog";
 import { ApiError } from "@/api/client";
 import type { TemplateReview, TemplateReviewInput } from "@/api/generated/httpapi";
-import { Field, FormAlert, inputClass } from "@/components/form";
-import { Loading } from "@/components/spinner";
+import { useConfirmTemplateSetup } from "@/api/template-setups";
+import { errorsFor, Field, FormAlert, inputClass } from "@/components/form";
+import { Loading, Spinner } from "@/components/spinner";
 import { Button } from "@/components/ui/button";
 import {
   Select,
@@ -15,6 +17,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { templateSetupPage } from "@/projects/TemplateSetups";
 
 function focusHeading(heading: HTMLHeadingElement | null) {
   heading?.focus();
@@ -50,7 +53,7 @@ export function TemplateReviewPanel({
             : "Couldn't read this Template. Go back and try again."}
         </FormAlert>
       ) : review.data ? (
-        <TemplateReviewDraft review={review.data} />
+        <TemplateReviewDraft review={review.data} onFreshReview={() => void review.refetch()} />
       ) : null}
     </section>
   );
@@ -80,10 +83,26 @@ function inputLabel(name: string) {
     .replace(/\bApp node\b/i, "App Node");
 }
 
-function TemplateReviewDraft({ review }: { review: TemplateReview }) {
+function TemplateReviewDraft({
+  review,
+  onFreshReview,
+}: {
+  review: TemplateReview;
+  onFreshReview: () => void;
+}) {
   const { identity, project, declaration } = review;
   const [values, setValues] = useState(() => initialDraft(review));
+  const [name, setName] = useState(declaration.apps[0]?.name ?? "");
   const [advancedOpen, setAdvancedOpen] = useState(false);
+  const attempt = useRef<string>(null);
+  const confirm = useConfirmTemplateSetup(project.id);
+  const navigate = useNavigate();
+  const canConfirm = !review.setup_blocker;
+  const stale =
+    confirm.error instanceof ApiError &&
+    confirm.error.status === 409 &&
+    confirm.error.field === "identity";
+  const { byField, other } = errorsFor(confirm.error, ["name", "node_id"]);
   const advancedId = useId();
   const appNodes = review.app_nodes.map(({ id, name }) => ({ label: name, value: id }));
   const inputs = declaration.inputs.filter((input) => input.type !== "project");
@@ -93,19 +112,44 @@ function TemplateReviewDraft({ review }: { review: TemplateReview }) {
     const node = appNodes.find(({ value }) => value === values[input]);
     return node ? `${label}: ${node.label}` : label;
   };
-  const field = (input: TemplateReviewInput) => (
-    <ReviewInput
-      key={input.name}
-      input={input}
-      value={values[input.name] ?? ""}
-      required={input.required || !!(input.requiredWith && values[input.requiredWith])}
-      appNodes={appNodes}
-      onChange={(value) => setValues((draft) => ({ ...draft, [input.name]: value }))}
-    />
-  );
+  const firstApp = declaration.apps[0];
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    if (!canConfirm || !appNodes.length || !firstApp || stale || confirm.isPending) return;
+    attempt.current ??= crypto.randomUUID();
+    confirm.mutate(
+      {
+        id: attempt.current,
+        json: { identity, inputs: values, name: firstApp.displayName ? undefined : name },
+      },
+      { onSuccess: (setup) => void navigate(templateSetupPage(project.id, setup.id)) },
+    );
+  };
+  const field = (input: TemplateReviewInput) => {
+    const error =
+      input.name === firstApp?.displayName
+        ? byField.name
+        : input.name === firstApp?.node
+          ? byField.node_id
+          : undefined;
+    return (
+      <ReviewInput
+        key={input.name}
+        input={input}
+        value={values[input.name] ?? ""}
+        required={input.required || !!(input.requiredWith && values[input.requiredWith])}
+        error={error}
+        appNodes={appNodes}
+        onChange={(value) => {
+          if (error) confirm.reset();
+          setValues((draft) => ({ ...draft, [input.name]: value }));
+        }}
+      />
+    );
+  };
 
   return (
-    <div className="grid gap-5">
+    <form className="grid gap-5" onSubmit={submit}>
       <div className="grid gap-1">
         <p className="m-0">
           Project: <strong>{project.name}</strong>
@@ -119,7 +163,9 @@ function TemplateReviewDraft({ review }: { review: TemplateReview }) {
           SHA-256 <code className="font-mono text-code">{identity.sha256}</code>
         </p>
         <p className="m-0 text-meta text-muted-foreground">
-          Review only. No resources are created.
+          {canConfirm
+            ? "Confirm to create the App and Volume and queue the first Deployment. Setup continues if you leave."
+            : "Review only. No resources are created."}
         </p>
       </div>
       <section className="grid gap-2 rounded-md border p-3">
@@ -128,7 +174,11 @@ function TemplateReviewDraft({ review }: { review: TemplateReview }) {
           {declaration.apps.map((app) => (
             <li key={app.name} className="grid gap-1">
               <div>
-                App: <strong>{(app.displayName && values[app.displayName]) || app.name}</strong>
+                App:{" "}
+                <strong>
+                  {(app.displayName ? values[app.displayName] : canConfirm ? name : app.name) ||
+                    app.name}
+                </strong>
               </div>
               <code className="font-mono text-code text-muted-foreground">{app.image}</code>
               <p className="m-0 text-meta text-muted-foreground">{placement(app.node)}</p>
@@ -173,6 +223,24 @@ function TemplateReviewDraft({ review }: { review: TemplateReview }) {
           </FormAlert>
         )}
         <div className="grid gap-3 sm:grid-cols-2">
+          {canConfirm && !firstApp?.displayName && (
+            <Field label="App name" error={byField.name}>
+              {(control) => (
+                <Input
+                  {...control}
+                  name="name"
+                  className={inputClass}
+                  value={name}
+                  onValueChange={(value) => {
+                    if (byField.name) confirm.reset();
+                    setName(value);
+                  }}
+                  required
+                  autoComplete="off"
+                />
+              )}
+            </Field>
+          )}
           {inputs.filter((input) => input.group !== "advanced").map(field)}
         </div>
         {advanced.length > 0 && (
@@ -197,7 +265,37 @@ function TemplateReviewDraft({ review }: { review: TemplateReview }) {
           </>
         )}
       </section>
-    </div>
+      {review.setup_blocker ? (
+        <p className="m-0 rounded-md border p-3 text-meta text-muted-foreground">
+          {review.setup_blocker}
+        </p>
+      ) : (
+        <div className="grid justify-items-start gap-3 border-t pt-4">
+          {other && <FormAlert>{other}</FormAlert>}
+          {confirm.error &&
+            (!(confirm.error instanceof ApiError) || confirm.error.status >= 500) && (
+              <p className="m-0 text-meta text-muted-foreground">
+                The result may be unknown. Confirm again to reopen the same attempt, or check the
+                Project’s Template Setups.
+              </p>
+            )}
+          {stale ? (
+            <Button type="button" onClick={onFreshReview}>
+              Review current Template
+            </Button>
+          ) : (
+            <Button
+              type="submit"
+              disabled={!appNodes.length || confirm.isPending}
+              data-agent-confirm="Creates the App and Volume and queues the first Deployment."
+            >
+              {confirm.isPending && <Spinner />}
+              {confirm.isPending ? "Confirming…" : "Confirm Setup"}
+            </Button>
+          )}
+        </div>
+      )}
+    </form>
   );
 }
 
@@ -205,12 +303,14 @@ function ReviewInput({
   input,
   value,
   required,
+  error,
   appNodes,
   onChange,
 }: {
   input: TemplateReviewInput;
   value: string;
   required: boolean;
+  error?: string;
   appNodes: Choice[];
   onChange: (value: string) => void;
 }) {
@@ -231,7 +331,7 @@ function ReviewInput({
       ? "Required"
       : undefined;
   return (
-    <Field label={inputLabel(name)} hint={hint}>
+    <Field label={inputLabel(name)} hint={hint} error={error}>
       {(control) =>
         items ? (
           <Select

@@ -13,6 +13,8 @@ const deploymentLog = (appId: string, deploymentId: string) =>
   `${deployment(appId, deploymentId)}/log`;
 
 const projects = "/api/v1/projects";
+const project = (projectId: string) => `${projects}/${encodeURIComponent(projectId)}`;
+const templateSetups = (projectId: string) => `${project(projectId)}/template-setups`;
 
 const nodes = "/api/v1/nodes";
 const node = (nodeId: string) => `${nodes}/${encodeURIComponent(nodeId)}`;
@@ -81,7 +83,10 @@ export const projectPaths = {
   /** GET the Projects list, POST a new Project. */
   projects,
   /** GET, PUT (rename) and DELETE one Project. */
-  project: (projectId: string) => `${projects}/${encodeURIComponent(projectId)}`,
+  project,
+  templateSetups,
+  templateSetup: (projectId: string, setupId: string) =>
+    `${templateSetups(projectId)}/${encodeURIComponent(setupId)}`,
 };
 
 export const appPaths = {

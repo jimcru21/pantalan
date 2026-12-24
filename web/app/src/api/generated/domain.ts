@@ -1413,6 +1413,42 @@ export const SSHConditional: SSHPolicy = "conditional";
 export const SSHUnverified: SSHPolicy = "unverified";
 
 //////////
+// source: template_setup.go
+
+/**
+ * TemplateReviewIdentity identifies exactly the accepted Template being reviewed.
+ */
+export interface TemplateReviewIdentity {
+  repository: string;
+  tag: string;
+  sha256: string;
+  slug: string;
+  revision: number /* int64 */;
+}
+export type TemplateSetupStatus = string;
+export const TemplateSetupPending: TemplateSetupStatus = "pending";
+export const TemplateSetupBlocked: TemplateSetupStatus = "blocked";
+export const TemplateSetupComplete: TemplateSetupStatus = "complete";
+export const TemplateSetupAbandoned: TemplateSetupStatus = "abandoned";
+/**
+ * TemplateSetup reports accepted work and the identities of resources it created.
+ */
+export interface TemplateSetup {
+  id: string;
+  project_id: string;
+  identity: TemplateReviewIdentity;
+  template_name: string;
+  app_name: string;
+  volume_path: string;
+  status: TemplateSetupStatus;
+  blocker?: string;
+  app_id?: string;
+  volume_id?: string;
+  deployment_id?: string;
+  created_at: string /* RFC 3339 */;
+}
+
+//////////
 // source: upgrade.go
 
 /**

@@ -45,6 +45,7 @@ for (const viewport of ["desktop", "phone"] as const) {
       const deploy = dialog.getByRole("button", { name: "Deploy Vaultwarden" });
       await deploy.press("Enter");
       await expect(dialog.getByRole("heading", { name: "Review Vaultwarden" })).toBeFocused();
+      await expect(dialog.getByRole("button", { name: "Confirm Setup" })).toHaveCount(0);
       await expect(dialog.getByText(name, { exact: true })).toBeVisible();
       await expect(dialog.getByText("catalog-v1.2.3", { exact: true })).toBeVisible();
       await expect(dialog.getByText(digest, { exact: true })).toBeVisible();

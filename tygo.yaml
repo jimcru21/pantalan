@@ -27,6 +27,7 @@ packages:
       - ssh_ban_view.go
       - ssh_protection.go
       - ssh_status.go
+      - template_setup.go
       - upgrade.go
       - usage.go
       - volume.go
@@ -56,6 +57,7 @@ packages:
       - sessions.go
       - stream_events.go
       - template_review.go
+      - template_setup.go
       - upgrade.go
       - usage.go
       - volumes.go

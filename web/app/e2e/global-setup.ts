@@ -50,7 +50,7 @@ export default async function globalSetup() {
   const password = created.stdout.trim();
 
   // Seed the accepted bytes before serving; the review smoke exercises the real API without GitHub.
-  // The Vaultwarden v1 declaration is from pantalan-templates@349cafbf8d3562597bebc9079fde491871f86f0e.
+  // Vaultwarden is from pantalan-templates@349cafbf8d3562597bebc9079fde491871f86f0e; Workbench is an offline Setup fixture.
   const catalog = await readFile(new URL("vaultwarden-catalog.json", import.meta.url));
   const db = new DatabaseSync(join(dataDir, "pantalan.db"));
   try {

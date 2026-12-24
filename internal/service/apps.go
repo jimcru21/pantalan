@@ -50,6 +50,14 @@ func NewAppService(apps AppRepository, projects ProjectRepository, nodes *NodeSe
 }
 
 func (s *AppService) Create(ctx context.Context, app domain.App) (domain.App, error) {
+	app, err := s.prepareNewApp(ctx, app)
+	if err != nil {
+		return domain.App{}, err
+	}
+	return s.createPreparedApp(ctx, app)
+}
+
+func (s *AppService) prepareNewApp(ctx context.Context, app domain.App) (domain.App, error) {
 	withDefaults(&app)
 	if err := app.Validate(); err != nil {
 		return domain.App{}, err
@@ -69,6 +77,10 @@ func (s *AppService) Create(ctx context.Context, app domain.App) (domain.App, er
 	app.RunState = domain.AppRunning
 	app.Domains = []domain.Domain{} // added one at a time, once the App exists
 	app.Volumes = []domain.Volume{} // likewise
+	return app, nil
+}
+
+func (s *AppService) createPreparedApp(ctx context.Context, app domain.App) (domain.App, error) {
 	if err := s.apps.CreateApp(ctx, app); err != nil {
 		return domain.App{}, fmt.Errorf("create app: %w", err)
 	}

@@ -1155,23 +1155,14 @@ export const LogReplay = 256 << 10;
 // source: template_review.go
 
 /**
- * TemplateReviewIdentity identifies exactly the accepted Template being reviewed.
- */
-export interface TemplateReviewIdentity {
-  repository: string;
-  tag: string;
-  sha256: string;
-  slug: string;
-  revision: number /* int64 */;
-}
-/**
  * TemplateReview is a read-only projection of an accepted Template in an existing Project.
  */
 export interface TemplateReview {
-  identity: TemplateReviewIdentity;
+  identity: any /* domain.TemplateReviewIdentity */;
   project: any /* domain.Project */;
   declaration: TemplateReviewDeclaration;
   app_nodes: TemplateReviewNode[];
+  setup_blocker?: string;
 }
 export interface TemplateReviewDeclaration {
   name: string;
@@ -1214,6 +1205,15 @@ export interface TemplateReviewDatabase {
 export interface TemplateReviewNode {
   id: string;
   name: string;
+}
+
+//////////
+// source: template_setup.go
+
+export interface ConfirmTemplateSetupRequest {
+  identity: any /* domain.TemplateReviewIdentity */;
+  name?: string;
+  inputs: { [key: string]: string};
 }
 
 //////////

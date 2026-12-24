@@ -9,6 +9,7 @@ import { Arrive, Loading } from "@/components/spinner";
 import { AddMenu } from "@/projects/AddMenu";
 import { DeleteProjectButton } from "@/projects/DeleteProjectButton";
 import { NameButton } from "@/components/name-button";
+import { TemplateSetups } from "@/projects/TemplateSetups";
 import { UploadLimitButton } from "@/projects/UploadLimitButton";
 import { NotFoundPage, Page } from "@/shell/Page";
 
@@ -90,6 +91,7 @@ export function ProjectPage() {
       ) : (
         !apps.error && <Loading what="Apps and Databases" />
       )}
+      <TemplateSetups projectId={p.id} />
     </Page>
   );
 }

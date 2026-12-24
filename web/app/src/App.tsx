@@ -70,6 +70,10 @@ const dashboardPages: RouteObject[] = [
     lazy: loadPage(() => import("@/pages/ProjectPage"), "ProjectPage"),
   },
   {
+    path: "projects/:projectId/template-setups/:setupId",
+    lazy: loadPage(() => import("@/pages/TemplateSetupPage"), "TemplateSetupPage"),
+  },
+  {
     path: "apps/:appId",
     handle: "tabbed-page",
     lazy: loadPage(loadApp, "AppPage"),

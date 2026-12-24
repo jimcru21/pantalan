@@ -1572,14 +1572,37 @@ func (f *fakeCertificates) requested(hostname string) bool {
 // fakeScheduler queues Deployments without running them; a test runs one
 // with seam.runQueued, so it controls when a Deployment moves on.
 type fakeScheduler struct {
-	mu     sync.Mutex
-	queued []string
+	mu            sync.Mutex
+	queued        []string
+	full          bool
+	nextAdmission func()
+}
+
+func (s *fakeScheduler) setFull(full bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.full = full
+}
+
+func (s *fakeScheduler) onNextAdmission(admit func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.nextAdmission = admit
 }
 
 func (s *fakeScheduler) Enqueue(id string) error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	if s.full {
+		s.mu.Unlock()
+		return errors.New("deploy queue is full")
+	}
 	s.queued = append(s.queued, id)
+	admit := s.nextAdmission
+	s.nextAdmission = nil
+	s.mu.Unlock()
+	if admit != nil {
+		admit()
+	}
 	return nil
 }
 

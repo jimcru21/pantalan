@@ -163,11 +163,21 @@ func databaseNotFound(id string) error { return fmt.Errorf("database %s: %w", id
 // internalNameTaken is the conflict about name for an Internal name an
 // App or a Database of the Project has.
 func (s *Store) internalNameTaken(ctx context.Context, projectID, internalName string) error {
+	if err := s.checkInternalName(ctx, projectID, internalName); errors.Is(err, domain.ErrConflict) {
+		return err
+	}
+	return domain.ConflictingField("name", fmt.Sprintf("another App or Database in this Project has the Internal name %s", internalName))
+}
+
+func (s *Store) checkInternalName(ctx context.Context, projectID, internalName string) error {
 	var kind, holder string
 	err := s.db.QueryRowContext(ctx, `SELECT 'app', name FROM apps WHERE project_id = ?1 AND internal_name = ?2
 		UNION ALL SELECT 'database', name FROM databases WHERE project_id = ?1 AND internal_name = ?2`, projectID, internalName).Scan(&kind, &holder)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
 	if err != nil {
-		return domain.ConflictingField("name", fmt.Sprintf("another App or Database in this Project has the Internal name %s", internalName))
+		return err
 	}
 	return domain.ConflictingField("name", fmt.Sprintf("%s %s in this Project has the Internal name %s", kind, holder, internalName))
 }

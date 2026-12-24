@@ -1,0 +1,55 @@
+package httpapi
+
+import (
+	"net/http"
+
+	"github.com/pantalan/pantalan/internal/domain"
+)
+
+type ConfirmTemplateSetupRequest struct {
+	Identity domain.TemplateReviewIdentity `json:"identity"`
+	Name     string                        `json:"name,omitempty"`
+	Inputs   map[string]string             `json:"inputs"`
+}
+
+func (h *handler) confirmTemplateSetup(w http.ResponseWriter, r *http.Request) {
+	var req ConfirmTemplateSetupRequest
+	if err := decodeJSON(w, r, &req); err != nil {
+		h.writeError(w, err)
+		return
+	}
+	setup, err := h.deps.TemplateSetups.Confirm(r.Context(), r.PathValue("id"), r.PathValue("setup"), req.Identity, req.Name, req.Inputs)
+	h.writeTemplateSetup(w, http.StatusAccepted, setup, err)
+}
+
+func (h *handler) listTemplateSetups(w http.ResponseWriter, r *http.Request) {
+	setups, err := h.deps.TemplateSetups.List(r.Context(), r.PathValue("id"))
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	h.writeJSON(w, http.StatusOK, setups)
+}
+
+func (h *handler) getTemplateSetup(w http.ResponseWriter, r *http.Request) {
+	setup, err := h.deps.TemplateSetups.Get(r.Context(), r.PathValue("id"), r.PathValue("setup"))
+	h.writeTemplateSetup(w, http.StatusOK, setup, err)
+}
+
+func (h *handler) resumeTemplateSetup(w http.ResponseWriter, r *http.Request) {
+	setup, err := h.deps.TemplateSetups.Resume(r.Context(), r.PathValue("id"), r.PathValue("setup"))
+	h.writeTemplateSetup(w, http.StatusAccepted, setup, err)
+}
+
+func (h *handler) abandonTemplateSetup(w http.ResponseWriter, r *http.Request) {
+	setup, err := h.deps.TemplateSetups.Abandon(r.Context(), r.PathValue("id"), r.PathValue("setup"))
+	h.writeTemplateSetup(w, http.StatusOK, setup, err)
+}
+
+func (h *handler) writeTemplateSetup(w http.ResponseWriter, status int, setup domain.TemplateSetup, err error) {
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	h.writeJSON(w, status, setup)
+}

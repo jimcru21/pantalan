@@ -12,16 +12,28 @@ import (
 // the App. The next Deployment mounts it.
 func (s *AppService) AddVolume(ctx context.Context, appID, path string) (domain.App, error) {
 	v := domain.Volume{ID: domain.NewID(), Path: path, CreatedAt: s.now().UTC()}
-	err := s.live.ChangeVolumes(ctx, appID, func(app domain.App) error {
+	if err := s.addVolume(ctx, appID, v, false); err != nil {
+		return domain.App{}, fmt.Errorf("add volume: %w", err)
+	}
+	return s.Get(ctx, appID)
+}
+
+func (s *AppService) addVolume(ctx context.Context, appID string, v domain.Volume, alreadyCreated bool) error {
+	return s.live.ChangeVolumes(ctx, appID, func(app domain.App) error {
+		if existing, ok := domain.FindVolume(app.Volumes, v.ID); ok {
+			if existing.Path != v.Path || existing.Removed {
+				return domain.ConflictingField("path", "The Setup's Volume was changed or removed. Restore it before resuming.")
+			}
+			return nil
+		}
+		if alreadyCreated {
+			return domain.ConflictingField("path", "The Setup's Volume was deleted. Abandon this Setup and manage the App directly.")
+		}
 		if err := domain.CheckVolume(app.Volumes, v); err != nil {
 			return err
 		}
 		return s.apps.AddVolume(ctx, appID, v)
 	})
-	if err != nil {
-		return domain.App{}, fmt.Errorf("add volume: %w", err)
-	}
-	return s.Get(ctx, appID)
 }
 
 // UpdateVolume changes the Volume with ID volumeID of the App with ID
