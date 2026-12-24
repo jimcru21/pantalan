@@ -179,7 +179,36 @@ CMD ["httpd", "-f", "-p", "8080", "-h", "/tmp"]
     await expect(recent.getByText("No HTTP responses captured yet.")).toBeVisible();
     await expect(log.getByText("/fixture-39", { exact: true })).toHaveCount(0);
 
-    await page.route(`**${appPath}/http-access-log`, (route) => route.abort());
+    await send("/before-unconfirmed-disable");
+    await expect(log.getByText("/before-unconfirmed-disable", { exact: true })).toBeVisible();
+    const logURL = `**${appPath}/http-access-log`;
+    let disconnected = false;
+    await page.route(logURL, async (route) => {
+      if (route.request().method() === "PUT") {
+        disconnected = true;
+        await route.fulfill({ status: 202, json: { confirmed: false } });
+      } else if (disconnected) {
+        await route.fulfill({
+          json: { available: false, enabled: false, node_name: "Added Node", entries: [] },
+        });
+      } else {
+        await route.continue();
+      }
+    });
+    await recent.getByRole("button", { name: "Disable capture" }).press("Enter");
+    await expect(
+      recent.getByText("The serving Node has not confirmed the capture state or purge."),
+    ).toBeVisible();
+    await expect(recent.getByText("Added Node", { exact: true })).toBeVisible();
+    await expect(recent.getByText("Capture is disabled.")).toHaveCount(0);
+    await expect(log).toHaveCount(0);
+    expect(
+      (await api.put(`${appPath}/http-access-log`, { data: { enabled: false } })).status(),
+    ).toBe(204);
+    await page.unroute(logURL);
+    await expect(recent.getByText("Capture is disabled.")).toBeVisible();
+
+    await page.route(logURL, (route) => route.abort());
     await expect(recent.getByText("HTTP Access Log is unavailable.")).toBeVisible();
     await expect(recent.getByRole("button", { name: /capture/i })).toHaveCount(0);
     await appLog.press("Enter");
