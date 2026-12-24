@@ -342,6 +342,20 @@ shadcn/ui components style it, and Recharts draws the sparklines.
   The streams' event names and `done` reasons are generated the same
   way (`internal/httpapi/stream_events.go`), so a rename on either side
   fails the SPA's type check.
+- **Template review.** Project → Add → Templates → Deploy opens a read-only
+  review. `POST /api/v1/projects/{id}/templates/{slug}/review` takes no body
+  and uses the same-origin session check. It returns the existing Project,
+  the accepted release identity (`repository`, `tag`, `sha256`), the Template
+  `slug` and `revision`, declared resources and inputs, and eligible App
+  Nodes. It does not write resources, generate credentials, or queue
+  Deployments. Refreshing the Catalog does not replace an open review.
+  A confirmation must compare `TemplateReviewIdentity` against the accepted
+  snapshot and read the full declaration with `CatalogSnapshot.TemplateDefinition`;
+  the `TemplateReview` projection is not a resource definition to apply.
+  `TemplateReviewDraft` in `web/app/src/projects/TemplateReview.tsx` holds
+  unsaved choices as strings keyed by declaration input name, including App
+  Node IDs; an empty string means unset. It discards the draft when the
+  Admin leaves the review.
 - **Development.** `make web-dev`, or the compose stack's `web` service,
   runs Vite with hot reload and proxies `/api` to Pantalan. Vite serves
   `index.html` for every path, so the page gate and the CSP don't apply

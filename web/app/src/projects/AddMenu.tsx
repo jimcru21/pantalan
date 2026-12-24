@@ -89,7 +89,7 @@ export function AddMenu({ projectId }: { projectId: string }) {
         onClose={close}
       />
       <NewDatabaseDialog projectId={projectId} open={open === "database"} onClose={close} />
-      <CatalogDialog open={open === "templates"} onClose={close} />
+      <CatalogDialog projectId={projectId} open={open === "templates"} onClose={close} />
     </div>
   );
 }

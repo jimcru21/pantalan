@@ -1,6 +1,6 @@
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { request } from "@/api/client";
-import type { Catalog } from "@/api/generated/httpapi";
+import type { Catalog, TemplateReview } from "@/api/generated/httpapi";
 
 const path = "/api/v1/catalog";
 const key = ["catalog"] as const;
@@ -11,6 +11,22 @@ export function useCatalog(open: boolean) {
     queryKey: key,
     queryFn: async ({ signal }) => (await request<Catalog | undefined>(path, { signal })) ?? null,
     enabled: open,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    retry: false,
+  });
+}
+
+export function useTemplateReview(projectId: string, slug: string) {
+  return useQuery({
+    queryKey: ["template-review", projectId, slug],
+    queryFn: ({ signal }) =>
+      request<TemplateReview>(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/templates/${encodeURIComponent(slug)}/review`,
+        { method: "POST", signal },
+      ),
+    gcTime: 0,
+    refetchOnMount: "always",
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
     retry: false,

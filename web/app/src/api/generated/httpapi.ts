@@ -1152,6 +1152,71 @@ export const NodeSetupFailed: StreamEnd = "failed";
 export const LogReplay = 256 << 10;
 
 //////////
+// source: template_review.go
+
+/**
+ * TemplateReviewIdentity identifies exactly the accepted Template being reviewed.
+ */
+export interface TemplateReviewIdentity {
+  repository: string;
+  tag: string;
+  sha256: string;
+  slug: string;
+  revision: number /* int64 */;
+}
+/**
+ * TemplateReview is a read-only projection of an accepted Template in an existing Project.
+ */
+export interface TemplateReview {
+  identity: TemplateReviewIdentity;
+  project: any /* domain.Project */;
+  declaration: TemplateReviewDeclaration;
+  app_nodes: TemplateReviewNode[];
+}
+export interface TemplateReviewDeclaration {
+  name: string;
+  inputs: TemplateReviewInput[];
+  apps: TemplateReviewApp[];
+  databases?: TemplateReviewDatabase[];
+}
+export interface TemplateReviewInput {
+  name: string;
+  type: string;
+  required: boolean;
+  group?: string;
+  requiredWith?: string;
+  default?: string | number | boolean;
+  choices?: string[];
+}
+export interface TemplateReviewApp {
+  name: string;
+  displayName?: string;
+  node: string;
+  image: string;
+  volumes?: TemplateReviewVolume[];
+  domains?: TemplateReviewDomain[];
+}
+export interface TemplateReviewVolume {
+  name: string;
+  mountPath: string;
+}
+export interface TemplateReviewDomain {
+  name: string;
+  scheme: string;
+  hostname: string;
+}
+export interface TemplateReviewDatabase {
+  name: string;
+  node: string;
+  engine: string;
+  version: string;
+}
+export interface TemplateReviewNode {
+  id: string;
+  name: string;
+}
+
+//////////
 // source: upgrade.go
 
 /**

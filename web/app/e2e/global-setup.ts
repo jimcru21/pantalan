@@ -4,12 +4,13 @@
 // (server.ts). PANTALAN_BIN overrides the binary (default: make build's
 // bin/pantalan).
 import { execFile, spawn } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { request } from "@playwright/test";
@@ -47,6 +48,23 @@ export default async function globalSetup() {
     env,
   });
   const password = created.stdout.trim();
+
+  // Seed the accepted bytes before serving; the review smoke exercises the real API without GitHub.
+  // The Vaultwarden v1 declaration is from pantalan-templates@349cafbf8d3562597bebc9079fde491871f86f0e.
+  const catalog = await readFile(new URL("vaultwarden-catalog.json", import.meta.url));
+  const db = new DatabaseSync(join(dataDir, "pantalan.db"));
+  try {
+    db.prepare(
+      "INSERT INTO catalog(id, repository, tag, sha256, content) VALUES (1, ?, ?, ?, ?)",
+    ).run(
+      "jimcru21/pantalan-templates",
+      "catalog-v1.2.3",
+      createHash("sha256").update(catalog).digest("hex"),
+      catalog,
+    );
+  } finally {
+    db.close();
+  }
 
   let output = "";
   const serve = spawn(bin, ["serve"], { env, stdio: ["ignore", "pipe", "pipe"] });
