@@ -5,6 +5,7 @@ import { Modal } from "@/components/dialog";
 import { FormAlert } from "@/components/form";
 import { Loading } from "@/components/spinner";
 import { Button } from "@/components/ui/button";
+import { CatalogBrowser } from "@/projects/CatalogBrowser";
 
 export function CatalogDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const cached = useCatalog(open);
@@ -35,19 +36,7 @@ export function CatalogDialog({ open, onClose }: { open: boolean; onClose: () =>
           </div>
           <div className="overflow-y-auto wrap-anywhere">
             {templateList ? (
-              templateList.length > 0 ? (
-                <ul aria-label="Catalog" className="m-0 list-none divide-y p-0">
-                  {templateList.map((template) => (
-                    <li key={template.slug} className="grid gap-1 py-3 first:pt-0">
-                      <h3 className="m-0 text-sm font-semibold">{template.name}</h3>
-                      <p className="m-0 text-meta text-muted-foreground">{template.category}</p>
-                      <p className="m-0">{template.description}</p>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="m-0 text-muted-foreground">The Catalog has no Templates yet.</p>
-              )
+              <CatalogBrowser templates={templateList} />
             ) : error && !cached.isFetching && !refresh.isPending ? (
               <div className="grid justify-items-start gap-3">
                 <FormAlert>

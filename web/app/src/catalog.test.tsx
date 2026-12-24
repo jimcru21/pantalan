@@ -82,7 +82,7 @@ describe("the Catalog on a Project", () => {
     expect(await dialog.findByRole("heading", { name: "Vaultwarden" })).toBeVisible();
     expect(dialog.getByText("Security")).toBeVisible();
     expect(dialog.getByText("A self-hosted password manager.")).toBeVisible();
-    expect(dialog.getAllByRole("button").map((button) => button.textContent)).toEqual(["Close"]);
+    expect(dialog.queryByRole("button", { name: "Refresh" })).not.toBeInTheDocument();
     await user.click(dialog.getByRole("button", { name: "Close" }));
     expect(screen.getByRole("button", { name: "Add" })).toHaveFocus();
 
