@@ -178,7 +178,7 @@ export interface Catalog {
   repository: string;
   tag: string;
   sha256: string;
-  templates: any /* domain.CatalogTemplate */[];
+  templates: domain.CatalogTemplate[];
 }
 
 //////////

@@ -91,7 +91,7 @@ var catalogSchema = sync.OnceValues(func() (*jsonschema.Schema, error) {
 	return c.Compile("catalog-v1.schema.json")
 })
 
-// ValidateCatalog checks the versioned schema and embedded payloads before acceptance.
+// ValidateCatalog checks the versioned schema, declarations and embedded payloads before acceptance.
 func ValidateCatalog(data []byte) error {
 	if len(data) > MaxCatalogBytes || !utf8.Valid(data) {
 		return ErrCatalogInvalid
@@ -117,9 +117,9 @@ func ValidateCatalog(data []byte) error {
 	slugs := make(map[string]bool)
 	for _, item := range value.(map[string]any)["templates"].([]any) {
 		entry := item.(map[string]any)
-		definition := entry["definition"].(map[string]any)
-		slug := definition["slug"].(string)
-		if slugs[slug] || !staticCatalogIcon(entry["iconSvg"].(string)) {
+		definition := catalogFields(entry["definition"].(map[string]any))
+		slug := definition.text("slug")
+		if slugs[slug] || !validCatalogDefinition(definition) || !staticCatalogIcon(entry["iconSvg"].(string)) {
 			return ErrCatalogInvalid
 		}
 		slugs[slug] = true
@@ -159,9 +159,15 @@ var (
 		"preserveAspectRatio fill fill-rule fill-opacity stroke stroke-opacity stroke-width stroke-linecap stroke-linejoin " +
 		"stroke-miterlimit stroke-dasharray stroke-dashoffset opacity clip-path clip-rule clipPathUnits gradientUnits gradientTransform spreadMethod offset stop-color stop-opacity")
 	catalogSVGPaint = regexp.MustCompile(`(?i)^(?:[a-z]+|#[\da-f]{3,8}|(?:rgba?|hsla?)\([\d.,%+/\s-]+\)|url\(#[\w.-]+\))$`)
+	catalogXMLDecl  = regexp.MustCompile(`^<\?xml[\t\r\n ]+version[\t\r\n ]*=[\t\r\n ]*(?:"1\.[01]"|'1\.[01]')` +
+		`(?:[\t\r\n ]+encoding[\t\r\n ]*=[\t\r\n ]*(?:"(?i:utf-8)"|'(?i:utf-8)'))?` +
+		`(?:[\t\r\n ]+standalone[\t\r\n ]*=[\t\r\n ]*(?:"(?:yes|no)"|'(?:yes|no)'))?[\t\r\n ]*\?>`)
 )
 
 func staticCatalogIcon(svg string) bool {
+	svg = strings.TrimPrefix(svg, "\ufeff")
+	// encoding/xml treats declarations as processing instructions without checking their position or grammar.
+	svg = svg[len(catalogXMLDecl.FindString(svg)):]
 	dec := xml.NewDecoder(strings.NewReader(svg))
 	depth, nonRendering := 0, 0
 	seenRoot, hasShape := false, false

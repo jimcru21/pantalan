@@ -245,7 +245,6 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
-	t.Cleanup(func() { store.Close() })
 
 	s := &seam{
 		t:            t,
@@ -278,6 +277,7 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 		stop:         func() {},
 		cancel:       func() {},
 	}
+	t.Cleanup(func() { s.store.Close() })
 	s.deploymentReads = &countedDeployments{Store: store}
 	s.upgrader = &fakeUpgradeRunner{available: !cfg.noUpgradeUnit, now: s.clock.Now}
 	s.ssh = newFakeSSH(s)
@@ -490,6 +490,26 @@ func (s *seam) start() {
 func (s *seam) restart() {
 	s.t.Helper()
 	s.stop()
+	s.startAfterRestart()
+}
+
+func (s *seam) restartWithReopenedStore() {
+	s.t.Helper()
+	s.stop()
+	if err := s.store.Close(); err != nil {
+		s.t.Fatal(err)
+	}
+	store, err := sqlite.Open(s.t.Context(), s.storeDir)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	s.store = store
+	s.deploymentReads.Store = store
+	s.startAfterRestart()
+}
+
+func (s *seam) startAfterRestart() {
+	s.t.Helper()
 	if s.proxy != nil {
 		s.proxy = proxy.New(slog.New(slog.DiscardHandler), func(string) bool { return false })
 		s.edges.Router = s.proxy

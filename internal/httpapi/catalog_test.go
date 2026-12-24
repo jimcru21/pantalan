@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/pantalan/pantalan/internal/domain"
-	"github.com/pantalan/pantalan/internal/store/sqlite"
 )
 
 const catalogURL = "/api/v1/catalog"
@@ -53,18 +52,7 @@ func TestCatalogFirstFetchAndRestart(t *testing.T) {
 		t.Fatalf("retry = %d %s, want a verified empty Catalog", accepted.status, accepted.body)
 	}
 	available.Store(false)
-	s.stop()
-	if err := s.store.Close(); err != nil {
-		t.Fatal(err)
-	}
-	disk, err := sqlite.Open(t.Context(), s.storeDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { disk.Close() })
-	s.edges.Store = disk
-	s.start()
-	t.Cleanup(func() { s.stop() })
+	s.restartWithReopenedStore()
 	if got := s.get(catalogURL, admin); got.status != http.StatusOK || got.body != accepted.body || calls.Load() != 2 {
 		t.Fatalf("restarted cache = %d %s, calls = %d; want the accepted Catalog without checking GitHub", got.status, got.body, calls.Load())
 	}
@@ -83,6 +71,7 @@ func TestCatalogRefreshReplacesOnlyTheAcceptedSnapshot(t *testing.T) {
 		{name: "download", reason: "could not download", err: domain.ErrCatalogDownload},
 		{name: "verification", reason: "could not verify", err: domain.ErrCatalogUnverified},
 		{name: "validation", reason: "unsupported format", content: `{"schemaVersion":2,"templates":[]}`},
+		{name: "invalid declaration", reason: "invalid content", content: wrapCatalogEntries(strings.Replace(catalogEntry, `"project":"project"`, `"project":"missing"`, 1))},
 	}
 
 	revised := strings.NewReplacer(`"revision":1`, `"revision":2`, "An operator workbench.", "A revised operator workbench.").Replace(catalogEntry)
@@ -207,19 +196,8 @@ func TestCatalogRefreshReplacesOnlyTheAcceptedSnapshot(t *testing.T) {
 			t.Errorf("refresh changed %s: before %s, after %d %s", path, before, got.status, got.body)
 		}
 	}
-	s.stop()
-	if err := s.store.Close(); err != nil {
-		t.Fatal(err)
-	}
-	disk, err := sqlite.Open(t.Context(), s.storeDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { disk.Close() })
-	s.edges.Store = disk
-	s.start()
-	t.Cleanup(func() { s.stop() })
-	if got := s.get(catalogURL, token); got.status != replacement.status || got.body != replacement.body || calls.Load() != 7 {
+	s.restartWithReopenedStore()
+	if got := s.get(catalogURL, token); got.status != replacement.status || got.body != replacement.body || calls.Load() != int32(3+len(failures)) {
 		t.Fatalf("reopened cache = %d %s, calls = %d; want the replacement without checking GitHub", got.status, got.body, calls.Load())
 	}
 }
@@ -240,6 +218,7 @@ func wrapCatalogEntries(entries string) string {
 func TestCatalogRejectsInvalidStagedContent(t *testing.T) {
 	const entry = catalogEntry
 	wrap := wrapCatalogEntries
+	replace := func(old, new string) string { return wrap(strings.Replace(entry, old, new, 1)) }
 	var candidate atomic.Pointer[string]
 	s := newSeam(t, func(c *seamConfig) {
 		c.catalogReleases = catalogReleaseFunc(func(context.Context, string) (domain.CatalogSnapshot, error) {
@@ -256,8 +235,38 @@ func TestCatalogRejectsInvalidStagedContent(t *testing.T) {
 		{"nested schema violation", wrap(strings.Replace(entry, `/data`, `/../data`, 1)), "invalid content"},
 		{"unpinned Image", wrap(strings.Replace(entry, `workbench:1.0.0`, `workbench:latest`, 1)), "invalid content"},
 		{"wrong guide filename", wrap(strings.Replace(entry, `"guide.md"`, `"/guide.md"`, 1)), "invalid content"},
+		{"missing inputs", replace(`,"inputs":[{"name":"project","type":"project","required":true},{"name":"app-node","type":"app-node","required":true}]`, ""), "invalid content"},
+		{"duplicate inputs", replace(`"name":"app-node"`, `"name":"project"`), "invalid content"},
+		{"undeclared Project", replace(`"project":"project"`, `"project":"other"`), "invalid content"},
+		{"optional Project", replace(`"type":"project","required":true`, `"type":"project","required":false`), "invalid content"},
+		{"wrong App Node type", replace(`"type":"app-node"`, `"type":"string"`), "invalid content"},
+		{"duplicate App and Database names", replace(`]}]},`, `]}],"databases":[{"name":"workbench","engine":"redis","node":"app-node","version":"8.4","passwordInput":"password","persistence":true}]},`), "invalid content"},
+		{"shared App Node input", replace(`]}]},`, `]},{"name":"other","image":"example/workbench:1.0.0","node":"app-node"}]},`), "invalid content"},
+		{"undeclared Database password", wrap(strings.NewReplacer(
+			`"inputs":[`, `"inputs":[{"name":"extra-node","type":"app-node","required":true},`,
+			`]}]},`, `]}],"databases":[{"name":"redis","engine":"redis","node":"extra-node","version":"8.4","passwordInput":"password","persistence":true}]},`,
+		).Replace(entry)), "invalid content"},
+		{"display name must be a required string input", replace(`"node":"app-node","volumes"`, `"node":"app-node","displayName":"app-node","volumes"`), "invalid content"},
+		{"duplicate mount path", replace(`"mountPath":"/data"}`, `"mountPath":"/data"},{"name":"extra","mountPath":"/data"}`), "invalid content"},
+		{"readiness without HTTP port", replace(`"node":"app-node","volumes"`, `"node":"app-node","readiness":{"path":"/alive"},"volumes"`), "invalid content"},
+		{"unknown Domain hostname input", replace(`"node":"app-node","volumes"`, `"node":"app-node","httpPort":80,"domains":[{"name":"web","scheme":"https","hostname":"missing"}],"volumes"`), "invalid content"},
+		{"incompatible setting payload", replace(`"node":"app-node","volumes"`, `"node":"app-node","settings":[{"name":"MODE","source":"fixed","value":"demo","input":"project"}],"volumes"`), "invalid content"},
+		{"Project as a setting input", replace(`"node":"app-node","volumes"`, `"node":"app-node","settings":[{"name":"MODE","source":"input","input":"project"}],"volumes"`), "invalid content"},
+		{"fixed credential setting", replace(`"node":"app-node","volumes"`, `"node":"app-node","settings":[{"name":"ADMIN_TOKEN","source":"fixed","value":"example"}],"volumes"`), "invalid content"},
+		{"undeclared HTTPS Domain", replace(`"node":"app-node","volumes"`, `"node":"app-node","settings":[{"name":"ORIGIN","source":"domain-https-origin","domain":"web"}],"volumes"`), "invalid content"},
+		{"enum default outside choices", replace(`"inputs":[`, `"inputs":[{"name":"mode","type":"enum","required":false,"choices":["one"],"default":"two"},`), "invalid content"},
+		{"invalid requiredWith", replace(`"inputs":[`, `"inputs":[{"name":"mode","type":"string","required":false,"requiredWith":"project"},`), "invalid content"},
+		{"URL credentials in default", replace(`"inputs":[`, `"inputs":[{"name":"mode","type":"string","required":false,"default":"https://demo@example.test/"},`), "invalid content"},
+		{"invalid upstream URL", replace(`https://example.test/workbench/docs`, `https://example.test:65536/docs`), "invalid content"},
+		{"unknown SPDX identifier", replace(`"license":"MIT"`, `"license":"Not-An-SPDX-License"`), "invalid content"},
 		{"empty guide payload", wrap(strings.Replace(entry, `# Getting started`, `  `, 1)), "invalid content"},
 		{"nonstatic SVG", wrap(strings.Replace(entry, `<path`, `<script/><path`, 1)), "invalid content"},
+		{"SVG processing instruction", replace(`<svg`, `<?test marker?><svg`), "invalid content"},
+		{"misplaced XML declaration", replace(`<path`, `<?xml version=\"1.0\"?><path`), "invalid content"},
+		{"XML declaration after leading space", replace(`<svg`, ` <?xml version=\"1.0\"?><svg`), "invalid content"},
+		{"repeated XML declaration", replace(`<svg`, `<?xml version=\"1.0\"?><?xml version=\"1.0\"?><svg`), "invalid content"},
+		{"malformed XML declaration", replace(`<svg`, `<?xml encoding=\"UTF-8\"?><svg`), "invalid content"},
+		{"non-UTF-8 XML declaration", replace(`<svg`, `<?xml version=\"1.0\" encoding=\"ISO-8859-1\"?><svg`), "invalid content"},
 		{"oversized Catalog", wrap(entry) + strings.Repeat(" ", domain.MaxCatalogBytes), "invalid content"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -271,7 +280,7 @@ func TestCatalogRejectsInvalidStagedContent(t *testing.T) {
 			}
 		})
 	}
-	valid := wrap(entry)
+	valid := replace(`<svg`, `<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg`)
 	candidate.Store(&valid)
 	got := s.do(http.MethodPost, catalogURL+"/refresh", "", token)
 	if got.status != http.StatusOK || !strings.Contains(got.body, `"name":"Workbench","category":"Productivity","description":"An operator workbench."`) || !strings.Contains(got.body, `"guide_markdown":"# Getting started"`) {

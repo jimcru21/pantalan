@@ -11,7 +11,8 @@ export function useCatalog(open: boolean) {
     queryKey: key,
     queryFn: async ({ signal }) => (await request<Catalog | undefined>(path, { signal })) ?? null,
     enabled: open,
-    staleTime: Infinity,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
     retry: false,
   });
 }
@@ -32,7 +33,10 @@ export function useRefreshCatalog() {
         : undefined;
       return { catalog, changed };
     },
-    onSuccess: ({ catalog }) => client.setQueryData(key, catalog),
+    onSuccess: async ({ catalog }) => {
+      await client.cancelQueries({ queryKey: key, exact: true });
+      client.setQueryData(key, catalog);
+    },
   });
   return { ...refresh, isRefreshing };
 }

@@ -36,14 +36,14 @@ export function CatalogBrowser({ templates }: { templates: Catalog["templates"] 
   if (guide) {
     return (
       <section className="grid justify-items-start gap-3">
-        <h3 ref={focus} tabIndex={-1} className="m-0 text-base font-semibold">
+        <h3 ref={focus} tabIndex={-1} className="m-0 text-sm font-semibold">
           {guide.name} guide
         </h3>
         <Button variant="small" onClick={() => setSelection({ slug: guide.slug, reading: false })}>
           <ArrowLeft data-icon="inline-start" aria-hidden="true" />
           Back to Templates
         </Button>
-        <div className="min-w-0 max-w-[70ch] [&_blockquote]:border-s-2 [&_blockquote]:ps-3 [&_code]:font-mono [&_h1]:text-base [&_h2]:text-base [&_:is(h1,h2,h3,h4,h5,h6)]:mt-4 [&_:is(h1,h2,h3,h4,h5,h6)]:mb-1 [&_:is(h1,h2,h3,h4,h5,h6)]:font-semibold [&_ol]:list-decimal [&_p]:my-2 [&_pre]:my-2 [&_pre]:overflow-x-auto [&_pre]:rounded-sm [&_pre]:bg-muted [&_pre]:p-3 [&_pre]:wrap-normal [&_ul]:list-disc [&_:is(ol,ul)]:ps-5">
+        <div className="min-w-0 max-w-[70ch] [&_blockquote]:border-s-2 [&_blockquote]:ps-3 [&_code]:font-mono [&_code]:text-code [&_:is(h1,h2,h3,h4,h5,h6)]:mt-4 [&_:is(h1,h2,h3,h4,h5,h6)]:mb-1 [&_:is(h1,h2,h3,h4,h5,h6)]:text-sm [&_:is(h1,h2,h3,h4,h5,h6)]:font-semibold [&_ol]:list-decimal [&_p]:my-2 [&_pre]:my-2 [&_pre]:overflow-x-auto [&_pre]:rounded-sm [&_pre]:bg-muted [&_pre]:p-3 [&_pre]:wrap-normal [&_ul]:list-disc [&_:is(ol,ul)]:ps-5">
           <Markdown
             skipHtml
             disallowedElements={["img"]}

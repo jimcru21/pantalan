@@ -1,25 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type { Project } from "../src/api/generated/domain";
-import type { Catalog } from "../src/api/generated/httpapi";
+import { vaultwardenCatalog } from "../src/test/catalog-fixture";
 import { expect, test } from "./fixtures";
-
-const cached: Catalog = {
-  repository: "jimcru21/pantalan-templates",
-  tag: "catalog-v1.2.3",
-  sha256: "a".repeat(64),
-  templates: [
-    {
-      slug: "vaultwarden",
-      name: "Vaultwarden",
-      category: "Security",
-      description: "A self-hosted password manager.",
-      icon_svg: "",
-      icon_attribution: "Vaultwarden contributors",
-      icon_license: "MIT",
-      guide_markdown: "Getting started",
-    },
-  ],
-};
 
 test("browses cached Templates and returns keyboard focus to Add", async ({ page, admin, api }) => {
   const name = `catalog-${randomBytes(4).toString("hex")}`;
@@ -29,7 +11,7 @@ test("browses cached Templates and returns keyboard focus to Add", async ({ page
   const path = `/projects/${id}`;
   let refreshes = 0;
   try {
-    await page.route("**/api/v1/catalog", (route) => route.fulfill({ json: cached }));
+    await page.route("**/api/v1/catalog", (route) => route.fulfill({ json: vaultwardenCatalog }));
     await page.route("**/api/v1/catalog/refresh", (route) => {
       refreshes++;
       return route.abort();

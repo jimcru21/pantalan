@@ -62,3 +62,5 @@ packages:
     preserve_comments: types
     frontmatter: |
       import type * as domain from "./domain";
+    type_mappings:
+      domain.CatalogTemplate: domain.CatalogTemplate

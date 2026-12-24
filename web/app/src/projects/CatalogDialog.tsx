@@ -13,14 +13,15 @@ export function CatalogDialog({ open, onClose }: { open: boolean; onClose: () =>
   const { mutate, isRefreshing } = refresh;
   const started = useRef(false);
   const catalog = cached.data;
+  const confirmedAbsent = catalog === null && cached.isSuccess && cached.fetchStatus === "idle";
   useEffect(() => {
-    if (open && catalog === null && !started.current && !isRefreshing) {
+    if (open && confirmedAbsent && !started.current && !isRefreshing) {
       started.current = true;
       mutate();
     }
-  }, [open, catalog, isRefreshing, mutate]);
+  }, [open, confirmedAbsent, isRefreshing, mutate]);
 
-  const error = cached.error ?? refresh.error;
+  const error = catalog ? refresh.error : (cached.error ?? refresh.error);
   const errorDetail = error instanceof ApiError ? error.message : "Pantalan did not answer.";
   const changed = refresh.data?.changed;
   const templateList = catalog?.templates;
@@ -30,7 +31,7 @@ export function CatalogDialog({ open, onClose }: { open: boolean; onClose: () =>
         <div className="grid max-h-[inherit] grid-rows-[auto_minmax(0,1fr)] gap-4 p-5">
           <div className="grid gap-4">
             <div className="flex items-center justify-between gap-3">
-              <h2 id={titleId} className="m-0 text-base font-semibold">
+              <h2 id={titleId} className="m-0 text-xl font-semibold">
                 Templates
               </h2>
               <Button variant="secondary" onClick={close}>
