@@ -18,6 +18,7 @@ export function LogView({
   end = "End of the log.",
   className,
   isStreamOpen,
+  renderOutput,
 }: {
   stream: LogStream;
   label: string;
@@ -25,13 +26,16 @@ export function LogView({
   end?: ReactNode;
   className?: string;
   isStreamOpen?: () => boolean;
+  renderOutput?: (output: LogStream) => ReactNode;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const refusal = refusals[stream.state];
   const pinned = useRef(true);
-  const [paused, setPaused] = useState<Pick<LogStream, "text" | "omitted">>();
-  const { text, omitted } = paused ?? stream;
+  const [paused, setPaused] = useState<LogStream>();
+  const output = paused ?? stream;
+  const { text, omitted } = output;
   const done = stream.state === "done";
+  const formatted = renderOutput !== undefined;
 
   useLayoutEffect(() => {
     const el = box.current;
@@ -50,14 +54,25 @@ export function LogView({
     });
     opened.observe(dialog, { attributeFilter: ["open"] });
     return () => opened.disconnect();
-  }, [text, omitted, paused, isStreamOpen]);
+  }, [text, omitted, paused, isStreamOpen, renderOutput]);
+
+  useLayoutEffect(() => {
+    if (!formatted || paused) return;
+    // Reflowing wrapped rows at a new viewport size isn't a scroll-up.
+    function followResize() {
+      const el = box.current;
+      if (el && pinned.current) el.scrollTop = el.scrollHeight;
+    }
+    window.addEventListener("resize", followResize);
+    return () => window.removeEventListener("resize", followResize);
+  }, [formatted, paused]);
 
   function onScroll({ currentTarget: el }: UIEvent<HTMLDivElement>) {
     const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight <= 4;
     if (!isStreamOpen) {
       pinned.current = atBottom;
     } else if (!paused && !atBottom && isStreamOpen()) {
-      setPaused({ text, omitted });
+      setPaused(output);
     }
   }
 
@@ -77,17 +92,18 @@ export function LogView({
         onScroll={onScroll}
         className={cn(
           "max-h-[60vh] min-h-24 overflow-auto bg-log px-4 py-3 font-mono text-xs leading-[1.55] text-log-foreground",
+          formatted && "[overflow-anchor:none]",
           className,
         )}
       >
         {omitted && <p className="m-0 text-log-muted italic">Earlier output omitted</p>}
-        {text ? (
-          <pre className="m-0 font-[inherit] whitespace-pre-wrap [overflow-wrap:anywhere]">
-            {text}
-          </pre>
-        ) : (
-          (paused || stream.state === "open") && <p className="m-0 text-log-muted">{empty}</p>
-        )}
+        {text
+          ? (renderOutput?.(output) ?? (
+              <pre className="m-0 font-[inherit] whitespace-pre-wrap [overflow-wrap:anywhere]">
+                {text}
+              </pre>
+            ))
+          : (paused || stream.state === "open") && <p className="m-0 text-log-muted">{empty}</p>}
         {!isStreamOpen && done && <p className="m-0 text-log-muted">{end}</p>}
       </div>
       {paused && (

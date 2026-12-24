@@ -185,15 +185,20 @@ describe("the App Log", () => {
     const next = latest(eventSources);
     act(() => next.open());
     print(next, "output after Start\n");
-    expect(log.textContent).toBe("output before Stop\n");
+    expect(log).toHaveTextContent("output before Stop");
+    expect(log).not.toHaveTextContent("output after Start");
     expect(ending).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Jump to latest" }));
-    expect(log.textContent).toBe("output after Start\n");
+    expect(log).toHaveTextContent("output after Start");
+    expect(log).not.toHaveTextContent("output before Stop");
   });
 
-  it("says so when the App has no live Deployment, rather than showing an empty log", async () => {
-    const { stream } = await openAppLog([], "/apps/app7/logs");
+  it("distinguishes no live Deployment from empty output even with a filter", async () => {
+    const { stream, user, log } = await openAppLog([], "/apps/app7/logs");
+    await user.type(screen.getByRole("searchbox", { name: "Filter messages" }), "timeout");
+    expect(log).toHaveTextContent("No output yet.");
+    expect(log).not.toHaveTextContent("No matches in loaded output.");
 
     act(() => stream.emit(AppLogNoLiveDeployment, { type: StreamDone }));
 
@@ -201,7 +206,8 @@ describe("the App Log", () => {
     expect(
       within(region()).getByText(/No live Deployment, so nothing to follow/),
     ).toBeInTheDocument();
-    expect(within(region()).queryByText("No output yet.")).not.toBeInTheDocument();
+    expect(log).not.toHaveTextContent("No output yet.");
+    expect(log).not.toHaveTextContent("No matches in loaded output.");
     expect(within(region()).queryByText("End of the log.")).not.toBeInTheDocument();
   });
 
@@ -236,7 +242,7 @@ describe("the App Log", () => {
   });
 
   it("shows a refused connection without replacing the paused output", async () => {
-    const { user, log, stream } = await openAppLog();
+    const { user, log, stream } = await openAppLog([live], "/apps/app7/logs");
     print(stream, "reading this\n");
     scrollLog(log, 100);
     print(stream, "last available line\n");
@@ -246,7 +252,8 @@ describe("the App Log", () => {
     const refusal = await within(region()).findByRole("status");
     expect(refusal).toHaveTextContent("The server refused this log stream. Reload to try again.");
     expect(log).not.toContainElement(refusal);
-    expect(log.textContent).toBe("reading this\n");
+    expect(log).toHaveTextContent("reading this");
+    expect(log).not.toHaveTextContent("last available line");
 
     await user.click(screen.getByRole("button", { name: "Jump to latest" }));
     expect(log).toHaveTextContent("last available line");

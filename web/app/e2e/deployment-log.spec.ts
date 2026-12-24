@@ -245,6 +245,7 @@ async function jumpToLatestWithKeyboard(
 
 test.describe("the Deployment Log", () => {
   let repo = "";
+  let projectId = "";
   let deployed: Deployment | undefined;
   let hostname = "";
   let warmMarker = "";
@@ -282,6 +283,17 @@ test.describe("the Deployment Log", () => {
       const built = [...new Set(images.stdout.split("\n").filter(Boolean))];
       if (built.length) await run("docker", ["rmi", "--force", ...built]);
     }
+    if (projectId) {
+      const networks = await run("docker", [
+        "network",
+        "ls",
+        "--quiet",
+        "--filter",
+        `label=pantalan.project=${projectId}`,
+      ]);
+      const ids = networks.stdout.split("\n").filter(Boolean);
+      if (ids.length) await run("docker", ["network", "rm", ...ids]);
+    }
     if (repo) await rm(repo, { recursive: true, force: true });
   });
 
@@ -291,9 +303,10 @@ test.describe("the Deployment Log", () => {
       data: { name: `smoke-${randomBytes(4).toString("hex")}` },
     });
     expect(project.status(), await project.text()).toBe(201);
+    projectId = ((await project.json()) as Project).id;
     const created = await api.post("/api/v1/apps", {
       data: {
-        project_id: ((await project.json()) as Project).id,
+        project_id: projectId,
         name: "smoke",
         repo_url: repo,
         branch: "main",
@@ -428,10 +441,17 @@ test.describe("the Deployment Log", () => {
     await expect(log).toContainText("the smoke App on stderr");
 
     const region = page.getByRole("region", { name: "App Log" });
+    const filter = region.getByRole("searchbox", { name: "Filter messages" });
+    await expect(filter).toHaveCount(0); // The Overview is unchanged.
     const readApp = await api.get(`/api/v1/apps/${app}`);
     expect(readApp.status()).toBe(200);
     const container = ((await readApp.json()) as App).deployment_summary?.live?.container_id;
     if (!container) throw new Error("expected the live container");
+    const containerLog = await run("docker", ["logs", "--timestamps", container]);
+    const stdoutTime = containerLog.stdout.match(/^(\S+) the smoke App on stdout$/m)?.[1];
+    const stderrTime = containerLog.stderr.match(/^(\S+) the smoke App on stderr$/m)?.[1];
+    if (!stdoutTime || !stderrTime) throw new Error("expected both recorded timestamps");
+
     const print = (text: string, lines = 1) =>
       run("docker", [
         "exec",
@@ -446,7 +466,36 @@ test.describe("the Deployment Log", () => {
 
     await print("scrollable output", 80);
     for (const tab of ["Overview", "Logs"]) {
-      if (tab === "Logs") await region.getByRole("link", { name: "Open Logs" }).click();
+      if (tab === "Logs") {
+        await expect(log.locator("time")).toHaveCount(0); // Overview is still plain text.
+        await region.getByRole("link", { name: "Open Logs" }).click();
+        for (const recorded of [stdoutTime, stderrTime]) {
+          const time = log.locator(`time[datetime="${recorded}"]`);
+          await expect(time).toHaveText(new Date(recorded).toISOString());
+        }
+
+        // A single unbroken token needs more than one line, not a horizontal scroller.
+        const viewport = page.viewportSize()!;
+        await page.setViewportSize({ width: 390, height: 844 });
+        await atBottom(log).toBe(true);
+        const token = "x".repeat(1_200);
+        await print(token);
+        const line = log.getByText(`${token} 1`, { exact: true });
+        await expect(line).toBeAttached();
+        expect(
+          await line.evaluate((el) => {
+            const range = document.createRange();
+            range.selectNodeContents(el);
+            const view = el.closest('[role="log"]')!;
+            return range.getClientRects().length > 1 && view.scrollWidth === view.clientWidth;
+          }),
+        ).toBe(true);
+        await test.info().attach("App Log wraps on a phone", {
+          body: await region.screenshot(),
+          contentType: "image/png",
+        });
+        await page.setViewportSize(viewport);
+      }
       await expect(log).toContainText("scrollable output 80");
       await atBottom(log).toBe(true);
       await log.focus();
@@ -471,6 +520,49 @@ test.describe("the Deployment Log", () => {
       await expect(log).toContainText(`${tab} output after resuming`);
       await atBottom(log).toBe(true);
     }
+
+    const clear = region.getByRole("button", { name: "Clear filter" });
+    await expect(filter).toHaveAccessibleDescription("Only filters loaded output.");
+    await print("detail [.*]", 80);
+    await print("detail X");
+    await expect(log).toContainText("detail X 1");
+
+    await filter.focus();
+    await page.keyboard.type(new Date(stdoutTime).toISOString());
+    await expect(log).toContainText("No matches in loaded output.");
+    await page.keyboard.press("Tab");
+    await expect(clear).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(filter).toBeFocused();
+    await expect(filter).toHaveValue("");
+    await expect(log).toContainText("detail X 1");
+
+    await page.keyboard.type("DeTaIl [.*]");
+    await expect(log).toContainText("detail [.*] 80");
+    await expect(log).not.toContainText("detail X 1");
+    await print("detail [.*] while following");
+    await expect(log).toContainText("detail [.*] while following");
+    await atBottom(log).toBe(true);
+    await log.press("Home");
+    await expect(region.getByText("Auto-scroll paused")).toBeVisible();
+    await print("evicting-" + "x".repeat(1_300), 220); // More than the 256 KiB browser replay.
+    await print("detail [.*] while paused");
+
+    await filter.fill("detail X");
+    await expect(log).toContainText("detail X 1");
+    await expect(log).not.toContainText("detail [.*]");
+    await expect(region.getByText("Auto-scroll paused")).toBeVisible();
+    await filter.fill("DeTaIl [.*]");
+    await expect(log).toContainText("detail [.*] 80");
+    await expect(log).not.toContainText("detail [.*] while paused");
+    await log.focus();
+    await jumpToLatestWithKeyboard(page, region, log, "App Log paused with an active filter");
+    await expect(filter).toHaveValue("DeTaIl [.*]");
+    await expect(log).toContainText("detail [.*] while paused");
+    await expect(log).toContainText("Earlier output omitted");
+    await expect(log).not.toContainText("detail [.*] 80");
+    await expect(log).not.toContainText("detail X 1");
+    await clear.press("Enter");
 
     // A new Deployment replaces the container the log follows.
     const repeat = await deployFromDashboard(page, app, "Deploy");

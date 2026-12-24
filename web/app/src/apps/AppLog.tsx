@@ -1,6 +1,7 @@
 // The App Log on an App's page: what its live container prints, followed
 // live from its last 200 lines.
-import { useEffect, useRef, type ReactNode } from "react";
+import { Input, InputClear, InputGroup } from "@ui-sdk/react/input";
+import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { AppStateStopped } from "@/api/generated/domain";
 import {
   type App,
@@ -9,8 +10,13 @@ import {
   AppLogStopped,
 } from "@/api/generated/httpapi";
 import { appPaths } from "@/api/paths";
-import { useIsLogStreamOpen, useLogStream, useRestartLogStream } from "@/api/streams";
-import { buttonClass } from "@/components/form";
+import {
+  useIsLogStreamOpen,
+  useLogStream,
+  useRestartLogStream,
+  type LogStream,
+} from "@/api/streams";
+import { buttonClass, Field, inputClass } from "@/components/form";
 import { Panel } from "@/components/panel";
 import { LogView } from "@/logs/LogView";
 
@@ -26,17 +32,24 @@ export function AppLog({
   liveID,
   action,
   logClass,
+  searchable,
 }: {
   app: App;
   liveID?: string;
   action?: ReactNode;
   logClass?: string;
+  searchable?: boolean;
 }) {
   const url = appPaths.appLogStream(app.id);
-  const stream = useLogStream(url);
+  const stream = useLogStream(url, { appLog: true });
   const isStreamOpen = useIsLogStreamOpen(url);
   const followAgain = useRestartLogStream(url);
   const ended = stream.state === "done" ? stream.done : undefined;
+  const [filter, setFilter] = useState("");
+  const renderOutput = useCallback(
+    (output: LogStream) => <AppLogRows output={output} filter={filter} />,
+    [filter],
+  );
 
   const knownLive = useRef(liveID);
   useEffect(() => {
@@ -57,12 +70,33 @@ export function AppLog({
 
   return (
     <Panel title="App Log" action={action}>
+      {searchable && (
+        <div className="border-b px-4 py-3">
+          <Field label="Filter messages" hint="Only filters loaded output.">
+            {(control) => (
+              <InputGroup className="flex items-center gap-2">
+                <Input
+                  {...control}
+                  type="search"
+                  value={filter}
+                  onValueChange={setFilter}
+                  className={`${inputClass} min-w-0 max-w-80 [&::-webkit-search-cancel-button]:hidden`}
+                />
+                <InputClear className={`${buttonClass.secondary} shrink-0`}>
+                  Clear filter
+                </InputClear>
+              </InputGroup>
+            )}
+          </Field>
+        </div>
+      )}
       <LogView
         key={app.id}
         stream={stream}
         isStreamOpen={isStreamOpen}
         label="App Log"
         className={logClass}
+        renderOutput={searchable ? renderOutput : undefined}
         end={
           ended === AppLogNoLiveDeployment ? (
             "No live Deployment, so nothing to follow. Deploy the App to see what it prints."
@@ -81,3 +115,37 @@ export function AppLog({
     </Panel>
   );
 }
+
+const AppLogRows = memo(function AppLogRows({
+  output: { text, appLog },
+  filter,
+}: {
+  output: LogStream;
+  filter: string;
+}) {
+  if (!appLog) return text;
+  const query = filter.toLowerCase();
+  const rows: ReactNode[] = [];
+  let start = 0;
+  for (const [end, cursor] of appLog.ends) {
+    const next = end - appLog.offset;
+    const message = text.slice(start, next);
+    start = next;
+    if (query && !message.toLowerCase().includes(query)) continue;
+
+    // The existing reconnect cursor is "<Deployment ID>@<Unix nanoseconds>".
+    const nanos = cursor.slice(cursor.lastIndexOf("@") + 1);
+    const millis = Number(nanos.slice(0, -6));
+    const time = millis > 0 ? new Date(millis).toISOString() : undefined;
+    const recorded = time?.replace("Z", `${nanos.slice(-6)}Z`);
+    rows.push(
+      <div key={end} className="grid sm:grid-cols-[24ch_minmax(0,1fr)] sm:gap-x-3">
+        <time dateTime={recorded} title={recorded} className="text-log-muted">
+          {time}
+        </time>
+        <span className="whitespace-pre-wrap [overflow-wrap:anywhere]">{message}</span>
+      </div>,
+    );
+  }
+  return rows.length ? rows : <p className="m-0 text-log-muted">No matches in loaded output.</p>;
+});
