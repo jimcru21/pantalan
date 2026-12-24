@@ -92,10 +92,9 @@ func validCatalogDefinition(definition catalogFields) bool {
 		return false
 	}
 
-	workloads, placements, hostnames := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	workloads, hostnames := map[string]bool{}, map[string]bool{}
 	workload := func(item catalogFields) bool {
-		node := item.text("node")
-		return requiredInput(node, "app-node") && addCatalogName(placements, node) && addCatalogName(workloads, item.text("name"))
+		return requiredInput(item.text("node"), "app-node") && addCatalogName(workloads, item.text("name"))
 	}
 	for _, raw := range definition.list("apps") {
 		app := catalogFields(raw.(map[string]any))

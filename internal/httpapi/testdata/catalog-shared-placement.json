@@ -1,0 +1,68 @@
+{
+  "schemaVersion": 1,
+  "templates": [
+    {
+      "definition": {
+        "schemaVersion": 1,
+        "slug": "shared-workbench",
+        "revision": 1,
+        "applicationVersion": "1.0.0",
+        "name": "Shared Workbench",
+        "category": "Productivity",
+        "description": "A controlled fixture for Apps and a Database on one App Node.",
+        "icon": {
+          "file": "icon.svg",
+          "license": "MIT",
+          "attribution": "Pantalan Templates contributors"
+        },
+        "guide": "guide.md",
+        "upstream": {
+          "repository": "https://example.com/workbench/source",
+          "documentation": "https://example.com/workbench/docs"
+        },
+        "project": "workspace",
+        "inputs": [
+          {
+            "name": "workspace",
+            "type": "project",
+            "required": true
+          },
+          {
+            "name": "shared-node",
+            "type": "app-node",
+            "required": true
+          },
+          {
+            "name": "queue-password",
+            "type": "secret",
+            "required": true
+          }
+        ],
+        "apps": [
+          {
+            "name": "web",
+            "image": "example/workbench:1.0.0",
+            "node": "shared-node"
+          },
+          {
+            "name": "worker",
+            "image": "example/workbench-worker:1.0.0",
+            "node": "shared-node"
+          }
+        ],
+        "databases": [
+          {
+            "name": "queue",
+            "engine": "redis",
+            "version": "8.4",
+            "persistence": true,
+            "passwordInput": "queue-password",
+            "node": "shared-node"
+          }
+        ]
+      },
+      "iconSvg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 4 4\"><path d=\"M0 0h4v4H0z\"/></svg>\n",
+      "guideMarkdown": "# Shared Workbench\n\nThe web App, worker App, and queue Database use the same App Node.\n"
+    }
+  ]
+}
