@@ -117,10 +117,17 @@ export function Modal({
     initialFocus?.current?.focus();
   }, [open, dialog, initialFocus]);
 
+  function close() {
+    if (!dialog?.open) return;
+    dialog.close();
+    // The native close event is queued; focus can return before it fires.
+    onClose();
+  }
+
   const parts: DialogParts = {
     titleId,
     descriptionId,
-    close: () => dialog?.close(),
+    close,
     isOpen: () => !!dialog?.open,
   };
 
@@ -129,8 +136,10 @@ export function Modal({
       ref={setDialog}
       aria-labelledby={titleId}
       aria-describedby={described ? descriptionId : undefined}
-      onClose={(event) => {
-        if (event.target === event.currentTarget) onClose();
+      onCancel={(event) => {
+        if (event.target !== event.currentTarget || event.defaultPrevented) return;
+        event.preventDefault();
+        close();
       }}
       className={cn(
         // whitespace-normal: a dialog opened from a table Cell would inherit its nowrap.

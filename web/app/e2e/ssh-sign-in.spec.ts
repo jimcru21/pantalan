@@ -165,7 +165,8 @@ test("lists and lifts only the local SSH ban selected with the keyboard", async 
   await page.keyboard.press("Escape");
   await expect(button).toBeFocused();
   expect(requests).toBe(0);
-  await button.press("Space");
+  await page.keyboard.press("Space");
+  await expect(confirm.getByRole("button", { name: "Cancel" })).toBeFocused();
   await confirm.getByRole("button", { name: "Lift ban" }).press("Enter");
   await expect(button).toBeDisabled();
   await expect(button.getByRole("img", { name: "In progress" })).toBeVisible();
