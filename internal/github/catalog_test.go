@@ -41,6 +41,7 @@ func TestCatalogReleaseVerification(t *testing.T) {
 		want  error
 	}{
 		{name: "matching release and signed asset"},
+		{name: "matching release with v0.2 evidence", alter: "v0.2"},
 		{name: "altered bytes", alter: "bytes", want: domain.ErrCatalogUnverified},
 		{name: "wrong repository claim", alter: "repo", want: domain.ErrCatalogUnverified},
 		{name: "wrong tag claim", alter: "tag", want: domain.ErrCatalogUnverified},
@@ -63,6 +64,8 @@ func TestCatalogReleaseVerification(t *testing.T) {
 			ref, identity, predicate := fixtureCatalogRef, "https://dotcom.releases.github.com", "https://in-toto.io/attestation/release/v0.1"
 			body, signer := fixtureCatalog, trust
 			switch tc.alter {
+			case "v0.2":
+				predicate = "https://in-toto.io/attestation/release/v0.2"
 			case "repo":
 				repo = "other/pantalan-templates"
 			case "tag":
@@ -70,7 +73,7 @@ func TestCatalogReleaseVerification(t *testing.T) {
 			case "asset":
 				asset = "other.json"
 			case "predicate":
-				predicate = "https://example.test/other/v1"
+				predicate = "https://in-toto.io/attestation/release/v0.3"
 			case "ref":
 				ref = strings.Repeat("a", 40)
 			case "identity":
