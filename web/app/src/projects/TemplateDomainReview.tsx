@@ -5,6 +5,9 @@ import {
   AuthorityLetsEncrypt,
   AuthorityLetsEncryptStaging,
   AuthorityNone,
+  TemplateFieldAuthority,
+  TemplateFieldReplaceDNS,
+  TemplateSchemeHTTPS,
   type TemplateDomainOptions,
 } from "@/api/generated/domain";
 import type { TemplateReviewDomain } from "@/api/generated/httpapi";
@@ -20,8 +23,8 @@ import {
 } from "@/components/ui/select";
 import { zoneOf } from "@/dns/zone";
 
-export const dnsField = (input: string) => `replace_dns_record.${input}`;
-export const authorityField = (input: string) => `certificate_authority.${input}`;
+export const dnsField = (input: string) => TemplateFieldReplaceDNS + input;
+export const authorityField = (input: string) => TemplateFieldAuthority + input;
 
 type Choice = { label: string; value: string; disabled?: boolean };
 const dnsChoices = [
@@ -75,7 +78,10 @@ export function TemplateDomainReview({
               : `Cloudflare Zone: ${zone}.`
           }
           onChange={(value) =>
-            onChange({ ...options, replace_dns_record: value === "manual" ? false : undefined })
+            onChange({
+              certificate_authority: options?.certificate_authority,
+              replace_dns_record: value === "manual" ? false : undefined,
+            })
           }
         />
       ) : (
@@ -83,7 +89,7 @@ export function TemplateDomainReview({
           Set DNS by hand: point its A record at the App Node’s Public IP.
         </p>
       )}
-      {declaration.scheme === "https" && (
+      {declaration.scheme === TemplateSchemeHTTPS && (
         <DomainChoice
           label={`Certificate authority for ${label}`}
           name={authorityName}

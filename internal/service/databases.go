@@ -702,12 +702,19 @@ func DatabaseHealthCheck(db domain.Database) []string { return engineOf(db.Engin
 // databaseContainerName names a Database's container and its volume.
 func databaseContainerName(id string) string { return domain.DatabaseContainerPrefix + id }
 
-func (s *DatabaseService) start(ctx context.Context, rt Runtime, db domain.Database) {
-	for _, network := range []string{networkName(db.ProjectID), databasesNetworkName(db.ProjectID)} {
-		if err := rt.EnsureNetwork(ctx, network, map[string]string{domain.ProjectLabel: db.ProjectID}); err != nil {
-			s.setState(ctx, db, domain.DatabaseFailed, fmt.Sprintf("create the Project's network: %v", err))
-			return
+func ensureDatabaseNetworks(ctx context.Context, rt Runtime, project string) error {
+	for _, network := range []string{networkName(project), databasesNetworkName(project)} {
+		if err := rt.EnsureNetwork(ctx, network, map[string]string{domain.ProjectLabel: project}); err != nil {
+			return fmt.Errorf("create the Project's network: %w", err)
 		}
+	}
+	return nil
+}
+
+func (s *DatabaseService) start(ctx context.Context, rt Runtime, db domain.Database) {
+	if err := ensureDatabaseNetworks(ctx, rt, db.ProjectID); err != nil {
+		s.setState(ctx, db, domain.DatabaseFailed, err.Error())
+		return
 	}
 	if _, err := rt.Start(ctx, DatabaseContainer(db)); err != nil {
 		s.setState(ctx, db, domain.DatabaseFailed, fmt.Sprintf("start the container: %v", err))

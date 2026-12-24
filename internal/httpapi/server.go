@@ -148,6 +148,7 @@ func NewHandler(deps Deps) http.Handler {
 	api.HandleFunc("DELETE /api/v1/projects/{id}", h.deleteProject)
 	// POST gives this read-only Dashboard action the session's same-origin check.
 	api.HandleFunc("POST /api/v1/projects/{id}/templates/{slug}/review", h.reviewTemplate)
+	api.HandleFunc("POST /api/v1/internal-name-preview", h.previewInternalName)
 	api.HandleFunc("GET /api/v1/projects/{id}/template-setups", h.listTemplateSetups)
 	api.HandleFunc("GET /api/v1/projects/{id}/template-setups/{setup}", h.getTemplateSetup)
 	api.HandleFunc("PUT /api/v1/projects/{id}/template-setups/{setup}", h.confirmTemplateSetup)

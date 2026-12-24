@@ -12,6 +12,29 @@ import { projectPaths } from "@/api/paths";
 const listKey = (project: string) => ["template-setups", project] as const;
 const setupKey = (project: string, id: string) => [...listKey(project), id] as const;
 
+const attemptPrefix = (project: string) => `pantalan:template-setup:${project}:`;
+
+export function pendingTemplateAttempts(project: string) {
+  const prefix = attemptPrefix(project);
+  return new Set(
+    Object.keys(sessionStorage)
+      .filter((key) => key.startsWith(prefix))
+      .map((key) => sessionStorage.getItem(key)),
+  );
+}
+
+export function rememberTemplateAttempt(project: string, slug: string) {
+  const key = attemptPrefix(project) + slug;
+  const attempt = sessionStorage.getItem(key) ?? crypto.randomUUID();
+  sessionStorage.setItem(key, attempt);
+  return attempt;
+}
+
+export function forgetTemplateAttempt(project: string, slug: string, id: string) {
+  const key = attemptPrefix(project) + slug;
+  if (sessionStorage.getItem(key) === id) sessionStorage.removeItem(key);
+}
+
 export function useTemplateSetups(project: string) {
   return useQuery({
     queryKey: listKey(project),

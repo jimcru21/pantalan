@@ -11,6 +11,34 @@ type TemplateReviewIdentity struct {
 	Revision   int64  `json:"revision"`
 }
 
+const (
+	TemplateInputProject  = "project"
+	TemplateInputAppNode  = "app-node"
+	TemplateInputHostname = "hostname"
+	TemplateInputEmail    = "email"
+	TemplateInputSecret   = "secret"
+	TemplateInputInteger  = "integer"
+	TemplateInputPort     = "port"
+	TemplateInputBoolean  = "boolean"
+	TemplateInputEnum     = "enum"
+	TemplateInputString   = "string"
+	TemplateGroupAdvanced = "advanced"
+	TemplateSchemeHTTP    = "http"
+	TemplateSchemeHTTPS   = "https"
+
+	TemplateBooleanTrue     = "true"
+	TemplateBooleanFalse    = "false"
+	TemplateFieldAttempt    = "id"
+	TemplateFieldIdentity   = "identity"
+	TemplateFieldName       = "name"
+	TemplateFieldNode       = "node_id"
+	TemplateFieldInputs     = "inputs."
+	TemplateFieldNames      = "names."
+	TemplateFieldExtraEnv   = "extra_env."
+	TemplateFieldAuthority  = "certificate_authority."
+	TemplateFieldReplaceDNS = "replace_dns_record."
+)
+
 type TemplateSetupStatus string
 
 const (
@@ -23,6 +51,7 @@ const (
 type TemplateDomainOptions struct {
 	CertificateAuthority CertificateAuthority `json:"certificate_authority,omitempty"`
 	ReplaceDNSRecord     *bool                `json:"replace_dns_record,omitempty"`
+	DNSConflictToken     string               `json:"dns_conflict_token,omitempty"`
 }
 
 // TemplateSetup reports accepted work and the identities of resources it created.

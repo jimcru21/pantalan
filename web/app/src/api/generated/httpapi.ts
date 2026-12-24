@@ -1043,6 +1043,7 @@ export interface NewProject {
 export interface ErrorResponse {
   error: string;
   field?: string;
+  dns_conflict_token?: string;
 }
 
 //////////
@@ -1208,6 +1209,12 @@ export interface TemplateReviewDatabase {
 export interface TemplateReviewNode {
   id: string;
   name: string;
+}
+export interface InternalNamePreviewRequest {
+  name: string;
+}
+export interface InternalNamePreview {
+  internal_name: string;
 }
 
 //////////

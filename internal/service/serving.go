@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sync"
 
 	"github.com/pantalan/pantalan/internal/domain"
@@ -107,7 +108,11 @@ func (s *Serving) Node(_ context.Context, app domain.App) string {
 // anything. No two changes run at once. With nothing live, the next
 // go-live routes the Domains the App has then.
 func (s *Serving) ChangeDomains(ctx context.Context, appID string, replaceDNS bool, change func(before domain.App) error) error {
-	changeDNS, err := s.changeDomains(ctx, appID, replaceDNS, change)
+	addRecord := s.dns.Keep
+	if replaceDNS {
+		addRecord = s.dns.Replace
+	}
+	changeDNS, err := s.changeDomains(ctx, appID, "", addRecord, change)
 	if err != nil {
 		return err
 	}
@@ -118,7 +123,7 @@ func (s *Serving) ChangeDomains(ctx context.Context, appID string, replaceDNS bo
 // changeDomains is ChangeDomains up to the DNS records, which it returns
 // the change of: that waits on Cloudflare outside changing, ordered
 // under it (DNSService.Changed).
-func (s *Serving) changeDomains(ctx context.Context, appID string, replaceDNS bool, change func(before domain.App) error) (changeDNS func(context.Context), err error) {
+func (s *Serving) changeDomains(ctx context.Context, appID, replay string, addRecord func(context.Context, string), change func(before domain.App) error) (changeDNS func(context.Context), err error) {
 	s.changing.Lock()
 	defer s.changing.Unlock()
 	before, err := s.deps.Apps.GetApp(ctx, appID)
@@ -140,6 +145,10 @@ func (s *Serving) changeDomains(ctx context.Context, appID string, replaceDNS bo
 			return !exists || !dom.Enabled || dom.ManualDNSRecord
 		})
 	}
+	if replay != "" {
+		// Re-run effects when Setup stopped after inserting this Domain.
+		before.Domains = slices.DeleteFunc(before.Domains, func(d domain.Domain) bool { return d.Hostname == replay })
+	}
 	for _, b := range before.Domains {
 		if _, ok := domain.FindDomain(after.Domains, b.Hostname); !ok {
 			if err := s.certs.Drop(ctx, after, b.Hostname); err != nil {
@@ -157,7 +166,7 @@ func (s *Serving) changeDomains(ctx context.Context, appID string, replaceDNS bo
 			s.certs.Revoke(ctx, after, a.Hostname)
 		}
 	}
-	return s.dns.Changed(before.Domains, after.Domains, replaceDNS), nil
+	return s.dns.Changed(before.Domains, after.Domains, addRecord), nil
 }
 
 // isOriginCA says whether d's Certificate authority is Cloudflare Origin

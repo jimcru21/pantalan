@@ -288,19 +288,24 @@ func TestTemplateSetupPreservesFailedDatabaseAndApps(t *testing.T) {
 }
 
 func TestTemplateSetupRecoversDatabaseInterruptedBeforeOrDuringHealthWatch(t *testing.T) {
-	for _, interrupted := range []string{"before launch", "while starting"} {
+	for _, interrupted := range []string{"before launch", "created", "while starting", "exited"} {
 		t.Run(interrupted, func(t *testing.T) {
 			s := setupSeam(t, databaseTemplate())
 			project, session := s.project(), withSession(s.signedIn())
 			path := "/api/v1/projects/" + project + "/template-setups/6b920ad4-01de-4c52-90f2-2858a1b50c81"
 			review := s.setupReview(project, session)
 			starting := make(chan struct{})
-			if interrupted == "before launch" {
-				s.runtime.mu.Lock()
-				s.runtime.beforeStart = func(ctx context.Context) error {
+			if interrupted == "before launch" || interrupted == "created" {
+				stop := func(ctx context.Context) error {
 					close(starting)
 					<-ctx.Done()
 					return ctx.Err()
+				}
+				s.runtime.mu.Lock()
+				if interrupted == "created" {
+					s.runtime.afterCreate = stop
+				} else {
+					s.runtime.beforeStart = stop
 				}
 				s.runtime.mu.Unlock()
 			} else {
@@ -310,7 +315,7 @@ func TestTemplateSetupRecoversDatabaseInterruptedBeforeOrDuringHealthWatch(t *te
 			if got := s.do(http.MethodPut, path, body, session); got.status != http.StatusAccepted {
 				t.Fatalf("confirm = %d %s", got.status, got.body)
 			}
-			if interrupted == "before launch" {
+			if interrupted == "before launch" || interrupted == "created" {
 				awaitSetupAdmission(t, starting)
 			} else {
 				s.clock.waitForTimer(t)
@@ -320,7 +325,7 @@ func TestTemplateSetupRecoversDatabaseInterruptedBeforeOrDuringHealthWatch(t *te
 			db := "/api/v1/databases/" + id
 			connection := s.get(db+"/connection", session)
 			before, hasContainer := s.runtime.databaseContainer(id)
-			if hasContainer != (interrupted == "while starting") {
+			if hasContainer != (interrupted != "before launch") {
 				t.Fatalf("unexpected container before restart: %v", hasContainer)
 			}
 			if hasContainer {
@@ -332,8 +337,30 @@ func TestTemplateSetupRecoversDatabaseInterruptedBeforeOrDuringHealthWatch(t *te
 				t.Fatalf("an App was admitted before a Database was ready: %v", got)
 			}
 			s.setupReview(project, session) // Catalog refresh cannot change accepted configuration.
+			if interrupted == "exited" {
+				if err := s.runtime.Stop(t.Context(), before.id); err != nil {
+					t.Fatal(err)
+				}
+			}
 			s.runtime.execAnswers(0, "ready")
 			s.restartWithReopenedStore()
+			if interrupted == "exited" {
+				blocked := s.waitForSetup(path, session, "blocked")
+				if !strings.Contains(blocked.body, "is failed") {
+					t.Fatalf("exited container didn't block Setup: %s", blocked.body)
+				}
+				if got := s.do(http.MethodPut, path, body, session); got.status != http.StatusAccepted || got.body != blocked.body {
+					t.Fatalf("replayed blocked confirmation = %d %s", got.status, got.body)
+				}
+				if after, ok := s.runtime.databaseContainer(id); !ok || after.id != before.id || !after.exited ||
+					s.runtime.volume(before.mounts[0].Volume) != "partially initialized" {
+					t.Fatal("Setup restarted or replaced the exited container or lost data")
+				}
+				if len(s.scheduler.take()) != 0 {
+					t.Fatal("Setup queued an App with a failed Database")
+				}
+				return
+			}
 			complete := s.waitForSetup(path, session, "complete")
 			if got := setupResourceID(t, s.get(databases, session)); got != id {
 				t.Fatalf("restart replaced Database %s with %s", id, got)
@@ -344,6 +371,9 @@ func TestTemplateSetupRecoversDatabaseInterruptedBeforeOrDuringHealthWatch(t *te
 			after, ok := s.runtime.databaseContainer(id)
 			if !ok || (hasContainer && (after.id != before.id || s.runtime.volume(before.mounts[0].Volume) != "partially initialized")) {
 				t.Fatalf("restart did not resume the Database in place: before %+v, after %+v", before, after)
+			}
+			if after.network != "pantalan-"+project || after.alsoNetwork != "pantalan-"+project+"-databases" || after.alias != "workbench-db" {
+				t.Fatalf("Database recovered with wrong networks or alias: %+v", after)
 			}
 			for i, app := range setupAppProgress(t, complete, 2) {
 				if app.ID != apps[i].ID || app.DeploymentID == "" {

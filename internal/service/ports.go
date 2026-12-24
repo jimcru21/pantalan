@@ -484,6 +484,9 @@ type Runtime interface {
 	// Running answers whether the container is running now: false once
 	// it has exited, ErrNotFound if it does not exist.
 	Running(ctx context.Context, containerID string) (bool, error)
+	// ContainerStatus distinguishes a created container from one that exited.
+	// ErrNotFound means there is no container with this name or ID.
+	ContainerStatus(ctx context.Context, containerID string) (string, error)
 	// Upstream returns the host:port the container's port is published on
 	// now. It changes when Docker restarts the container.
 	Upstream(ctx context.Context, containerID string, port int) (string, error)
@@ -727,10 +730,11 @@ type Cloudflare interface {
 
 // CloudflareRecord is a DNS record of a hostname in a Cloudflare zone.
 type CloudflareRecord struct {
-	ID      string
-	Type    string // A, AAAA or CNAME
-	Content string // the address or hostname it points at
-	Proxied bool
+	ID         string
+	Type       string // A, AAAA or CNAME
+	Content    string // the address or hostname it points at
+	Proxied    bool
+	ModifiedOn string // Cloudflare's revision timestamp for the record.
 	// Managed is true when it carries Pantalan's marker: Pantalan
 	// created or adopted it, and may change or delete it.
 	Managed bool
@@ -820,7 +824,8 @@ type TemplateSetupStore interface {
 	CheckTemplateInternalName(ctx context.Context, project, name string) error
 	CheckTemplateHostname(ctx context.Context, hostname string) error
 	CreateTemplateDomain(ctx context.Context, project, setup, app string, d domain.Domain) error
-	// CreateTemplateWorkloads writes the prepared Apps and Databases as a batch.
+	// CreateTemplateWorkloads writes the Apps, Databases and checkpoint, clearing
+	// credentials from the accepted plan in the same transaction.
 	CreateTemplateWorkloads(context.Context, TemplateSetupRecord) error
 	ResumeFixedTemplateDatabases(context.Context) error
 }

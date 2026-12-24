@@ -71,12 +71,20 @@ test("corrects conflicting names, reopens a lost confirmation and shows public D
     });
     await confirm.press("Enter");
     await expect(dialog.getByText(/result may be unknown/)).toBeVisible();
-    await confirm.press("Enter");
+    const stored = JSON.stringify(await page.evaluate(() => Object.entries(sessionStorage)));
+    expect(stored).toContain(attempts[0]!.split("/").at(-1));
+    expect(stored).not.toContain("My Workbench");
+    expect(stored).not.toContain(hostnameFree);
+    await page.reload();
     await expect(page.getByRole("heading", { name: "Set up My Workbench" })).toBeVisible();
+    expect(new URL(page.url()).pathname).toBe(attempts[0]!.slice("/api/v1".length));
     await expect(page.getByRole("status", { name: "Template Setup status" })).toHaveText(
       "Deployment queued",
     );
-    expect(attempts).toEqual([attempts[0], attempts[0]]);
+    expect(attempts).toHaveLength(1);
+    expect(JSON.stringify(await page.evaluate(() => Object.entries(sessionStorage)))).not.toContain(
+      attempts[0]!.split("/").at(-1),
+    );
     const setups = (await (
       await api.get(`/api/v1${path}/template-setups`)
     ).json()) as TemplateSetup[];

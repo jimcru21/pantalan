@@ -44,22 +44,22 @@ func (d setupDeclaration) resolveInputs(supplied map[string]string) (map[string]
 			known++
 		} else if input.Default != nil {
 			value = scalarEnv(input.Default)
-			if input.Type == "integer" || input.Type == "port" {
+			if input.Type == domain.TemplateInputInteger || input.Type == domain.TemplateInputPort {
 				// Catalog validation limits these defaults to safe integral JSON numbers.
 				n, _ := strconv.ParseFloat(value, 64)
 				value = strconv.FormatFloat(n, 'f', 0, 64)
 			}
 		}
 		switch input.Type {
-		case "string":
+		case domain.TemplateInputString:
 			if strings.TrimSpace(value) == "" {
 				value = ""
 			}
-		case "secret":
+		case domain.TemplateInputSecret:
 		default:
 			value = strings.TrimSpace(value)
 		}
-		if input.Type == "hostname" {
+		if input.Type == domain.TemplateInputHostname {
 			value = strings.ToLower(value)
 		}
 		values[input.Name] = value
@@ -69,13 +69,13 @@ func (d setupDeclaration) resolveInputs(supplied map[string]string) (map[string]
 	}
 	for _, input := range d.inputs {
 		// App and Database planning validate placement using their ordinary rules.
-		if input.Type == "app-node" {
+		if input.Type == domain.TemplateInputAppNode {
 			continue
 		}
 		value := values[input.Name]
-		field := "inputs." + input.Name
+		field := domain.TemplateFieldInputs + input.Name
 		if len(d.apps) == 1 && len(d.databases) == 0 && input.Name == d.apps[0].displayName {
-			field = "name"
+			field = domain.TemplateFieldName
 		}
 		if value == "" {
 			if input.Required || values[input.RequiredWith] != "" {
@@ -87,28 +87,28 @@ func (d setupDeclaration) resolveInputs(supplied map[string]string) (map[string]
 			return nil, domain.InvalidField(field, "Use a single line without NUL characters.")
 		}
 		switch input.Type {
-		case "hostname":
+		case domain.TemplateInputHostname:
 			if err := domain.ValidateHostname(value); err != nil {
 				return nil, setupDomainField(field, err)
 			}
-		case "email":
+		case domain.TemplateInputEmail:
 			if address, err := mail.ParseAddress(value); err != nil || address.Address != value {
 				return nil, domain.InvalidField(field, "Enter an email address without a display name.")
 			}
-		case "enum":
+		case domain.TemplateInputEnum:
 			if !slices.Contains(input.Choices, value) {
 				return nil, domain.InvalidField(field, "Choose one of the declared options.")
 			}
-		case "boolean":
-			if value != "true" && value != "false" {
+		case domain.TemplateInputBoolean:
+			if value != domain.TemplateBooleanTrue && value != domain.TemplateBooleanFalse {
 				return nil, domain.InvalidField(field, "Choose Yes or No.")
 			}
-		case "integer":
+		case domain.TemplateInputInteger:
 			const maxSafe = 1<<53 - 1
 			if n, err := strconv.ParseInt(value, 10, 54); err != nil || n < -maxSafe {
 				return nil, domain.InvalidField(field, "Enter a whole number in the supported range.")
 			}
-		case "port":
+		case domain.TemplateInputPort:
 			if n, err := strconv.ParseUint(value, 10, 16); err != nil || n == 0 {
 				return nil, domain.InvalidField(field, "Enter a port from 1 to 65535.")
 			}
@@ -141,7 +141,7 @@ func (a setupAppDeclaration) resolveEnv(inputs map[string]string, extra []domain
 			}
 		}
 	}
-	field := "extra_env." + a.app.Name
+	field := domain.TemplateFieldExtraEnv + a.app.Name
 	for _, entry := range extra {
 		if owned[entry.Name] {
 			return nil, domain.InvalidField(field, "A Template setting already uses this name. Change it through its declared input.")
@@ -158,6 +158,15 @@ func (a setupAppDeclaration) resolveEnv(inputs map[string]string, extra []domain
 		if strings.ContainsRune(name, 0) || strings.ContainsRune(value, 0) {
 			return nil, domain.InvalidField(field, "Env vars cannot contain NUL characters.")
 		}
+	}
+	if _, err := configuredAppPort(a.app.Port, env); err != nil {
+		for _, setting := range a.settings {
+			if setting.Name == "PORT" && setting.Source == "input" {
+				field = domain.TemplateFieldInputs + setting.Input
+				break
+			}
+		}
+		return nil, domain.InvalidField(field, "Set PORT to a whole number from 1 to 65535.")
 	}
 	return env, nil
 }

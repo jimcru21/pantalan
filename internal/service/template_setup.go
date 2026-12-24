@@ -13,7 +13,7 @@ import (
 	"github.com/pantalan/pantalan/internal/domain"
 )
 
-var ErrTemplateReviewStale = domain.ConflictingField("identity", "The reviewed Template is no longer available. Review the current Template before confirming.")
+var ErrTemplateReviewStale = domain.ConflictingField(domain.TemplateFieldIdentity, "The reviewed Template is no longer available. Review the current Template before confirming.")
 
 // TemplateSetupPlan is the resolved configuration and reserved resource IDs;
 // it is stored at acceptance and never resolved from the Catalog on replay.
@@ -120,7 +120,7 @@ type TemplateSetupConfirmation struct {
 
 func (s *TemplateSetupService) Confirm(ctx context.Context, project, id string, identity domain.TemplateReviewIdentity, name string, names, inputs map[string]string, options map[string]domain.TemplateDomainOptions, extra map[string][]domain.TemplateEnvEntry) (TemplateSetupConfirmation, error) {
 	if !setupID.MatchString(id) {
-		return TemplateSetupConfirmation{}, domain.InvalidField("id", "Use a UUID for the Setup attempt.")
+		return TemplateSetupConfirmation{}, domain.InvalidField(domain.TemplateFieldAttempt, "Use a UUID for the Setup attempt.")
 	}
 	// The replay check precedes validation of current Catalog and workload state.
 	s.confirm.Lock()
@@ -128,7 +128,7 @@ func (s *TemplateSetupService) Confirm(ctx context.Context, project, id string, 
 	existing, err := s.store.GetTemplateSetup(ctx, project, id)
 	if err == nil {
 		if existing.Plan.Identity != identity {
-			return TemplateSetupConfirmation{}, domain.ConflictingField("id", "This Setup attempt already belongs to a different Template review.")
+			return TemplateSetupConfirmation{}, domain.ConflictingField(domain.TemplateFieldAttempt, "This Setup attempt already belongs to a different Template review.")
 		}
 		return TemplateSetupConfirmation{TemplateSetup: existing.view()}, nil
 	}
@@ -161,7 +161,7 @@ func (s *TemplateSetupService) Confirm(ctx context.Context, project, id string, 
 	}
 	d, reason := templateSetupDeclaration(raw)
 	if reason != "" {
-		return TemplateSetupConfirmation{}, domain.InvalidField("identity", reason)
+		return TemplateSetupConfirmation{}, domain.InvalidField(domain.TemplateFieldIdentity, reason)
 	}
 	if err := d.validateNames(name, names); err != nil {
 		return TemplateSetupConfirmation{}, err
@@ -203,7 +203,7 @@ func (s *TemplateSetupService) Confirm(ctx context.Context, project, id string, 
 			return TemplateSetupConfirmation{}, err
 		}
 		if err := checkName(db.Name); err != nil {
-			return TemplateSetupConfirmation{}, setupDomainField("names."+decl.database.Name, err)
+			return TemplateSetupConfirmation{}, setupDomainField(domain.TemplateFieldNames+decl.database.Name, err)
 		}
 		plan.Databases = append(plan.Databases, TemplateSetupDatabasePlan{
 			Key: decl.database.Name, Database: db, Password: db.Password, RootPassword: db.RootPassword,
@@ -215,7 +215,7 @@ func (s *TemplateSetupService) Confirm(ctx context.Context, project, id string, 
 		override := name
 		if candidate, ok := names[a.app.Name]; ok {
 			if candidate == "" {
-				return TemplateSetupConfirmation{}, domain.InvalidField(d.appField(a, "name"), "Enter an App name.")
+				return TemplateSetupConfirmation{}, domain.InvalidField(d.appField(a, domain.TemplateFieldName), "Enter an App name.")
 			}
 			override = candidate
 		}
@@ -381,14 +381,13 @@ func (s *TemplateSetupService) runPending(ctx context.Context) (waiting bool, fa
 func (s *TemplateSetupService) apply(ctx context.Context, r TemplateSetupRecord) error {
 	if r.Step < setupWorkloads {
 		if err := s.createWorkloads(ctx, r); err != nil {
-			return s.block(ctx, r, err, "Couldn't create the resources. Check their App Nodes and names, then resume.")
+			var field *domain.FieldError
+			if errors.As(err, &field) {
+				return s.block(ctx, r, err, "Couldn't create the resources. Check their App Nodes and names, then resume.")
+			}
+			return err
 		}
 		r.Step = setupWorkloads
-		if len(r.Plan.Databases) == 0 {
-			if err := s.store.UpdateTemplateSetup(ctx, r, domain.TemplateSetupPending); err != nil {
-				return err
-			}
-		}
 	}
 	for _, d := range r.Plan.Databases {
 		if err := s.databases.ensureTemplateDatabaseStarted(ctx, d.Database.ID); err != nil && !errors.Is(err, domain.ErrNotFound) {
@@ -475,13 +474,6 @@ func (s *TemplateSetupService) apply(ctx context.Context, r TemplateSetupRecord)
 }
 
 func (s *TemplateSetupService) createWorkloads(ctx context.Context, r TemplateSetupRecord) error {
-	if len(r.Plan.Databases) == 0 {
-		// App-only batches have a separate checkpoint; the reserved ID survives a restart.
-		_, err := s.apps.apps.GetApp(ctx, r.Plan.Apps[0].App.ID)
-		if !errors.Is(err, domain.ErrNotFound) {
-			return err
-		}
-	}
 	for _, a := range r.Plan.Apps {
 		if _, err := s.apps.nodes.SelectAppNode(ctx, a.App.NodeID); err != nil {
 			return err

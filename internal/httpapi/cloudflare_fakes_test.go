@@ -348,7 +348,10 @@ func (c *fakeCloudflare) SSLMode(_ context.Context, _, zoneID string) (domain.Cl
 	return domain.CloudflareSSLMode(c.sslModeNow(zoneID)), nil
 }
 
-func (c *fakeCloudflare) SetSSLMode(_ context.Context, _, zoneID string, mode domain.CloudflareSSLMode) error {
+func (c *fakeCloudflare) SetSSLMode(ctx context.Context, _, zoneID string, mode domain.CloudflareSSLMode) error {
+	if err := c.answering(ctx, "SetSSLMode"); err != nil {
+		return err
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.sslWritesTried++

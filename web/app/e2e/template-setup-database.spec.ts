@@ -58,6 +58,28 @@ test("corrects a Database name in review and opens the ordinary running Database
     const confirm = dialog.getByRole("button", { name: "Confirm Setup" });
     await confirm.press("Enter");
     await expect(name).toHaveAccessibleDescription(/Internal name queue/);
+    const older = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const finished = Promise.withResolvers<void>();
+    await page.route("**/api/v1/internal-name-preview", async (route) => {
+      if (route.request().postDataJSON().name !== "Obsolete name") return route.continue();
+      const response = await route.fetch();
+      older.resolve();
+      await release.promise;
+      await route.fulfill({ response }).catch(() => undefined); // Superseded request may be aborted.
+      finished.resolve();
+    });
+    try {
+      await name.fill("Obsolete name");
+      await older.promise;
+      await name.fill("Jobs Store K");
+      await expect(dialog.getByText("jobs-store-k", { exact: true })).toBeVisible();
+    } finally {
+      release.resolve();
+    }
+    await finished.promise;
+    await expect(dialog.getByText("jobs-store-k", { exact: true })).toBeVisible();
+    await expect(dialog.getByText("obsolete-name", { exact: true })).toHaveCount(0);
     await name.fill("Jobs Store");
     await expect(dialog.getByText("jobs-store", { exact: true })).toBeVisible();
     await secret.fill(url);

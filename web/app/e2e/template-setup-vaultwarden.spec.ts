@@ -14,6 +14,72 @@ const hostname = "vaultwarden.smoke.invalid";
 const smtpPassword = "vaultwarden-test-mail-credential";
 const customSecret = "vaultwarden-test-extra-credential";
 
+test("reload recovers an accepted Vaultwarden Setup without recovering its secret", async ({
+  page,
+  context,
+  admin,
+  api,
+}) => {
+  const project = await api.post("/api/v1/projects", { data: { name: "Lost Setup Reply" } });
+  expect(project.status()).toBe(201);
+  const { id } = (await project.json()) as Project;
+  const path = `/projects/${id}`;
+  const setPath = `/api/v1${path}/template-setups`;
+  const appsPath = `/api/v1/apps?project_id=${id}`;
+  let accepted: { path: string; value: string } | undefined;
+  try {
+    await page.goto(path);
+    await page.getByLabel("Username").fill(admin.username);
+    await page.getByLabel("Password").fill(admin.password);
+    await page.getByRole("button", { name: "Sign in" }).press("Enter");
+    await page.getByRole("button", { name: "Add" }).press("Enter");
+    await page.getByRole("button", { name: "Templates", exact: true }).press("Enter");
+    const dialog = page.getByRole("dialog", { name: "Templates" });
+    await dialog.getByRole("button", { name: "Deploy Vaultwarden" }).press("Enter");
+    await dialog
+      .getByRole("textbox", { name: "Hostname", exact: true })
+      .fill("lost-reply.smoke.invalid");
+    await dialog.getByRole("button", { name: "Advanced inputs" }).press("Enter");
+    await dialog.getByLabel("SMTP host", { exact: true }).fill("mail.smoke.invalid");
+    await dialog.getByLabel("SMTP from", { exact: true }).fill("vault@smoke.invalid");
+    await dialog.getByRole("button", { name: "Add secret" }).press("Enter");
+    await dialog.getByLabel("Secret 1 name").fill("EXTRA_SECRET");
+    await dialog.getByLabel("Secret 1 value").fill(customSecret);
+    await page.route(`**${setPath}/*`, async (route) => {
+      if (route.request().method() !== "PUT") return route.continue();
+      expect(accepted, "the Dashboard must not repeat confirmation after reload").toBeUndefined();
+      const reply = await route.fetch();
+      expect(reply.status()).toBe(202);
+      const { recovery } = (await reply.json()) as { recovery: { value: string }[] };
+      accepted = { path: new URL(route.request().url()).pathname, value: recovery[0]!.value };
+      await route.abort();
+    });
+    await dialog.getByRole("button", { name: "Confirm Setup" }).press("Enter");
+    await expect(dialog.getByText(/result may be unknown/)).toBeVisible();
+    if (!accepted) throw new Error("the server never accepted confirmation");
+    const stored = JSON.stringify({
+      browser: await context.storageState({ indexedDB: true }),
+      tab: await page.evaluate(() => [Object.entries(sessionStorage), history.state]),
+    });
+    expect(stored.includes(accepted.value) || stored.includes(customSecret)).toBe(false);
+    await page.reload();
+    await expect(page.getByRole("heading", { name: "Set up Vaultwarden" })).toBeVisible();
+    expect(new URL(page.url()).pathname).toBe(accepted.path.slice("/api/v1".length));
+    await expect(page.getByText("Save your recovery values now")).toHaveCount(0);
+    const reply = await api.get(accepted.path);
+    expect(reply.ok()).toBe(true);
+    const body = await reply.text();
+    expect(
+      body.includes(accepted.value) || body.includes(customSecret) || body.includes('"recovery"'),
+    ).toBe(false);
+    expect(await (await api.get(setPath)).json()).toHaveLength(1);
+  } finally {
+    const apps = (await (await api.get(appsPath)).json()) as AppListItem[];
+    for (const app of apps) await api.delete(`/api/v1/apps/${app.id}`);
+    await api.delete(`/api/v1/projects/${id}`);
+  }
+});
+
 async function installTestCertificate() {
   const dir = process.env.PANTALAN_SMOKE_DATA_DIR!;
   const key = join(dir, "vaultwarden-key.pem");
@@ -127,6 +193,10 @@ test("deploys the offline Vaultwarden declaration and shows recovery only once",
     await dialog.getByLabel("SMTP host", { exact: true }).fill("mail.smoke.invalid");
     await dialog.getByLabel("SMTP from", { exact: true }).fill("vault@smoke.invalid");
     await dialog.getByLabel("SMTP username", { exact: true }).fill("vault");
+    await expect(dialog.getByLabel("SMTP port", { exact: true })).toHaveCSS(
+      "font-family",
+      /JetBrains Mono/,
+    );
     const smtp = dialog.getByLabel("SMTP password", { exact: true });
     await expect(smtp).toHaveAttribute("type", "password");
     await smtp.fill(smtpPassword);

@@ -14,6 +14,35 @@ import (
 	"golang.org/x/crypto/argon2"
 )
 
+func TestTemplateSetupRejectsInvalidPORTWithoutWritingOrDisclosingIt(t *testing.T) {
+	s := setupSeam(t, catalogEntry)
+	project, session := s.project(), withSession(s.signedIn())
+	review := s.setupReview(project, session)
+	list := "/api/v1/projects/" + project + "/template-setups"
+	path := list + "/6b920ad4-01de-4c52-90f2-2858a1b50c81"
+	for _, secret := range []string{"not-a-port-credential", "0", "65536", ""} {
+		body, err := json.Marshal(map[string]any{
+			"identity": field(t, review, "identity"), "inputs": map[string]string{"app-node": domain.FirstNodeID},
+			"extra_env": map[string][]domain.TemplateEnvEntry{"workbench": {{Name: "PORT", Value: secret}}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, auth := range []option{session, withToken(adminToken)} {
+			got := s.do(http.MethodPut, path, string(body), auth)
+			if got.status != http.StatusBadRequest || field(t, got, "field") != "extra_env.workbench" ||
+				(secret == "not-a-port-credential" && strings.Contains(got.body, secret)) {
+				t.Fatalf("invalid PORT: status %d, want redacted field error", got.status)
+			}
+		}
+	}
+	for _, endpoint := range []string{list, "/api/v1/apps?project_id=" + project} {
+		if got := s.get(endpoint, session); got.body != "[]\n" {
+			t.Fatalf("rejected PORT wrote resources at %s", endpoint)
+		}
+	}
+}
+
 func TestTemplateSetupVaultwardenSettingsAndOneTimeRecovery(t *testing.T) {
 	catalog, err := os.ReadFile("../../web/app/e2e/vaultwarden-catalog.json")
 	if err != nil {
@@ -112,6 +141,9 @@ func TestTemplateSetupVaultwardenSettingsAndOneTimeRecovery(t *testing.T) {
 	}
 	secrets := []string{smtpPassword, customSecret, recovery, "$argon2id$"}
 	complete := s.waitForSetup(path, session, "complete")
+	for _, secret := range secrets {
+		assertSetupPlanCredential(t, s, path, secret, false)
+	}
 	app := setupAppProgress(t, complete, 1)[0]
 	appPath := "/api/v1/apps/" + app.ID
 	redacted(complete, secrets...)

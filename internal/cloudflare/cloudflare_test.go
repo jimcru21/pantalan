@@ -207,7 +207,7 @@ func TestRecordsAreAHostnamesAAAAAAndCNAMERecordsFromEveryPageMarkedOnesManaged(
 		`{"id":"r1","type":"A","name":"shop.example.com","content":"203.0.113.7","proxied":false,"comment":"managed by Pantalan"}`,
 		`{"id":"r2","type":"TXT","name":"shop.example.com","content":"v=spf1"}`,
 		`{"id":"r3","type":"AAAA","name":"shop.example.com","content":"2001:db8::1","proxied":true,"comment":"mine"}`,
-		`{"id":"r4","type":"CNAME","name":"shop.example.com","content":"elsewhere.example.net"}`,
+		`{"id":"r4","type":"CNAME","name":"shop.example.com","content":"elsewhere.example.net","modified_on":"2026-03-01T00:00:00Z"}`,
 	}, &writes))
 
 	got, err := c.Records(t.Context(), "cf-token", "z1", "shop.example.com")
@@ -218,7 +218,7 @@ func TestRecordsAreAHostnamesAAAAAAndCNAMERecordsFromEveryPageMarkedOnesManaged(
 	want := []service.CloudflareRecord{
 		{ID: "r1", Type: "A", Content: "203.0.113.7", Managed: true},
 		{ID: "r3", Type: "AAAA", Content: "2001:db8::1", Proxied: true},
-		{ID: "r4", Type: "CNAME", Content: "elsewhere.example.net"},
+		{ID: "r4", Type: "CNAME", Content: "elsewhere.example.net", ModifiedOn: "2026-03-01T00:00:00Z"},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("records = %+v, want %+v", got, want)

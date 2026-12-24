@@ -70,6 +70,23 @@ type TemplateReviewNode struct {
 	Name string `json:"name"`
 }
 
+type InternalNamePreviewRequest struct {
+	Name string `json:"name"`
+}
+
+type InternalNamePreview struct {
+	InternalName string `json:"internal_name"`
+}
+
+func (h *handler) previewInternalName(w http.ResponseWriter, r *http.Request) {
+	var req InternalNamePreviewRequest
+	if err := decodeJSON(w, r, &req); err != nil {
+		h.writeError(w, domain.InvalidField(domain.TemplateFieldName, "Enter a name to preview."))
+		return
+	}
+	h.writeJSON(w, http.StatusOK, InternalNamePreview{InternalName: domain.InternalName(req.Name)})
+}
+
 func (h *handler) reviewTemplate(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	project, err := h.deps.Projects.Get(ctx, r.PathValue("id"))

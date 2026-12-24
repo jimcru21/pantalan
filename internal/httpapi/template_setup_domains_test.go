@@ -117,9 +117,10 @@ func TestTemplateSetupDomainUsesOrdinaryDNSAndCertificatePolicy(t *testing.T) {
 			confirm := func(host string, opts map[string]any) response {
 				return s.do(http.MethodPut, path, confirmSetupDomain(t, review, "Workbench", host, opts), session)
 			}
-			if got := confirm(other.Name, nil); got.status != http.StatusConflict ||
-				field(t, got, "field") != "replace_dns_record.public-hostname" || !strings.Contains(got.body, other.Content) {
-				t.Fatalf("unanswered DNS conflict: %d %s", got.status, got.body)
+			conflict := confirm(other.Name, nil)
+			if conflict.status != http.StatusConflict || field(t, conflict, "field") != "replace_dns_record.public-hostname" ||
+				!strings.Contains(conflict.body, other.Content) {
+				t.Fatalf("unanswered DNS conflict: %d %s", conflict.status, conflict.body)
 			}
 			for _, tc := range []struct {
 				host string
@@ -137,9 +138,11 @@ func TestTemplateSetupDomainUsesOrdinaryDNSAndCertificatePolicy(t *testing.T) {
 				t.Fatalf("rejection saved Setup: %d %s", got.status, got.body)
 			}
 			s.wantRecords(other)
-			if got := confirm(other.Name, map[string]any{
-				"replace_dns_record": replace, "certificate_authority": domain.AuthorityLetsEncryptStaging,
-			}); got.status != http.StatusAccepted {
+			opts := map[string]any{"replace_dns_record": replace, "certificate_authority": domain.AuthorityLetsEncryptStaging}
+			if replace {
+				opts["dns_conflict_token"] = field(t, conflict, "dns_conflict_token")
+			}
+			if got := confirm(other.Name, opts); got.status != http.StatusAccepted {
 				t.Fatalf("explicit DNS answer: %d %s", got.status, got.body)
 			}
 			complete := setupAppProgress(t, s.waitForSetup(path, session, "complete"), 1)[0]
@@ -156,6 +159,104 @@ func TestTemplateSetupDomainUsesOrdinaryDNSAndCertificatePolicy(t *testing.T) {
 			}
 			if got := app.Domains[0].DNSRecord.Status; got != want {
 				t.Fatalf("DNS status = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+func TestTemplateSetupDNSConsentDoesNotCoverLaterRecords(t *testing.T) {
+	for _, change := range []string{"before acceptance", "while queued", "before DNS retry", "before Origin CA recovery"} {
+		t.Run(change, func(t *testing.T) {
+			s := setupSeam(t, domainCatalogEntry)
+			connectSetupCloudflare(s)
+			project, session := s.project(), withSession(s.signedIn())
+			review := s.setupReview(project, session)
+			base := "/api/v1/projects/" + project + "/template-setups/6b920ad4-01de-4c52-90f2-2858a1b50c8"
+			path := base + "1"
+			original := conflicting[1]
+			s.cloudflare.record(original)
+			opts := map[string]any{"certificate_authority": domain.AuthorityCloudflareOriginCA}
+			confirm := func() response {
+				return s.do(http.MethodPut, path, confirmSetupDomain(t, review, "Workbench", original.Name, opts), session)
+			}
+			conflict := confirm()
+			if conflict.status != http.StatusConflict {
+				t.Fatalf("review DNS conflict = %d %s", conflict.status, conflict.body)
+			}
+			token := field(t, conflict, "dns_conflict_token")
+			opts["replace_dns_record"], opts["dns_conflict_token"] = true, token
+			changed := original
+			changed.Content = "changed.example.net"
+			if change == "before acceptance" {
+				s.cloudflare.forgetRecords()
+				s.cloudflare.record(changed) // Same provider ID, different contents.
+				if got := confirm(); got.status != http.StatusConflict || !strings.Contains(got.body, changed.Content) {
+					t.Fatalf("old consent accepted a changed record: %d %s", got.status, got.body)
+				}
+				if got := s.get(path, session); got.status != http.StatusNotFound {
+					t.Fatalf("Setup was accepted before new consent: %d", got.status)
+				}
+				s.wantRecords(changed)
+				return
+			}
+			var unblock func()
+			switch change {
+			case "while queued":
+				var admitting <-chan struct{}
+				admitting, unblock = s.holdSetupAdmission()
+				if got := s.do(http.MethodPut, base+"2", confirmSetupDomain(t, review, "Other", "first.example.test", nil), session); got.status != http.StatusAccepted {
+					t.Fatalf("queue another Setup: %d %s", got.status, got.body)
+				}
+				awaitSetupAdmission(t, admitting)
+			case "before DNS retry":
+				s.cloudflare.mu.Lock()
+				s.cloudflare.failWriteHost = original.Name
+				s.cloudflare.mu.Unlock()
+			case "before Origin CA recovery":
+				s.cloudflare.setSSLMode(original.Zone, "flexible")
+				unblock = s.cloudflare.stick("SetSSLMode")
+			}
+			if unblock != nil {
+				t.Cleanup(unblock)
+			}
+			if got := confirm(); got.status != http.StatusAccepted {
+				t.Fatalf("confirm reviewed replacement = %d %s", got.status, got.body)
+			}
+			switch change {
+			case "while queued":
+				s.cloudflare.forgetRecords()
+				s.cloudflare.record(changed)
+				unblock()
+				s.waitForSetup(path, session, "blocked")
+				s.wantRecords(changed)
+			case "before DNS retry":
+				s.waitForSetup(path, session, "complete")
+				s.clock.waitForTimer(t)
+				s.wantRecords()
+				s.cloudflare.record(changed)
+				s.cloudflare.mu.Lock()
+				s.cloudflare.failWriteHost = ""
+				s.cloudflare.mu.Unlock()
+				s.clock.advance(5 * time.Minute)
+				s.waitForSetupResponse("/api/v1/apps", session, func(r response) bool {
+					return strings.Contains(r.body, changed.Content)
+				})
+				s.wantRecords(changed)
+			case "before Origin CA recovery":
+				s.cloudflare.waitAsked(t)
+				kept := marked(original.Zone, "rec1", original.Name)
+				kept.Proxied = true
+				s.wantRecords(kept)
+				s.stop()
+				unblock()
+				changed.ID = "later-record"
+				s.cloudflare.record(changed)
+				s.restartWithReopenedStore()
+				s.waitForSetup(path, session, "blocked")
+				s.wantRecords(kept, changed)
+				if got := s.cloudflare.sslModeWrites(); !slices.Equal(got, []string{original.Zone + "=strict"}) {
+					t.Fatalf("unfinished Origin CA change not restored: %v", got)
+				}
 			}
 		})
 	}

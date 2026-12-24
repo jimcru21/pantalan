@@ -32,7 +32,13 @@ const review: TemplateReview = {
 };
 
 test("an agent can correct a Database name without reading its connection URL or confirming Setup", async () => {
-  stubFetch({ "POST /api/v1/projects/p1/templates/workbench/review": () => json(review) });
+  stubFetch({
+    "POST /api/v1/projects/p1/templates/workbench/review": () => json(review),
+    "POST /api/v1/internal-name-preview": async (request) => {
+      const { name } = (await request.json()) as { name: string };
+      return json({ internal_name: name === "Jobs Cache" ? "jobs-cache" : "queue" });
+    },
+  });
   render(
     <MemoryRouter>
       <QueryClientProvider client={new QueryClient()}>
@@ -58,7 +64,7 @@ test("an agent can correct a Database name without reading its connection URL or
   });
   expect(result.ok, result.error?.message).toBe(true);
   expect(name).toHaveValue("Jobs Cache");
-  expect(screen.getByText("jobs-cache", { exact: true })).toBeVisible();
+  expect(await screen.findByText("jobs-cache", { exact: true })).toBeVisible();
   expect(JSON.stringify(agent.snapshot())).not.toContain("redis://default:secret");
   expect((await agent.act({ steps: [{ ref: "Confirm Setup", action: "press" }] })).ok).toBe(false);
 });

@@ -137,15 +137,15 @@ func (d setupDeclaration) resolveApp(a setupAppDeclaration, project, name string
 	app := a.app
 	app.ProjectID, app.NodeID = project, inputs[a.node]
 	if app.NodeID == "" {
-		return domain.App{}, domain.InvalidField("node_id", "Choose an App Node.")
+		return domain.App{}, domain.InvalidField(domain.TemplateFieldNode, "Choose an App Node.")
 	}
 	if a.displayName != "" {
 		if name != "" {
-			return domain.App{}, domain.InvalidField("name", "Set the App name using its declared Template input.")
+			return domain.App{}, domain.InvalidField(domain.TemplateFieldName, "Set the App name using its declared Template input.")
 		}
 		name = inputs[a.displayName]
 		if strings.TrimSpace(name) == "" {
-			return domain.App{}, domain.InvalidField("name", "Enter an App name.")
+			return domain.App{}, domain.InvalidField(domain.TemplateFieldName, "Enter an App name.")
 		}
 	}
 	if name != "" {
@@ -159,13 +159,13 @@ func (d setupDeclaration) appField(a setupAppDeclaration, field string) string {
 		return field
 	}
 	switch field {
-	case "name":
+	case domain.TemplateFieldName:
 		if a.displayName != "" {
-			return "inputs." + a.displayName
+			return domain.TemplateFieldInputs + a.displayName
 		}
-		return "names." + a.app.Name
-	case "node_id":
-		return "inputs." + a.node
+		return domain.TemplateFieldNames + a.app.Name
+	case domain.TemplateFieldNode:
+		return domain.TemplateFieldInputs + a.node
 	}
 	return field
 }

@@ -365,6 +365,7 @@ type fakeRuntime struct {
 	// onStop, when set, runs after each Stop, outside the lock.
 	onStop      func()
 	beforeStart func(context.Context) error
+	afterCreate func(context.Context) error
 	// onDie, when set, hears of each running container Stop, Remove or
 	// RemoveLabelled ends, with its attributes and exit code, as Docker's
 	// event stream reports its die; outside the lock.
@@ -508,6 +509,7 @@ type fakeContainer struct {
 	memory, shm        int64
 	args               []string
 	exited             bool // it stopped, on its own or by Stop
+	created            bool
 }
 
 func (r *fakeRuntime) addImage(image string) {
@@ -699,7 +701,12 @@ func (r *fakeRuntime) Connect(_ context.Context, network, id, alias string) erro
 	case !ok || !exists:
 		return fmt.Errorf("no such container %s or network %s", id, network)
 	}
-	c.network, c.alias = network, alias
+	if network == c.network+"-databases" {
+		c.alsoNetwork = network
+	} else {
+		c.network = network
+	}
+	c.alias = alias
 	r.containers[id] = c
 	return nil
 }
@@ -720,8 +727,8 @@ func (r *fakeRuntime) networkOf(id string) (network, alias string) {
 
 func (r *fakeRuntime) Start(ctx context.Context, spec service.ContainerSpec) (service.Container, error) {
 	r.mu.Lock()
-	via, beforeStart := r.via, r.beforeStart
-	r.beforeStart = nil
+	via, beforeStart, afterCreate := r.via, r.beforeStart, r.afterCreate
+	r.beforeStart, r.afterCreate = nil, nil
 	r.mu.Unlock()
 	if beforeStart != nil {
 		if err := beforeStart(ctx); err != nil {
@@ -759,6 +766,19 @@ func (r *fakeRuntime) Start(ctx context.Context, spec service.ContainerSpec) (se
 		if _, ok := r.volumes[m.Volume]; !ok {
 			r.volumes[m.Volume] = ""
 		}
+	}
+	if afterCreate != nil {
+		c := r.containers[ctr.ID]
+		c.created, c.exited, c.alsoNetwork = true, true, ""
+		r.containers[ctr.ID] = c
+		r.mu.Unlock()
+		err := afterCreate(ctx)
+		r.mu.Lock()
+		if err != nil {
+			return service.Container{}, err
+		}
+		c.created, c.exited, c.alsoNetwork = false, false, spec.AlsoNetwork
+		r.containers[ctr.ID] = c
 	}
 	if r.crashes && r.crashOutput != "" {
 		r.mu.Unlock()
@@ -868,6 +888,22 @@ func (r *fakeRuntime) Running(_ context.Context, idOrName string) (bool, error) 
 		return false, fmt.Errorf("%w: no such container: %s", domain.ErrNotFound, idOrName)
 	}
 	return !r.containers[id].exited, nil
+}
+
+func (r *fakeRuntime) ContainerStatus(_ context.Context, idOrName string) (string, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	id, ok := r.find(idOrName)
+	switch {
+	case !ok:
+		return "", domain.ErrNotFound
+	case r.containers[id].created:
+		return "created", nil
+	case r.containers[id].exited:
+		return "exited", nil
+	default:
+		return "running", nil
+	}
 }
 
 // holdExecs makes every Exec from now on wait until the test calls finish
@@ -1082,7 +1118,7 @@ func (r *fakeRuntime) Resume(_ context.Context, idOrName string) error {
 		return fmt.Errorf("no such container: %s", idOrName)
 	}
 	c := r.containers[id]
-	c.exited = false
+	c.created, c.exited = false, false
 	r.containers[id] = c
 	return nil
 }

@@ -1426,6 +1426,30 @@ export interface TemplateReviewIdentity {
   slug: string;
   revision: number /* int64 */;
 }
+export const TemplateInputProject = "project";
+export const TemplateInputAppNode = "app-node";
+export const TemplateInputHostname = "hostname";
+export const TemplateInputEmail = "email";
+export const TemplateInputSecret = "secret";
+export const TemplateInputInteger = "integer";
+export const TemplateInputPort = "port";
+export const TemplateInputBoolean = "boolean";
+export const TemplateInputEnum = "enum";
+export const TemplateInputString = "string";
+export const TemplateGroupAdvanced = "advanced";
+export const TemplateSchemeHTTP = "http";
+export const TemplateSchemeHTTPS = "https";
+export const TemplateBooleanTrue = "true";
+export const TemplateBooleanFalse = "false";
+export const TemplateFieldAttempt = "id";
+export const TemplateFieldIdentity = "identity";
+export const TemplateFieldName = "name";
+export const TemplateFieldNode = "node_id";
+export const TemplateFieldInputs = "inputs.";
+export const TemplateFieldNames = "names.";
+export const TemplateFieldExtraEnv = "extra_env.";
+export const TemplateFieldAuthority = "certificate_authority.";
+export const TemplateFieldReplaceDNS = "replace_dns_record.";
 export type TemplateSetupStatus = string;
 export const TemplateSetupPending: TemplateSetupStatus = "pending";
 export const TemplateSetupBlocked: TemplateSetupStatus = "blocked";
@@ -1434,6 +1458,7 @@ export const TemplateSetupAbandoned: TemplateSetupStatus = "abandoned";
 export interface TemplateDomainOptions {
   certificate_authority?: CertificateAuthority;
   replace_dns_record?: boolean;
+  dns_conflict_token?: string;
 }
 /**
  * TemplateSetup reports accepted work and the identities of resources it created.

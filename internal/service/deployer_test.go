@@ -369,6 +369,10 @@ func (*fakeRuntime) OutOfMemoryKills(ctx context.Context, _ string, _ func(strin
 }
 func (*fakeRuntime) VolumeSize(context.Context, string) (int64, error) { return 0, nil }
 
+func (*fakeRuntime) ContainerStatus(context.Context, string) (string, error) {
+	return "", domain.ErrNotFound
+}
+
 func (r *fakeRuntime) Running(_ context.Context, id string) (bool, error) {
 	_, ok := r.containers[id]
 	return ok, nil

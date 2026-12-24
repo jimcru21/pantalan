@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/pantalan/pantalan/internal/domain"
@@ -22,7 +23,7 @@ func (s *TemplateSetupService) planDomains(ctx context.Context, d setupAppDeclar
 	}
 	planned := make([]templateDomainPlan, 0, len(d.domains))
 	for _, decl := range d.domains {
-		inputField := "inputs." + decl.Hostname
+		inputField := domain.TemplateFieldInputs + decl.Hostname
 		hostname := strings.ToLower(strings.TrimSpace(inputs[decl.Hostname]))
 		if err := domain.ValidateHostname(hostname); err != nil {
 			return nil, setupDomainField(inputField, err)
@@ -35,19 +36,39 @@ func (s *TemplateSetupService) planDomains(ctx context.Context, d setupAppDeclar
 			return nil, setupDomainField(inputField, err)
 		}
 		option := options[decl.Hostname]
-		if decl.Scheme == "http" && option.CertificateAuthority == "" {
+		if decl.Scheme == domain.TemplateSchemeHTTP && option.CertificateAuthority == "" {
 			option.CertificateAuthority = domain.AuthorityNone
 		}
-		if (decl.Scheme == "http") != (option.CertificateAuthority == domain.AuthorityNone) {
-			return nil, domain.InvalidField("certificate_authority."+decl.Hostname, "The Certificate authority must match the Template Domain’s HTTP or HTTPS scheme.")
+		authorityField := domain.TemplateFieldAuthority + decl.Hostname
+		if (decl.Scheme == domain.TemplateSchemeHTTPS) == (option.CertificateAuthority == domain.AuthorityNone) {
+			return nil, domain.InvalidField(authorityField, "The Certificate authority must match the Template Domain’s HTTP or HTTPS scheme.")
 		}
 		dom, err := s.apps.prepareDomain(ctx, hostname, "", option.CertificateAuthority, option.ReplaceDNSRecord)
 		if err != nil {
-			return nil, setupDomainField("certificate_authority."+decl.Hostname, err)
+			return nil, setupDomainField(authorityField, err)
 		}
-		if option.ReplaceDNSRecord == nil {
-			if err := s.apps.checkDomainDNS(ctx, app, dom.Hostname); err != nil {
-				return nil, setupDomainField("replace_dns_record."+decl.Hostname, err)
+		token := option.DNSConflictToken
+		option.DNSConflictToken = ""
+		if !dom.ManualDNSRecord {
+			dns := s.apps.dns
+			p, _, err := dns.plan(ctx, s.apps.serving.Node(ctx, app), hostname)
+			if err != nil {
+				if option.ReplaceDNSRecord != nil {
+					return nil, err
+				}
+				s.log.Warn("read a Template Domain's DNS records", "hostname", hostname, "err", err)
+			}
+			if len(p.conflicts) > 0 {
+				option.DNSConflictToken = p.conflictToken(hostname)
+				if option.ReplaceDNSRecord == nil || token != option.DNSConflictToken {
+					return nil, &TemplateDNSConflict{
+						FieldError: &domain.FieldError{
+							Field: domain.TemplateFieldReplaceDNS + decl.Hostname, Kind: domain.ErrConflict,
+							Msg: fmt.Sprintf("%s already has %s.", hostname, describeConflict(p.conflicts)),
+						},
+						Token: option.DNSConflictToken,
+					}
+				}
 			}
 		}
 		option.CertificateAuthority = dom.CertificateAuthority
@@ -55,6 +76,14 @@ func (s *TemplateSetupService) planDomains(ctx context.Context, d setupAppDeclar
 	}
 	return planned, nil
 }
+
+// TemplateDNSConflict describes the live set the operator may consent to replace.
+type TemplateDNSConflict struct {
+	*domain.FieldError
+	Token string
+}
+
+func (e *TemplateDNSConflict) Unwrap() error { return e.FieldError }
 
 func setupDomainField(name string, err error) error {
 	var field *domain.FieldError
@@ -65,18 +94,34 @@ func setupDomainField(name string, err error) error {
 }
 
 func (s *TemplateSetupService) applyDomain(ctx context.Context, app domain.App, r TemplateSetupRecord, p templateDomainPlan) error {
-	if d, ok := domain.FindDomain(app.Domains, p.Hostname); ok {
-		// If we stopped after the insert, recovery keeps records but doesn't replace conflicts.
-		if p.Options.ReplaceDNSRecord != nil && *p.Options.ReplaceDNSRecord && !d.ManualDNSRecord {
-			s.apps.dns.Replace(ctx, d.Hostname)
-		}
-		return nil
+	token := p.Options.DNSConflictToken
+	var approval *string
+	if token != "" {
+		approval = &token
 	}
-	d, err := s.apps.prepareDomain(ctx, p.Hostname, "", p.Options.CertificateAuthority, p.Options.ReplaceDNSRecord)
+	var record *domain.DNSRecord
+	finish, err := s.apps.serving.changeDomains(ctx, app.ID, p.Hostname, func(ctx context.Context, hostname string) {
+		record = s.apps.dns.keepRecord(ctx, hostname, approval)
+	}, func(before domain.App) error {
+		if d, ok := domain.FindDomain(before.Domains, p.Hostname); ok {
+			if d.CertificateAuthority != p.Options.CertificateAuthority || !d.Serves() {
+				approval = nil
+			}
+			return nil
+		}
+		d, err := s.apps.prepareDomain(ctx, p.Hostname, "", p.Options.CertificateAuthority, p.Options.ReplaceDNSRecord)
+		if err != nil {
+			return err
+		}
+		return s.store.CreateTemplateDomain(ctx, r.ProjectID, r.ID, app.ID, d)
+	})
 	if err != nil {
 		return err
 	}
-	return s.apps.addDomain(ctx, app.ID, d, p.Options.ReplaceDNSRecord, func(ctx context.Context, appID string, d domain.Domain) error {
-		return s.store.CreateTemplateDomain(ctx, r.ProjectID, r.ID, appID, d)
-	})
+	finish(ctx)
+	if record != nil && record.Status == domain.DNSRecordConflict && p.Options.ReplaceDNSRecord != nil && *p.Options.ReplaceDNSRecord {
+		return domain.ConflictingField(domain.TemplateFieldReplaceDNS+p.Input,
+			fmt.Sprintf("DNS records for %s changed. Resolve the conflict in the App’s Domains before resuming.", p.Hostname))
+	}
+	return nil
 }

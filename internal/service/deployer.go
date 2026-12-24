@@ -293,6 +293,10 @@ func (d *Deployer) Run(ctx context.Context, deploymentID string) error {
 }
 
 func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployment, logs io.Writer) error {
+	configuredPort, err := configuredAppPort(app.Port, app.Env)
+	if err != nil {
+		return err
+	}
 	// Still queued while it waits, so the wait isn't part of the build.
 	node, docker, err := d.deps.AppNodes.awaitDocker(ctx, cmp.Or(dep.MoveNodeID, app.NodeID), logs)
 	if err != nil {
@@ -334,7 +338,9 @@ func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployme
 	if dep.MoveNodeID != "" && previous.Port != 0 {
 		// Existing private relays listen on the live port.
 		dep.Port = previous.Port
-	} else if dep.Port, err = d.port(ctx, rt, app, dep.Image); err != nil {
+	} else if configuredPort != 0 {
+		dep.Port = configuredPort
+	} else if dep.Port, err = imagePort(ctx, rt, dep.Image); err != nil {
 		return err
 	}
 	fmt.Fprintf(logs, "==> using port %d\n", dep.Port)
@@ -691,21 +697,21 @@ func (d *Deployer) fetch(ctx context.Context, repoURL, ref, dir string) (string,
 // defaultPort is the port an App listens on when nothing says otherwise.
 const defaultPort = 3000
 
-// port picks the port app's container listens on: the App's port, else
-// its PORT env var, else the one port its image exposes, else
-// defaultPort. An image exposing several is an error: Pantalan never
-// guesses between them.
-func (d *Deployer) port(ctx context.Context, rt Runtime, app domain.App, image string) (int, error) {
-	if app.Port != 0 {
-		return app.Port, nil
-	}
-	if v, ok := app.Env["PORT"]; ok {
+func configuredAppPort(port int, env map[string]string) (int, error) {
+	if v, ok := env["PORT"]; ok {
 		p, err := strconv.Atoi(v)
 		if err != nil || p < 1 || p > 65535 {
-			return 0, fmt.Errorf("the PORT env var %q is not a port: set the App's port", v)
+			return 0, errors.New("the PORT env var must be a port from 1 to 65535")
 		}
-		return p, nil
+		if port == 0 {
+			port = p
+		}
 	}
+	return port, nil
+}
+
+// Fall back to the image's only exposed port, or the default if none.
+func imagePort(ctx context.Context, rt Runtime, image string) (int, error) {
 	exposed, err := rt.ExposedPorts(ctx, image)
 	if err != nil {
 		return 0, fmt.Errorf("read the image's exposed ports: %w", err)

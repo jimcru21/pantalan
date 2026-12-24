@@ -2,11 +2,36 @@ import { Input } from "@ui-sdk/react/input";
 import { ArrowLeft, ChevronDown } from "lucide-react";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router";
-import { useTemplateReview } from "@/api/catalog";
+import { useInternalNamePreview, useTemplateReview } from "@/api/catalog";
 import { ApiError } from "@/api/client";
-import type { TemplateDomainOptions, TemplateSetupRecovery } from "@/api/generated/domain";
+import {
+  TemplateBooleanFalse,
+  TemplateBooleanTrue,
+  TemplateFieldAttempt,
+  TemplateFieldExtraEnv,
+  TemplateFieldIdentity,
+  TemplateFieldInputs,
+  TemplateFieldName,
+  TemplateFieldNames,
+  TemplateFieldNode,
+  TemplateGroupAdvanced,
+  TemplateInputAppNode,
+  TemplateInputBoolean,
+  TemplateInputEmail,
+  TemplateInputHostname,
+  TemplateInputInteger,
+  TemplateInputPort,
+  TemplateInputProject,
+  TemplateInputSecret,
+  type TemplateDomainOptions,
+  type TemplateSetupRecovery,
+} from "@/api/generated/domain";
 import type { TemplateReview, TemplateReviewInput } from "@/api/generated/httpapi";
-import { useConfirmTemplateSetup } from "@/api/template-setups";
+import {
+  forgetTemplateAttempt,
+  rememberTemplateAttempt,
+  useConfirmTemplateSetup,
+} from "@/api/template-setups";
 import { ConfirmDNSReplacement } from "@/components/domain-options";
 import { errorsFor, Field, focusFieldOf, FormAlert, inputClass } from "@/components/form";
 import { Loading, Spinner } from "@/components/spinner";
@@ -42,7 +67,7 @@ export function TemplateReviewPanel({
   const review = useTemplateReview(projectId, slug);
   return (
     <section className="grid gap-4">
-      <h3 ref={focusHeading} tabIndex={-1} className="m-0 text-base font-semibold">
+      <h3 ref={focusHeading} tabIndex={-1} className="m-0 text-sm font-semibold">
         Review {review.data?.declaration.name ?? name}
       </h3>
       <Button variant="small" className="justify-self-start" onClick={onBack}>
@@ -70,10 +95,10 @@ type DraftValues = Record<string, string>;
 function initialDraft(review: TemplateReview): DraftValues {
   return Object.fromEntries(
     review.declaration.inputs
-      .filter((input) => input.type !== "project")
+      .filter((input) => input.type !== TemplateInputProject)
       .map((input) => [
         input.name,
-        input.type === "app-node" && review.app_nodes.length === 1
+        input.type === TemplateInputAppNode && review.app_nodes.length === 1
           ? (review.app_nodes[0]?.id ?? "")
           : String(input.default ?? ""),
       ]),
@@ -89,13 +114,22 @@ function inputLabel(name: string) {
     .replace(/\bApp node\b/i, "App Node");
 }
 
-function databaseInternalName(name: string) {
-  // Go lowercases dotted capital I to a single ASCII i.
-  return name
-    .replaceAll("İ", "I")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-|-$/g, "");
+function DatabaseInternalName({ name }: { name: string }) {
+  const preview = useInternalNamePreview(name);
+  return (
+    <p className="m-0 text-meta text-muted-foreground" aria-live="polite">
+      Internal name:{" "}
+      {preview.data?.internal_name ? (
+        <code className="font-mono text-code">{preview.data.internal_name}</code>
+      ) : preview.isFetching ? (
+        "Checking…"
+      ) : preview.isError ? (
+        "Couldn’t preview"
+      ) : (
+        "Not set"
+      )}
+    </p>
+  );
 }
 
 function TemplateReviewDraft({
@@ -123,13 +157,13 @@ function TemplateReviewDraft({
   const [pending, setPending] = useState(false);
   const [confirmError, setConfirmError] = useState<unknown>();
   const submission = useRef<AbortController>(null);
-  const attempt = useRef<string>(null);
   const form = useRef<HTMLFormElement>(null);
   const [domainOptions, setDomainOptions] = useState<Record<string, TemplateDomainOptions>>({});
   const [dnsConflict, setDNSConflict] = useState<{
     input: string;
     hostname: string;
     message: string;
+    token: string;
   }>();
   const confirm = useConfirmTemplateSetup(project.id);
   const navigate = useNavigate();
@@ -137,32 +171,38 @@ function TemplateReviewDraft({
   const stale =
     confirmError instanceof ApiError &&
     confirmError.status === 409 &&
-    confirmError.field === "identity";
+    confirmError.field === TemplateFieldIdentity;
   const advancedId = useId();
   const appNodes = review.app_nodes.map(({ id, name }) => ({ label: name, value: id }));
-  const inputs = declaration.inputs.filter((input) => input.type !== "project");
+  const inputs = declaration.inputs.filter((input) => input.type !== TemplateInputProject);
   const placementReady =
     appNodes.length > 0 &&
     inputs.every(
       ({ type, name }) =>
-        type !== "app-node" || appNodes.some(({ value }) => value === values[name]),
+        type !== TemplateInputAppNode || appNodes.some(({ value }) => value === values[name]),
     );
   const singleApp =
     declaration.apps.length === 1 && databases.length === 0 ? declaration.apps[0] : undefined;
   const domains = declaration.apps.flatMap((app) =>
     (app.domains ?? []).map((domain) => ({ ...domain, app: app.name, node: app.node })),
   );
-  const nameErrorField = (key: string) => (singleApp ? "name" : `names.${key}`);
+  const nameErrorField = (key: string) =>
+    singleApp ? TemplateFieldName : TemplateFieldNames + key;
   const inputErrorField = (key: string) =>
-    key === singleApp?.displayName ? "name" : key === singleApp?.node ? "node_id" : `inputs.${key}`;
+    key === singleApp?.displayName
+      ? TemplateFieldName
+      : key === singleApp?.node
+        ? TemplateFieldNode
+        : TemplateFieldInputs + key;
   const { byField, other } = errorsFor(confirmError, [
     ...nameFields.map(({ name }) => nameErrorField(name)),
     ...inputs.map(({ name }) => inputErrorField(name)),
-    ...declaration.apps.map(({ name }) => `extra_env.${name}`),
+    ...declaration.apps.map(({ name }) => TemplateFieldExtraEnv + name),
     ...domains.flatMap(({ hostname }) => [authorityField(hostname), dnsField(hostname)]),
   ]);
   const advanced = inputs.filter(
-    (input) => input.group === "advanced" && !domains.some((d) => d.hostname === input.name),
+    (input) =>
+      input.group === TemplateGroupAdvanced && !domains.some((d) => d.hostname === input.name),
   );
   useEffect(() => () => submission.current?.abort(), []);
   useEffect(() => {
@@ -175,14 +215,14 @@ function TemplateReviewDraft({
   };
   const confirmSetup = async (options: Record<string, TemplateDomainOptions>) => {
     if (!canConfirm || !placementReady || stale || submission.current) return;
-    attempt.current ??= crypto.randomUUID();
+    const attempt = rememberTemplateAttempt(project.id, identity.slug);
     const controller = new AbortController();
     submission.current = controller;
     setPending(true);
     setConfirmError(undefined);
     try {
       const result = await confirm(
-        attempt.current,
+        attempt,
         {
           identity,
           inputs: values,
@@ -211,16 +251,24 @@ function TemplateReviewDraft({
       if (controller.signal.aborted) return;
       setConfirmError(error);
       if (error instanceof ApiError) {
+        if (error.status === 409 && error.field === TemplateFieldAttempt) {
+          void navigate(templateSetupPage(project.id, attempt));
+          return;
+        }
+        if (error.status === 400 || error.status === 409) {
+          forgetTemplateAttempt(project.id, identity.slug, attempt);
+        }
         if (advanced.some(({ name }) => error.field === inputErrorField(name)))
           setAdvancedOpen(true);
         const conflict =
           error.status === 409 &&
           domains.find(({ hostname }) => error.field === dnsField(hostname));
-        if (conflict) {
+        if (conflict && error.dnsConflictToken) {
           setDNSConflict({
             input: conflict.hostname,
             hostname: values[conflict.hostname] ?? "",
             message: error.message,
+            token: error.dnsConflictToken,
           });
         }
       }
@@ -248,9 +296,9 @@ function TemplateReviewDraft({
           error={error}
           appNodes={appNodes}
           onChange={(value) => {
-            if (!stale && (error || domain || input.type === "app-node"))
+            if (!stale && (error || domain || input.type === TemplateInputAppNode))
               setConfirmError(undefined);
-            if (domain || input.type === "app-node") {
+            if (domain || input.type === TemplateInputAppNode) {
               setDNSConflict(undefined);
               setDomainOptions((previous) => {
                 const next = { ...previous };
@@ -259,7 +307,7 @@ function TemplateReviewDraft({
                   for (const { node, hostname } of domains) {
                     const option = next[hostname];
                     if (node === input.name && option?.replace_dns_record === true) {
-                      next[hostname] = { ...option, replace_dns_record: undefined };
+                      next[hostname] = { certificate_authority: option.certificate_authority };
                     }
                   }
                 }
@@ -290,7 +338,7 @@ function TemplateReviewDraft({
   if (recovery) {
     return (
       <section className="grid gap-3">
-        <h4 ref={focusHeading} tabIndex={-1} className="m-0 text-base font-semibold">
+        <h4 ref={focusHeading} tabIndex={-1} className="m-0 text-sm font-semibold">
           Save your recovery values now
         </h4>
         <p className="m-0 text-meta">
@@ -395,12 +443,7 @@ function TemplateReviewDraft({
                 {database.engine} {database.version}
               </div>
               <p className="m-0 text-meta text-muted-foreground">{placement(database.node)}</p>
-              <p className="m-0 text-meta text-muted-foreground">
-                Internal name:{" "}
-                <code className="font-mono text-code">
-                  {databaseInternalName(names[database.name] ?? database.name) || "Not set"}
-                </code>
-              </p>
+              <DatabaseInternalName name={names[database.name] ?? database.name} />
               {database.username && (
                 <p className="m-0 text-meta text-muted-foreground">
                   User <code className="font-mono text-code">{database.username}</code> · Database{" "}
@@ -494,7 +537,7 @@ function TemplateReviewDraft({
             Add values each App needs. Change declared settings through the Template inputs above.
           </p>
           {declaration.apps.map(({ name, displayName }) => {
-            const field = `extra_env.${name}`;
+            const field = TemplateFieldExtraEnv + name;
             return (
               <TemplateExtraEnv
                 key={name}
@@ -551,10 +594,14 @@ function TemplateReviewDraft({
         onClose={() => setDNSConflict(undefined)}
         onAnswer={(replace) => {
           if (!dnsConflict) return;
-          const { input } = dnsConflict;
+          const { input, token } = dnsConflict;
           const options = {
             ...domainOptions,
-            [input]: { ...domainOptions[input], replace_dns_record: replace },
+            [input]: {
+              ...domainOptions[input],
+              replace_dns_record: replace,
+              dns_conflict_token: replace ? token : undefined,
+            },
           };
           setDomainOptions(options);
           void confirmSetup(options);
@@ -584,14 +631,14 @@ function ReviewInput({
   onChange: (value: string) => void;
 }) {
   const { type, requiredWith } = input;
-  const placeholder = type === "app-node" ? "Choose an App Node" : "Choose an option";
+  const placeholder = type === TemplateInputAppNode ? "Choose an App Node" : "Choose an option";
   const items =
-    type === "app-node"
+    type === TemplateInputAppNode
       ? appNodes
-      : type === "boolean"
+      : type === TemplateInputBoolean
         ? [
-            { label: "Yes", value: "true" },
-            { label: "No", value: "false" },
+            { label: "Yes", value: TemplateBooleanTrue },
+            { label: "No", value: TemplateBooleanFalse },
           ]
         : input.choices?.map((choice) => ({ label: choice, value: choice }));
   const hint = requiredWith
@@ -634,21 +681,27 @@ function ReviewInput({
           <Input
             {...control}
             name={name}
-            className={cn(inputClass, type === "hostname" && "font-mono text-code")}
+            className={cn(
+              inputClass,
+              (type === TemplateInputHostname || type === TemplateInputPort) &&
+                "font-mono text-code",
+            )}
             disabled={disabled}
             type={
-              type === "secret"
+              type === TemplateInputSecret
                 ? "password"
-                : type === "email"
+                : type === TemplateInputEmail
                   ? "email"
-                  : type === "integer" || type === "port"
+                  : type === TemplateInputInteger || type === TemplateInputPort
                     ? "number"
                     : "text"
             }
-            autoComplete={type === "secret" ? "new-password" : "off"}
-            spellCheck={type === "hostname" || type === "secret" ? false : undefined}
-            min={type === "port" ? 1 : undefined}
-            max={type === "port" ? 65535 : undefined}
+            autoComplete={type === TemplateInputSecret ? "new-password" : "off"}
+            spellCheck={
+              type === TemplateInputHostname || type === TemplateInputSecret ? false : undefined
+            }
+            min={type === TemplateInputPort ? 1 : undefined}
+            max={type === TemplateInputPort ? 65535 : undefined}
             required={required}
             value={value}
             onValueChange={onChange}

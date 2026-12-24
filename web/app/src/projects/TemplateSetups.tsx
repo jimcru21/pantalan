@@ -1,4 +1,5 @@
-import { Link } from "react-router";
+import { useEffect, useRef, useState } from "react";
+import { Link, useNavigate } from "react-router";
 import {
   type TemplateSetup,
   type TemplateSetupStatus,
@@ -7,7 +8,7 @@ import {
   TemplateSetupComplete,
   TemplateSetupPending,
 } from "@/api/generated/domain";
-import { useTemplateSetups } from "@/api/template-setups";
+import { pendingTemplateAttempts, useTemplateSetups } from "@/api/template-setups";
 import { ReadError } from "@/components/read-error";
 import { Spinner } from "@/components/spinner";
 import { idle, largePill, pillClass, spinning } from "@/components/status-pill";
@@ -52,6 +53,16 @@ export function TemplateSetupBadge({ setup, large }: { setup: TemplateSetup; lar
 
 export function TemplateSetups({ projectId }: { projectId: string }) {
   const setups = useTemplateSetups(projectId);
+  const navigate = useNavigate();
+  const [unresolved] = useState(() => pendingTemplateAttempts(projectId));
+  const checked = useRef(false);
+  useEffect(() => {
+    // Look up old attempts once, not as the current review submits new ones.
+    if (!unresolved.size || checked.current || !setups.isFetchedAfterMount || !setups.data) return;
+    checked.current = true;
+    const recovered = setups.data.find(({ id }) => unresolved.has(id));
+    if (recovered) void navigate(templateSetupPage(projectId, recovered.id), { replace: true });
+  }, [navigate, projectId, setups.data, setups.isFetchedAfterMount, unresolved]);
   return (
     <>
       <ReadError query={setups} what="the Template Setups" />

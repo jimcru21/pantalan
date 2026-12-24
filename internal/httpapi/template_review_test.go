@@ -10,6 +10,24 @@ import (
 	"github.com/pantalan/pantalan/internal/domain"
 )
 
+func TestInternalNamePreviewUsesWorkloadRulesAndRequiresAuthentication(t *testing.T) {
+	s := newSeam(t)
+	session := withSession(s.signedIn())
+	const path = "/api/v1/internal-name-preview"
+	const unicodeName = `{"name":" İCE  Kelvin Χ North! "}`
+	if got := s.do(http.MethodPost, path, unicodeName); got.status != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated preview = %d", got.status)
+	}
+	if got := s.do(http.MethodPost, path, unicodeName, session, s.adminToolOrigin()); got.status != http.StatusForbidden {
+		t.Fatalf("cross-origin preview = %d", got.status)
+	}
+	for body, want := range map[string]string{unicodeName: "ice-kelvin-north", `{"name":"!!!"}`: ""} {
+		if got := s.do(http.MethodPost, path, body, session); got.status != http.StatusOK || field(t, got, "internal_name") != want {
+			t.Fatalf("preview = %d %s, want %q", got.status, got.body, want)
+		}
+	}
+}
+
 func TestTemplateReviewUsesAcceptedCatalogInTheSelectedProject(t *testing.T) {
 	entry := strings.NewReplacer(
 		`{"name":"app-node","type":"app-node","required":true}`, `{"name":"app-node","type":"app-node","required":true},

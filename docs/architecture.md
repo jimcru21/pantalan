@@ -226,9 +226,9 @@ The Template Setup worker picks up pending Setups after Deployment recovery.
 Each Setup stores the resolved plan and reserves IDs for all Apps, Databases,
 Volumes and first Deployments before writing resources. Committed resources
 are found only by those IDs, never by name. All Apps and Databases are written
-in one transaction, including claims on their shared Internal names. Every
-resource must be provisioned and every Database running before the first
-Deployment can be admitted.
+in one transaction with the checkpoint and removal of credentials from the
+Setup plan. Every resource must be provisioned and every Database running
+before the first Deployment can be admitted.
 Checkpoints make the created resource links visible and distinguish a deleted
 resource from one not created yet. A full Deployment queue blocks the current
 admission without creating a queued row; earlier admissions stay intact.
@@ -378,21 +378,29 @@ shadcn/ui components style it, and Recharts draws the sparklines.
   Apps and Databases can share an App Node input or use separate inputs.
   A v1 connection URL is an explicit secret input: use the Database's
   Internal name shown in the review, and update the URL if you correct its name.
+  `POST /api/v1/internal-name-preview` takes `name` and returns the
+  `internal_name` the ordinary workload rules derive from it.
   `PUT /api/v1/projects/{id}/template-setups/{setup}` confirms the review,
   taking its existing `identity`, the draft `inputs`, and optional `names`
   keyed by declaration name for Databases and Apps without a declared name
   input. For one App, `name` is also accepted instead of `names`. `setup` is a client-generated
   UUID; repeating it in that Project with the same identity returns the
-  original Setup, including after a Catalog refresh. `extra_env` supplies a
+  original Setup, including after a Catalog refresh. The Dashboard keeps the
+  unresolved UUID in the tab so a reload can reopen the accepted Setup without
+  saving the draft or recovering its one-time values. `extra_env` supplies a
   list of additional Env vars and secrets per declared App; names must be
   unique and cannot replace Template settings. The first accepted reply alone
   includes generated recovery values. Save them immediately; Pantalan keeps
   only the workload hashes. A stale new confirmation requires fresh review
   and has no side effects. Pending work continues without the Dashboard.
   `domain_options` is keyed by declared hostname input.
-  It accepts `certificate_authority` and the ordinary `replace_dns_record`
-  choice. Confirmation checks and reserves hostnames before creating resources;
-  the worker creates all Domains before it queues any first Deployment.
+  It accepts `certificate_authority` and `replace_dns_record`. To approve a
+  replacement, send `replace_dns_record: true` and the `dns_conflict_token` from
+  that hostname's latest conflict response. A changed record set requires new
+  approval. If it changes after acceptance, resolve the conflict in the App’s
+  Domains before resuming the Setup. Confirmation checks and reserves hostnames
+  before creating resources; the worker creates all Domains before it queues
+  any first Deployment.
   If a Database fails to start, repair it through its ordinary Database page
   and resume the Setup. Pending Setups recover after restart, and a Setup
   blocked on a Database that is now running can resume at startup.

@@ -192,26 +192,18 @@ func (s *AppService) AddDomain(ctx context.Context, appID, hostname, redirectTo 
 			return domain.App{}, err
 		}
 	}
-	err = s.addDomain(ctx, appID, d, replaceDNS, s.apps.AddDomain)
-	if err != nil {
-		return domain.App{}, err
-	}
-	return s.Get(ctx, appID)
-}
-
-func (s *AppService) addDomain(ctx context.Context, appID string, d domain.Domain, replaceDNS *bool, create func(context.Context, string, domain.Domain) error) error {
-	err := s.serving.ChangeDomains(ctx, appID, replaceDNS != nil && *replaceDNS, func(app domain.App) error {
+	err = s.serving.ChangeDomains(ctx, appID, replaceDNS != nil && *replaceDNS, func(app domain.App) error {
 		if !d.Serves() {
 			if err := domain.CheckRedirect(app.Domains, d); err != nil {
 				return err
 			}
 		}
-		return create(ctx, appID, d)
+		return s.apps.AddDomain(ctx, appID, d)
 	})
 	if err != nil {
-		return fmt.Errorf("add domain: %w", err)
+		return domain.App{}, fmt.Errorf("add domain: %w", err)
 	}
-	return nil
+	return s.Get(ctx, appID)
 }
 
 func (s *AppService) prepareDomain(ctx context.Context, hostname, redirectTo string, authority domain.CertificateAuthority, replaceDNS *bool) (domain.Domain, error) {

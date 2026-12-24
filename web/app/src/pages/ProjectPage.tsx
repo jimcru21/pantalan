@@ -91,7 +91,7 @@ export function ProjectPage() {
       ) : (
         !apps.error && <Loading what="Apps and Databases" />
       )}
-      <TemplateSetups projectId={p.id} />
+      <TemplateSetups key={p.id} projectId={p.id} />
     </Page>
   );
 }

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"slices"
 
 	"github.com/pantalan/pantalan/internal/domain"
 	"github.com/pantalan/pantalan/internal/service"
@@ -87,7 +88,7 @@ func scanTemplateSetup(row interface{ Scan(...any) error }) (service.TemplateSet
 
 func (s *Store) UpdateTemplateSetup(ctx context.Context, setup service.TemplateSetupRecord, from domain.TemplateSetupStatus) error {
 	var plan []byte
-	if setup.Status == domain.TemplateSetupAbandoned && len(setup.Plan.Databases) != 0 {
+	if setup.Status == domain.TemplateSetupAbandoned {
 		var err error
 		plan, err = withoutTemplateCredentials(setup.Plan)
 		if err != nil {
@@ -143,24 +144,24 @@ func (s *Store) CreateTemplateWorkloads(ctx context.Context, setup service.Templ
 			return s.databaseCreateError(ctx, db, err)
 		}
 	}
-	if len(setup.Plan.Databases) != 0 {
-		plan, err := withoutTemplateCredentials(setup.Plan)
-		if err != nil {
-			return err
-		}
-		res, err := tx.ExecContext(ctx, `UPDATE template_setups SET step = ?, plan = ?
-			WHERE project_id = ? AND id = ? AND status = 'pending' AND step = 0`, setup.Step, plan, setup.ProjectID, setup.ID)
-		if err != nil {
-			return err
-		}
-		if err := touchedRow(res, domain.ErrConflict); err != nil {
-			return err
-		}
+	plan, err := withoutTemplateCredentials(setup.Plan)
+	if err != nil {
+		return err
+	}
+	res, err := tx.ExecContext(ctx, `UPDATE template_setups SET step = ?, plan = ?
+		WHERE project_id = ? AND id = ? AND status = 'pending' AND step = 0`, setup.Step, plan, setup.ProjectID, setup.ID)
+	if err != nil {
+		return err
+	}
+	if err := touchedRow(res, domain.ErrConflict); err != nil {
+		return err
 	}
 	return tx.Commit()
 }
 
 func withoutTemplateCredentials(plan service.TemplateSetupPlan) ([]byte, error) {
+	plan.Apps = slices.Clone(plan.Apps)
+	plan.Databases = slices.Clone(plan.Databases)
 	for i := range plan.Apps {
 		plan.Apps[i].Env, plan.Apps[i].DatabaseEnv = nil, nil
 	}

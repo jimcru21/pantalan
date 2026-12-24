@@ -49,13 +49,19 @@ test("DNS replacement requires an explicit answer and does not survive a hostnam
     [`PUT /api/v1/projects/project/template-setups/${attempt}`]: async (request) => {
       const body: ConfirmTemplateSetupRequest = await request.json();
       sent.push(body);
-      if (body.domain_options?.["public-hostname"]?.replace_dns_record === true) {
+      const options = body.domain_options?.["public-hostname"];
+      if (options?.replace_dns_record && options.dns_conflict_token === "changed-record-set") {
         return json({ field: "name", error: "Choose a different App name." }, { status: 409 });
       }
       return json(
         {
           field: "replace_dns_record.public-hostname",
-          error: "An existing CNAME points elsewhere.",
+          error: options?.replace_dns_record
+            ? "The CNAME now points to a different address."
+            : "An existing CNAME points elsewhere.",
+          dns_conflict_token: options?.replace_dns_record
+            ? "changed-record-set"
+            : "reviewed-record-set",
         },
         { status: 409 },
       );
@@ -96,12 +102,21 @@ test("DNS replacement requires an explicit answer and does not survive a hostnam
   if (!screen.queryByRole("dialog", { name: /replace the dns record/i })) await user.click(setup);
   conflict = await screen.findByRole("dialog", { name: /replace the dns record/i });
   await user.click(within(conflict).getByRole("button", { name: "Replace it" }));
-  await screen.findByText("Choose a different App name.");
+  conflict = await screen.findByRole("dialog", { name: /replace the dns record/i });
+  expect(within(conflict).getByText(/now points to a different address/)).toBeVisible();
   expect(sent.at(-1)?.domain_options?.["public-hostname"]?.replace_dns_record).toBe(true);
+  expect(sent.at(-1)?.domain_options?.["public-hostname"]?.dns_conflict_token).toBe(
+    "reviewed-record-set",
+  );
+  await user.click(within(conflict).getByRole("button", { name: "Replace it" }));
+  await screen.findByText("Choose a different App name.");
+  expect(sent.at(-1)?.domain_options?.["public-hostname"]?.dns_conflict_token).toBe(
+    "changed-record-set",
+  );
   await user.clear(hostname);
   await user.type(hostname, "other.example.com");
   await user.click(setup);
   await screen.findByRole("dialog", { name: /other\.example\.com/i });
   expect(sent.at(-1)?.inputs["public-hostname"]).toBe("other.example.com");
-  expect(sent.at(-1)?.domain_options?.["public-hostname"]?.replace_dns_record).toBeUndefined();
+  expect(sent.at(-1)?.domain_options?.["public-hostname"]).toBeUndefined();
 });

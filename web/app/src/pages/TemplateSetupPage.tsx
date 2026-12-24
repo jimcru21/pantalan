@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
 import { Link, useParams } from "react-router";
 import { isNotFound } from "@/api/apps";
 import { useDeployment } from "@/api/deployments";
@@ -11,7 +11,11 @@ import {
   TemplateSetupPending,
 } from "@/api/generated/domain";
 import { useProject } from "@/api/projects";
-import { useChangeTemplateSetup, useTemplateSetup } from "@/api/template-setups";
+import {
+  forgetTemplateAttempt,
+  useChangeTemplateSetup,
+  useTemplateSetup,
+} from "@/api/template-setups";
 import { Dialog } from "@/components/dialog";
 import { buttonClass, FormAlert } from "@/components/form";
 import { ReadError } from "@/components/read-error";
@@ -26,6 +30,11 @@ export function TemplateSetupPage() {
   const project = useProject(projectId);
   const query = useTemplateSetup(projectId, setupId);
   const projectPath = `/projects/${encodeURIComponent(projectId)}`;
+  const setup = query.data;
+  const slug = setup?.identity.slug;
+  useEffect(() => {
+    if (slug) forgetTemplateAttempt(projectId, slug, setupId);
+  }, [projectId, setupId, slug]);
   if (isNotFound(query.error)) {
     return (
       <NotFoundPage
@@ -36,7 +45,6 @@ export function TemplateSetupPage() {
       </NotFoundPage>
     );
   }
-  const setup = query.data;
   return (
     <Page
       title={setup ? `Set up ${templateSetupLabel(setup)}` : undefined}
@@ -186,7 +194,7 @@ function SetupProgress({ setup }: { setup: TemplateSetup }) {
                     if (!abandon.isPending) abandon.mutate(undefined, { onSuccess: close });
                   }}
                 >
-                  <h2 id={titleId} className="m-0 text-base font-semibold">
+                  <h2 id={titleId} className="m-0 text-sm font-semibold">
                     Abandon this Template Setup?
                   </h2>
                   <p id={descriptionId} className="m-0 text-meta">

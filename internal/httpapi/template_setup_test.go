@@ -142,7 +142,8 @@ func TestTemplateSetupLosingAConcurrentNameClaimDoesNotAdoptTheApp(t *testing.T)
 		t.Fatal("the Setup did not try to queue its Deployment")
 	}
 	path := base + "6b920ad4-01de-4c52-90f2-2858a1b50c82"
-	body := setupConfirmation(t, review, "Same Name", domain.FirstNodeID)
+	const secret = "uncommitted-setup-credential"
+	body := setupWithEnv(setupConfirmation(t, review, "Same Name", domain.FirstNodeID), secret)
 	var wg sync.WaitGroup
 	for range 2 {
 		wg.Go(func() {
@@ -168,6 +169,14 @@ func TestTemplateSetupLosingAConcurrentNameClaimDoesNotAdoptTheApp(t *testing.T)
 		}
 	}
 	s.waitForSetup(held, session, "complete")
+	assertSetupPlanCredential(t, s, path, secret, true)
+	if got := s.do(http.MethodPost, path+"/abandon", "", session); got.status != http.StatusOK {
+		t.Fatalf("abandon blocked Setup: %d %s", got.status, got.body)
+	}
+	assertSetupPlanCredential(t, s, path, secret, false)
+	if got := s.get(rival, session); got.body != before.body {
+		t.Fatal("abandon changed the rival App")
+	}
 }
 
 func TestTemplateSetupRecoversInterruptedCheckpointsWithOriginalResources(t *testing.T) {
@@ -178,10 +187,10 @@ func TestTemplateSetupRecoversInterruptedCheckpointsWithOriginalResources(t *tes
 			session := withSession(s.signedIn())
 			review := s.setupReview(project, session)
 			path := "/api/v1/projects/" + project + "/template-setups/6b920ad4-01de-4c52-90f2-2858a1b50c81"
-			body := setupConfirmation(t, review, "Old Workbench", domain.FirstNodeID)
+			const secret = "interrupted-setup-credential"
+			body := setupWithEnv(setupConfirmation(t, review, "Old Workbench", domain.FirstNodeID), secret)
 
-			// A real SQLite write aborts after the ordinary resource has committed.
-			// Observe the interrupted process exclusively through the authenticated API.
+			// Abort the checkpoint write to exercise recovery across the SQLite transaction.
 			db, err := sql.Open("sqlite", filepath.Join(s.storeDir, sqlite.FileName))
 			if err != nil {
 				t.Fatal(err)
@@ -198,14 +207,17 @@ func TestTemplateSetupRecoversInterruptedCheckpointsWithOriginalResources(t *tes
 			if got := s.do(http.MethodPut, path, body, session); got.status != http.StatusAccepted {
 				t.Fatalf("confirmation = %d %s", got.status, got.body)
 			}
-			apps := s.waitForSetupResource("/api/v1/apps", session)
-			var rows []struct{ ID string }
-			if err := json.Unmarshal([]byte(apps.body), &rows); err != nil {
-				t.Fatal(err)
+			var appID, volumeID, deploymentID string
+			if step == 0 {
+				s.waitForLog("interrupted checkpoint")
+				if got := s.get("/api/v1/apps", session); got.body != "[]\n" {
+					t.Fatal("App committed without its checkpoint")
+				}
+			} else {
+				appID = setupResourceID(t, s.waitForSetupResource("/api/v1/apps", session))
 			}
-			appID := rows[0].ID
+			assertSetupPlanCredential(t, s, path, secret, step == 0)
 			appPath := "/api/v1/apps/" + appID
-			var volumeID, deploymentID string
 			if step >= 1 {
 				volumeID = setupResourceID(t, s.waitForSetupResource(appPath+"/volumes", session))
 			}
@@ -226,8 +238,13 @@ func TestTemplateSetupRecoversInterruptedCheckpointsWithOriginalResources(t *tes
 
 			complete := s.waitForSetup(path, session, "complete")
 			created := setupAppProgress(t, complete, 1)[0]
-			if created.ID != appID {
+			if appID != "" && created.ID != appID {
 				t.Fatalf("restart replaced App %s: %s", appID, complete.body)
+			}
+			appPath = "/api/v1/apps/" + created.ID
+			assertSetupPlanCredential(t, s, path, secret, false)
+			if env := s.get(appPath+"/env", session); env.status != http.StatusOK || !strings.Contains(env.body, secret) {
+				t.Fatal("recovered App lost its Env credential")
 			}
 			if volumeID != "" && created.Volumes[0].ID != volumeID {
 				t.Fatalf("restart replaced Volume %s: %s", volumeID, complete.body)
@@ -308,6 +325,50 @@ func TestTemplateSetupUpgradeAfterQueueAdmissionButBeforeDeploymentWrite(t *test
 	assertSetupList(t, s.get(app+"/deployments", session), reserved[0], "queued")
 	if got := s.scheduler.take(); len(got) != 1 || got[0] != reserved[0] {
 		t.Fatalf("restarted service queued %v, want %s once", got, reserved[0])
+	}
+}
+
+func TestTemplateSetupUpgradeScrubsTheOldAppCheckpointWithoutRecreatingIt(t *testing.T) {
+	s := setupSeam(t, catalogEntry)
+	project, session := s.project(), withSession(s.signedIn())
+	review := s.setupReview(project, session)
+	const setupID = "6b920ad4-01de-4c52-90f2-2858a1b50c81"
+	const secret = "legacy-workload-credential"
+	path := "/api/v1/projects/" + project + "/template-setups/" + setupID
+	body := setupWithEnv(setupConfirmation(t, review, "", domain.FirstNodeID), secret)
+	admitted, unblock := s.holdSetupAdmission()
+	if got := s.do(http.MethodPut, path, body, session); got.status != http.StatusAccepted {
+		t.Fatalf("confirmation = %d %s", got.status, got.body)
+	}
+	awaitSetupAdmission(t, admitted)
+	before := setupAppProgress(t, s.get(path, session), 1)[0]
+	s.cancel()
+	unblock()
+	s.stop()
+	reserved := s.scheduler.take()
+	if len(reserved) != 1 {
+		t.Fatalf("interrupted admission reserved %v, want one Deployment", reserved)
+	}
+	// Reproduce a 0067 App-only insert whose separate checkpoint did not commit.
+	db, err := sql.Open("sqlite", filepath.Join(s.storeDir, sqlite.FileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.ExecContext(t.Context(), `UPDATE template_setups SET step = 0,
+		plan = CAST(json_set(CAST(plan AS TEXT), '$.Apps[0].DomainEnv', json_object('CREDENTIAL', ?)) AS BLOB)
+		WHERE id = ?; PRAGMA user_version = 67`, secret, setupID)
+	closeErr := db.Close()
+	if err != nil || closeErr != nil {
+		t.Fatalf("write the old App checkpoint: %v; close: %v", err, closeErr)
+	}
+	s.restartWithReopenedStore()
+	after := setupAppProgress(t, s.waitForSetup(path, session, "complete"), 1)[0]
+	if after.ID != before.ID || after.Volumes[0].ID != before.Volumes[0].ID || after.DeploymentID != reserved[0] {
+		t.Fatal("upgrade didn't recover the original resources")
+	}
+	assertSetupPlanCredential(t, s, path, secret, false)
+	if got := s.get("/api/v1/apps/"+after.ID+"/env", session); !strings.Contains(got.body, secret) {
+		t.Fatal("upgrade removed the ordinary App's credential")
 	}
 }
 
@@ -414,6 +475,28 @@ func (s *seam) setupReview(project string, session option) response {
 		s.t.Fatalf("review = %d %s", got.status, got.body)
 	}
 	return got
+}
+
+func setupWithEnv(body, secret string) string {
+	return fmt.Sprintf(`%s,"extra_env":{"workbench":[{"name":"CREDENTIAL","value":%q}]}}`, strings.TrimSuffix(body, "}"), secret)
+}
+
+// Inspect the persisted plan: public HTTP responses already hide it even when it retains a credential.
+func assertSetupPlanCredential(t *testing.T, s *seam, path, secret string, want bool) {
+	t.Helper()
+	_, id, _ := strings.Cut(path, "/template-setups/")
+	db, err := sql.Open("sqlite", filepath.Join(s.storeDir, sqlite.FileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var found bool
+	if err := db.QueryRowContext(t.Context(), `SELECT instr(CAST(plan AS TEXT), ?) > 0 FROM template_setups WHERE id = ?`, secret, id).Scan(&found); err != nil {
+		t.Fatal(err)
+	}
+	if found != want {
+		t.Fatalf("credential present in Setup plan = %t, want %t", found, want)
+	}
 }
 
 func setupConfirmation(t *testing.T, review response, name, node string) string {

@@ -1,6 +1,11 @@
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { request } from "@/api/client";
-import type { Catalog, TemplateReview } from "@/api/generated/httpapi";
+import type {
+  Catalog,
+  InternalNamePreview,
+  InternalNamePreviewRequest,
+  TemplateReview,
+} from "@/api/generated/httpapi";
 
 const path = "/api/v1/catalog";
 const key = ["catalog"] as const;
@@ -29,6 +34,23 @@ export function useTemplateReview(projectId: string, slug: string) {
     refetchOnMount: "always",
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
+    retry: false,
+  });
+}
+
+export function useInternalNamePreview(name: string) {
+  const json = { name } satisfies InternalNamePreviewRequest;
+  return useQuery({
+    queryKey: ["internal-name-preview", name],
+    queryFn: ({ signal }) =>
+      request<InternalNamePreview>("/api/v1/internal-name-preview", {
+        method: "POST",
+        json,
+        signal,
+      }),
+    enabled: !!name.trim(),
+    staleTime: Infinity,
+    gcTime: 0,
     retry: false,
   });
 }

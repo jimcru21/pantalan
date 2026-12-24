@@ -25,19 +25,19 @@ func (s *TemplateSetupService) prepareTemplateDatabase(ctx context.Context, d se
 		db.Name = strings.TrimSpace(name)
 	}
 	if db.NodeID == "" {
-		return domain.Database{}, domain.InvalidField("inputs."+d.node, "Choose an App Node.")
+		return domain.Database{}, domain.InvalidField(domain.TemplateFieldInputs+d.node, "Choose an App Node.")
 	}
 	prepared, err := s.databases.prepareNewDatabase(ctx, db)
 	var field *domain.FieldError
 	if errors.As(err, &field) {
 		key := field.Field
 		switch key {
-		case "name":
-			key = "names." + d.database.Name
-		case "node_id":
-			key = "inputs." + d.node
+		case domain.TemplateFieldName:
+			key = domain.TemplateFieldNames + d.database.Name
+		case domain.TemplateFieldNode:
+			key = domain.TemplateFieldInputs + d.node
 		case "password":
-			key = "inputs." + d.passwordInput
+			key = domain.TemplateFieldInputs + d.passwordInput
 		}
 		err = &domain.FieldError{Field: key, Kind: field.Kind, Msg: field.Msg}
 	}
@@ -115,29 +115,44 @@ func (s *DatabaseService) launchTemplateDatabase(ctx context.Context, db domain.
 				}
 			}
 			if err == nil {
-				name := databaseContainerName(db.ID)
-				var running bool
-				running, err = rt.Running(ctx, name)
-				switch {
-				case errors.Is(err, domain.ErrNotFound):
-					if err = s.prepareDatabaseStart(ctx, rt, db); err == nil {
-						s.deps.AdminTools.Changed(ctx, db.ProjectID, db.Engine)
-						s.start(ctx, rt, db)
-						return
-					}
-				case err == nil:
-					// Docker can start the container just before Pantalan stops, without joining the admin tools bridge yet.
-					if running {
-						err = rt.SetNetworkAlias(ctx, databasesNetworkName(db.ProjectID), name, domain.InternalName(db.Name))
-					}
-					if err == nil {
-						s.watch(ctx, db)
-						return
-					}
+				err = s.startTemplateContainer(ctx, rt, db)
+				if err == nil {
+					s.watch(ctx, db)
+					return
 				}
 			}
 			s.setState(ctx, db, domain.DatabaseFailed, fmt.Sprintf("prepare the first start: %v", err))
 			return
 		}
 	})
+}
+
+func (s *DatabaseService) startTemplateContainer(ctx context.Context, rt Runtime, db domain.Database) error {
+	name := databaseContainerName(db.ID)
+	state, err := rt.ContainerStatus(ctx, name)
+	switch {
+	case errors.Is(err, domain.ErrNotFound):
+		if err := s.prepareDatabaseStart(ctx, rt, db); err != nil {
+			return err
+		}
+		s.deps.AdminTools.Changed(ctx, db.ProjectID, db.Engine)
+		if err := ensureDatabaseNetworks(ctx, rt, db.ProjectID); err != nil {
+			return err
+		}
+		spec := DatabaseContainer(db)
+		// Join separately: a failed join must not remove the recorded container.
+		spec.AlsoNetwork = ""
+		if _, err := rt.Start(ctx, spec); err != nil {
+			return err
+		}
+	case err != nil:
+		return err
+	case state == "created":
+		if err := rt.Resume(ctx, name); err != nil {
+			return err
+		}
+	case state != "running":
+		return nil // Let the health watcher report a stopped container's failure and log.
+	}
+	return rt.SetNetworkAlias(ctx, databasesNetworkName(db.ProjectID), name, domain.InternalName(db.Name))
 }
