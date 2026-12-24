@@ -51,6 +51,9 @@ type World struct {
 	// WhatsMyIPURL is the outside "what's my IP" service the Public IP
 	// falls back to; "" means never ask, so tests stay off the internet.
 	WhatsMyIPURL string
+	// CloudflareRangesURL is the base URL for the published proxy IP lists;
+	// "" disables the fetch so tests stay off the internet.
+	CloudflareRangesURL string
 	// BuildNodeRegistry is where Pantalan relays the Build Node's registry
 	// on this Node's loopback, build.Registry; "" relays none, so tests
 	// listen on no fixed port.
@@ -68,13 +71,14 @@ func (w World) now() time.Time {
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	code := run(ctx, os.Args[1:], os.Environ(), Stdio{In: os.Stdin, Out: os.Stdout, Err: os.Stderr}, World{
-		ProcRoot:          "/proc",
-		CgroupRoot:        "/sys/fs/cgroup",
-		DockerSocket:      "/var/run/docker.sock",
-		Statfs:            syscall.Statfs,
-		Clock:             time.Now,
-		WhatsMyIPURL:      "https://api.ipify.org",
-		BuildNodeRegistry: build.Registry,
+		ProcRoot:            "/proc",
+		CgroupRoot:          "/sys/fs/cgroup",
+		DockerSocket:        "/var/run/docker.sock",
+		Statfs:              syscall.Statfs,
+		Clock:               time.Now,
+		WhatsMyIPURL:        "https://api.ipify.org",
+		CloudflareRangesURL: "https://www.cloudflare.com",
+		BuildNodeRegistry:   build.Registry,
 	})
 	stop()
 	os.Exit(code)

@@ -900,6 +900,14 @@ Apps reconnect by the same name.
   by `Deployer.Recover` (`Serving.Restore`) at
   startup before Certificates are taken up, and reading it never waits
   for a route change, an App Node or Cloudflare.
+- **Cloudflare Origin CA access.** Each App Node accepts requests to
+  Domains on Cloudflare Origin CA only from Cloudflare's published proxy
+  IP ranges, including when the Domain redirects. A direct request gets
+  403. If the Admin manages the DNS record by hand, it must be proxied
+  through Cloudflare too. Each Node starts with bundled ranges and
+  refreshes both IP families together; a failed refresh keeps the last
+  valid set. This checks the connection's IP, not its Cloudflare account
+  or Zone.
 - **The link's endpoints**, beside `/docker`: `/reading` (host and
   Docker readings), `/domains` (the table), `/health` (wait for an
   upstream), `/certificate` (obtain, read, forget one), `/traffic`

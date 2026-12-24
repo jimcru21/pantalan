@@ -5,13 +5,16 @@ package proxy
 
 import (
 	"bufio"
+	"context"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httputil"
+	"net/netip"
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/pantalan/pantalan/internal/domain"
@@ -27,15 +30,17 @@ type Proxy struct {
 	// transport is every route's: replacing a route keeps its idle
 	// connections to the App.
 	transport *http.Transport
-	https     func(host string) bool
-	mu        sync.RWMutex
-	routes    map[string]route // by lowercased host
-	limits    map[string]*appLimiter
-	clientCap int
-	bans      map[string]*appBanTracker
-	banDir    string
-	rejectMu  sync.Mutex
-	rejected  map[string]uint64 // pending log windows, independent of policy changes
+	// cloudflareRanges is one immutable snapshot for both IP families.
+	cloudflareRanges atomic.Pointer[[]netip.Prefix]
+	https            func(host string) bool
+	mu               sync.RWMutex
+	routes           map[string]route // by lowercased host
+	limits           map[string]*appLimiter
+	clientCap        int
+	bans             map[string]*appBanTracker
+	banDir           string
+	rejectMu         sync.Mutex
+	rejected         map[string]uint64 // pending log windows, independent of policy changes
 	// traffic is each App's counts since the last TakeTraffic.
 	trafficMu sync.Mutex
 	traffic   map[string]*counter
@@ -45,14 +50,15 @@ type Proxy struct {
 // when redirect is set, answers a 308 to that host, or, when dashboard is
 // set, serves the Dashboard.
 type route struct {
-	app       string
-	upstream  string
-	proxy     *httputil.ReverseProxy
-	redirect  string
-	dashboard bool
-	limiter   *appLimiter
-	bans      *appBanTracker
-	banRev    domain.AppBanRevision
+	app            string
+	upstream       string
+	proxy          *httputil.ReverseProxy
+	redirect       string
+	dashboard      bool
+	cloudflareOnly bool
+	limiter        *appLimiter
+	bans           *appBanTracker
+	banRev         domain.AppBanRevision
 }
 
 // New asks https, at each request, whether a lowercased host has a
@@ -85,6 +91,7 @@ func (p *Proxy) SetAppRoutes(table []service.NodeDomain) {
 	}
 	for _, d := range table {
 		host := strings.ToLower(d.Hostname)
+		cloudflareOnly := d.Authority == domain.AuthorityCloudflareOriginCA
 		switch {
 		case d.Upstream != "":
 			rp := p.routes[host].proxy
@@ -126,9 +133,9 @@ func (p *Proxy) SetAppRoutes(table []service.NodeDomain) {
 				tracker.mu.Unlock()
 				delete(p.bans, d.AppID)
 			}
-			routes[host] = route{app: d.AppID, upstream: d.Upstream, proxy: rp, limiter: limit, bans: bans, banRev: d.IPBanRevision}
+			routes[host] = route{app: d.AppID, upstream: d.Upstream, proxy: rp, limiter: limit, bans: bans, banRev: d.IPBanRevision, cloudflareOnly: cloudflareOnly}
 		case d.RedirectTo != "":
-			routes[host] = route{redirect: d.RedirectTo}
+			routes[host] = route{redirect: d.RedirectTo, cloudflareOnly: cloudflareOnly}
 		}
 	}
 	for app, old := range p.limits {
@@ -200,6 +207,18 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "no app is configured for this domain", http.StatusNotFound)
 		return
 	}
+	// A refresh must not change the peer's identity between admission,
+	// rate limiting, and upstream forwarding.
+	var peer netip.Addr
+	var trusted bool
+	if rt.cloudflareOnly || rt.proxy != nil {
+		peer = connectionPeer(r.RemoteAddr)
+		trusted = p.fromCloudflare(peer)
+	}
+	if rt.cloudflareOnly && !trusted {
+		http.Error(w, http.StatusText(http.StatusForbidden), http.StatusForbidden)
+		return
+	}
 	if rt.dashboard {
 		if p.Dashboard == nil { // an added App Node's proxy serves no Dashboard
 			http.Error(w, "no app is configured for this domain", http.StatusNotFound)
@@ -228,8 +247,15 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "https://"+host+r.URL.RequestURI(), http.StatusPermanentRedirect)
 		return
 	}
+	var client netip.Addr
+	if trusted {
+		client = cloudflareClient(r.Header)
+	}
 	if rt.limiter != nil {
-		ip, attributable := clientIP(r)
+		ip, attributable := peer, peer.IsValid() && !trusted
+		if client.IsValid() {
+			ip, attributable = client.Unmap(), true
+		}
 		if rt.bans != nil && attributable {
 			if wait := rt.bans.remaining(ip, time.Now(), rt.banRev); wait > 0 {
 				rejectPublicRequest(w, wait)
@@ -247,6 +273,9 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			rejectPublicRequest(w, wait)
 			return
 		}
+	}
+	if trusted {
+		r = r.WithContext(context.WithValue(r.Context(), trustedCloudflareClientKey{}, client))
 	}
 	start := time.Now()
 	rec := &recorder{ResponseWriter: w, answered: func(status int) { p.count(rt.app, time.Since(start), status) }}

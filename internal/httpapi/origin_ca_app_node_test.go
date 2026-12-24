@@ -49,7 +49,10 @@ func TestAnOriginCADomainOnAnAddedAppNodeGetsItsCertificateFromACSRMadeThere(t *
 	if _, ok, _ := s.certs.Held(t.Context(), "shop.example.com", originCA); ok {
 		t.Error("the first Node holds node-b's Origin CA Certificate")
 	}
-	agent.waitServes("shop.example.com", http.StatusPermanentRedirect) // to HTTPS
+	agent.waitServes("shop.example.com", http.StatusForbidden)
+	if got := agent.requestFrom("shop.example.com", "104.16.0.1:1234"); got.status != http.StatusPermanentRedirect {
+		t.Errorf("added App Node from a Cloudflare peer = %d, want 308 to HTTPS", got.status)
+	}
 	s.wantRecords(fakeRecord{Zone: "z1", ID: "rec1", Type: "A", Name: "shop.example.com", Content: nodeBIP, Proxied: true, Managed: true})
 }
 
@@ -111,7 +114,7 @@ func TestMovingAnOriginCADomainSwitchesItsRecordOnceTheNewNodeHoldsItsCertificat
 
 func TestAnAppNodeMoveKeepsServingUntilOriginCAIsInstalledOnTheDestination(t *testing.T) {
 	const host = "shop.example.com"
-	s := withCloudflare(t)
+	s := withCloudflare(t, withProxy())
 	app := s.originDomain(host)
 	s.deployNow(app, "v1")
 	s.waitForCertificate(app, host, "issued")
@@ -125,7 +128,12 @@ func TestAnAppNodeMoveKeepsServingUntilOriginCAIsInstalledOnTheDestination(t *te
 	defer release()
 	done := s.runQueuedInBackground()
 	s.cloudflare.waitAsked(t)
-	s.wantServedOnFirstNode(host, originCA)
+	if got := s.servedOverHTTPS(host); got != originCA {
+		t.Errorf("first Node serves %q before cutover, want the Origin CA Certificate", got)
+	}
+	if got := s.throughProxy(host); got != http.StatusForbidden {
+		t.Errorf("direct request to the first Node before cutover = %d, want 403", got)
+	}
 	s.wantRecords(proxiedRecord("z1", "rec1", host))
 	if got := agent.request(host); got.status != http.StatusNotFound {
 		t.Errorf("destination before its Certificate = %d, want 404", got.status)
@@ -138,8 +146,14 @@ func TestAnAppNodeMoveKeepsServingUntilOriginCAIsInstalledOnTheDestination(t *te
 	release()
 	<-done
 	s.waitPointing(map[string]string{host: nodeBIP})
-	agent.waitServes(host, http.StatusPermanentRedirect)
+	agent.waitServes(host, http.StatusForbidden)
+	if got := agent.requestFrom(host, "[2606:4700::1]:1234"); got.status != http.StatusPermanentRedirect {
+		t.Errorf("destination from a Cloudflare peer = %d, want 308 to HTTPS", got.status)
+	}
 	s.waitForRevoked("1")
+	if got := s.throughProxy(host); got != http.StatusNotFound {
+		t.Errorf("first Node after cutover = %d, want 404", got)
+	}
 }
 
 func TestAnOriginCADomainWhoseNewNodeCantGetItsCertificateKeepsItsRecordAtTheOldNodeAndNotifies(t *testing.T) {
