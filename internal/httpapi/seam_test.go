@@ -158,13 +158,14 @@ func builtFrontend() fs.FS {
 type seamOption func(*seamConfig)
 
 type seamConfig struct {
-	frontend      fs.FS  // the Dashboard's built SPA
-	webhookSecret string // the Node's PANTALAN_WEBHOOK_SECRET
-	noHTTPS       error  // why the HTTPS listener isn't up; nil when it is
-	proxy         bool   // run on the real proxy, not the fake router
-	version       string // the running binary's version
-	noUpgradeUnit bool   // an install without the root runner's units
-	backupUpload  service.BackupUploader
+	frontend        fs.FS  // the Dashboard's built SPA
+	webhookSecret   string // the Node's PANTALAN_WEBHOOK_SECRET
+	noHTTPS         error  // why the HTTPS listener isn't up; nil when it is
+	proxy           bool   // run on the real proxy, not the fake router
+	version         string // the running binary's version
+	noUpgradeUnit   bool   // an install without the root runner's units
+	backupUpload    service.BackupUploader
+	catalogReleases service.CatalogReleases
 	// noFirewallHelper is an install without the Firewall's root helper.
 	noFirewallHelper bool
 	sshProtection    service.SSHProtection
@@ -310,6 +311,7 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 		Certificates:           s.certs,
 		GitHub:                 s.github,
 		Releases:               s.github,
+		CatalogReleases:        cfg.catalogReleases,
 		Cloudflare:             s.cloudflare,
 		UpgradeRunner:          s.upgrader,
 		Firewall:               firstNodeFirewall(t, s.ufw, s.docker, !cfg.noFirewallHelper),

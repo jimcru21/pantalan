@@ -810,6 +810,17 @@ type CloudflareConnections interface {
 	DeleteCloudflareConnection(ctx context.Context) error
 }
 
+type CatalogStore interface {
+	ReadCatalog(context.Context) (domain.CatalogSnapshot, error)
+	SaveCatalog(context.Context, domain.CatalogSnapshot) error
+}
+
+type CatalogReleases interface {
+	// FetchCatalog discovers the stable release and verifies its asset. For an
+	// already accepted immutable tag it may return that tag without new bytes.
+	FetchCatalog(ctx context.Context, cachedTag string) (domain.CatalogSnapshot, error)
+}
+
 // PasswordHasher turns a password into a self-describing hash string and
 // checks a password against one.
 type PasswordHasher interface {

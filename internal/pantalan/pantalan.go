@@ -37,6 +37,7 @@ type Store interface {
 	service.NotificationRepository
 	service.UsageRepository
 	service.UpgradeSettings
+	service.CatalogStore
 	service.DashboardDomainSettings
 	service.CloudflareConnections
 	service.BackupDestinations
@@ -98,20 +99,21 @@ type Edges struct {
 	// AppNodeDocker is the Docker of added App Node id, which Pantalan
 	// serves, through its Node agent's link, on the unix socket socket in
 	// the directory AppNodeSockets.
-	AppNodeDocker  func(id, socket string) AppNodeDocker
-	AppNodeSockets string
-	PrivateRelays  func(context.Context, string, []service.PrivateRelay) error
-	PrivateSocket  func(*service.PrivateApps) error
-	AdminRelays    func(context.Context, domain.Engine, string, []service.PrivateRelay) error
-	AdminSocket    func(*service.AdminToolService) error
-	ProjectStream  service.ProjectStream
-	Health         service.HealthChecker
-	Router         service.Router
-	Certificates   service.Certificates // the certificate authorities
-	GitHub         service.GitHub
-	Releases       service.Releases // Pantalan's own, on GitHub
-	Cloudflare     service.Cloudflare
-	UpgradeRunner  service.UpgradeRunner
+	AppNodeDocker   func(id, socket string) AppNodeDocker
+	AppNodeSockets  string
+	PrivateRelays   func(context.Context, string, []service.PrivateRelay) error
+	PrivateSocket   func(*service.PrivateApps) error
+	AdminRelays     func(context.Context, domain.Engine, string, []service.PrivateRelay) error
+	AdminSocket     func(*service.AdminToolService) error
+	ProjectStream   service.ProjectStream
+	Health          service.HealthChecker
+	Router          service.Router
+	Certificates    service.Certificates // the certificate authorities
+	GitHub          service.GitHub
+	Releases        service.Releases // Pantalan's own, on GitHub
+	CatalogReleases service.CatalogReleases
+	Cloudflare      service.Cloudflare
+	UpgradeRunner   service.UpgradeRunner
 	// Firewall is the Firewall of the Node Pantalan is installed on.
 	Firewall      service.Firewall
 	SSHStatus     service.SSHSignIn
@@ -482,6 +484,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		AdminTools:      adminTools,
 		AdminToolsPort:  e.AdminToolsPort,
 		Upgrades:        upgrades,
+		Catalog:         service.NewCatalogService(store, e.CatalogReleases),
 		DashboardDomain: dashboardDomain,
 		Log:             log,
 	}

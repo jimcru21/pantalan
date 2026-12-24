@@ -54,6 +54,12 @@ var errorStatuses = []struct {
 	{service.ErrNoAdmin, http.StatusForbidden, true},
 	{service.ErrThrottled, http.StatusTooManyRequests, true},
 	{service.ErrBusy, http.StatusServiceUnavailable, true},
+	{domain.ErrCatalogMissing, http.StatusServiceUnavailable, true},
+	{domain.ErrCatalogDiscovery, http.StatusServiceUnavailable, true},
+	{domain.ErrCatalogDownload, http.StatusServiceUnavailable, true},
+	{domain.ErrCatalogUnverified, http.StatusServiceUnavailable, true},
+	{domain.ErrCatalogInvalid, http.StatusServiceUnavailable, true},
+	{domain.ErrCatalogUnsupported, http.StatusServiceUnavailable, true},
 }
 
 // writeError answers err as an ErrorResponse with its status (see

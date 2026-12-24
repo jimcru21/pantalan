@@ -331,6 +331,23 @@ export interface BackupDestinationConfig {
 }
 
 //////////
+// source: catalog.go
+
+/**
+ * CatalogTemplate is the read-only content shown to the Admin.
+ */
+export interface CatalogTemplate {
+  slug: string;
+  name: string;
+  category: string;
+  description: string;
+  icon_svg: string;
+  icon_attribution: string;
+  icon_license: string;
+  guide_markdown: string;
+}
+
+//////////
 // source: cloudflare.go
 
 /**

@@ -169,6 +169,19 @@ export interface IPBan {
 }
 
 //////////
+// source: catalog.go
+
+/**
+ * Catalog is the installation's accepted release and its read-only Template content.
+ */
+export interface Catalog {
+  repository: string;
+  tag: string;
+  sha256: string;
+  templates: any /* domain.CatalogTemplate */[];
+}
+
+//////////
 // source: cloudflare_connection.go
 
 /**
