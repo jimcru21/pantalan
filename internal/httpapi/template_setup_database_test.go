@@ -38,7 +38,7 @@ func databaseSetupBody(t *testing.T, review response, node, internalName string,
 func TestTemplateSetupWaitsForRemoteDatabaseBeforeQueuingAnyApp(t *testing.T) {
 	entry := strings.NewReplacer(
 		`"name":"sql-url","type":"secret","required":true}]`, `"name":"sql-url","type":"secret","required":true},{"name":"public-host","type":"hostname","required":true}]`,
-		`"node":"app-node","settings":[`, `"node":"app-node","httpPort":8080,"domains":[{"name":"web","scheme":"https","hostname":"public-host"}],"settings":[{"name":"ORIGIN","source":"domain-https-origin","domain":"web"},`,
+		`"node":"app-node","settings":[`, `"node":"app-node","httpPort":8080,"domains":[{"name":"web","scheme":"https","hostname":"public-host"}],"settings":[{"name":"ORIGIN","source":"domain-https-origin","domain":"web"},{"name":"WORKBENCH_TOKEN","source":"local-random-argon2id-phc","generation":{"randomBytes":32,"display":"once"}},`,
 		`"databases":[`, `"databases":[{"name":"cache","engine":"redis","version":"8.4","node":"app-node","passwordInput":"db-password","persistence":true},`,
 	).Replace(databaseTemplate())
 	relays := make(chan service.PrivateRelay, 1)
@@ -68,19 +68,51 @@ func TestTemplateSetupWaitsForRemoteDatabaseBeforeQueuingAnyApp(t *testing.T) {
 		t.Fatalf("review did not offer Database placement: %s", review.body)
 	}
 	path := "/api/v1/projects/" + project + "/template-setups/6b920ad4-01de-4c52-90f2-2858a1b50c81"
+	const extraSecret = "combined-setup-extra"
+	const badPassword = "invalid-password!"
+	url := "postgresql://workbench:" + templateDBPassword + "@main-data:5432/workbench"
 	body := databaseSetupBody(t, review, node, "main-data", map[string]string{"workbench-db": "Main Data"})
+	body = strings.Replace(body, `"inputs":`, `"extra_env":{"workbench":[{"name":"EXTRA_SECRET","value":"`+extraSecret+`"}]},"inputs":`, 1)
 	body = strings.Replace(body, `"sql-url":`, `"public-host":"`+templateDBHostname+`","sql-url":`, 1)
-	missingNode := strings.Replace(body, `"db-node":"`+node+`"`, `"db-node":""`, 1)
-	if got := s.do(http.MethodPut, path, missingNode, session); got.status != http.StatusBadRequest || field(t, got, "field") != "inputs.db-node" {
-		t.Fatalf("missing Database placement = %d %s", got.status, got.body)
+	redacted := func(got response, recovery string) {
+		t.Helper()
+		for _, secret := range []string{templateDBPassword, extraSecret, badPassword, url, "$argon2id$", recovery} {
+			if secret != "" && strings.Contains(got.body, secret) {
+				t.Fatal("a response disclosed Template credentials")
+			}
+		}
+	}
+	for _, tc := range []struct{ field, old, replacement string }{
+		{"inputs.db-node", `"db-node":"` + node + `"`, `"db-node":""`},
+		{"inputs.db-password", `"db-password":"` + templateDBPassword + `"`, `"db-password":""`},
+		{"inputs.db-password", `"db-password":"` + templateDBPassword + `"`, `"db-password":"` + badPassword + `"`},
+		{"inputs.sql-url", `"sql-url":"` + url + `"`, `"sql-url":""`},
+		{"extra_env.workbench", `"name":"EXTRA_SECRET"`, `"name":"DATABASE_URL"`},
+	} {
+		got := s.do(http.MethodPut, path, strings.Replace(body, tc.old, tc.replacement, 1), session)
+		redacted(got, "")
+		if got.status != http.StatusBadRequest || field(t, got, "field") != tc.field {
+			t.Fatalf("invalid %s = %d %s", tc.field, got.status, got.body)
+		}
 	}
 	databases := "/api/v1/databases?project_id=" + project
-	if got := s.get(databases, session); got.body != "[]\n" {
-		t.Fatalf("invalid placement created Databases: %s", got.body)
+	for _, endpoint := range []string{databases, "/api/v1/apps?project_id=" + project} {
+		if got := s.get(endpoint, session); got.body != "[]\n" {
+			t.Fatalf("invalid inputs created resources at %s", endpoint)
+		}
 	}
-	if got := s.do(http.MethodPut, path, body, session); got.status != http.StatusAccepted {
-		t.Fatalf("confirm = %d %s", got.status, got.body)
+	accepted := s.do(http.MethodPut, path, body, session)
+	redacted(accepted, "")
+	if accepted.status != http.StatusAccepted {
+		t.Fatalf("confirm = %d", accepted.status)
 	}
+	reply := decode[struct {
+		Recovery []domain.TemplateSetupRecovery
+	}](t, accepted)
+	if len(reply.Recovery) != 1 || reply.Recovery[0].App != "workbench" || reply.Recovery[0].Name != "WORKBENCH_TOKEN" || reply.Recovery[0].Value == "" {
+		t.Fatal("first accepted reply did not contain exactly the generated App credential")
+	}
+	recovery := reply.Recovery[0].Value
 	s.clock.waitForTimer(t)
 	rows := decode[[]domain.Database](t, s.get(databases, session))
 	pos := slices.IndexFunc(rows, func(row domain.Database) bool { return row.Name == "Main Data" })
@@ -104,7 +136,8 @@ func TestTemplateSetupWaitsForRemoteDatabaseBeforeQueuingAnyApp(t *testing.T) {
 		}
 		return slices.Equal(hostnamesIn(t, s.get("/api/v1/apps/"+apps[0].ID, session)), []string{templateDBHostname})
 	})
-	if field(t, pending, "status") != "pending" || !strings.Contains(pending.body, db) || strings.Contains(pending.body, templateDBPassword) {
+	redacted(pending, recovery)
+	if field(t, pending, "status") != "pending" || !strings.Contains(pending.body, db) {
 		t.Fatalf("Database progress = %s", pending.body)
 	}
 	for _, app := range setupAppProgress(t, pending, 2) {
@@ -130,15 +163,31 @@ func TestTemplateSetupWaitsForRemoteDatabaseBeforeQueuingAnyApp(t *testing.T) {
 		t.Fatalf("Apps after Database readiness: %+v", apps)
 	}
 	connection := s.get("/api/v1/databases/"+db+"/connection", session)
-	url := "postgresql://workbench:" + templateDBPassword + "@main-data:5432/workbench"
 	if field(t, connection, "url") != url {
-		t.Fatalf("Database connection did not use corrected Internal name: %s", connection.body)
+		t.Fatal("Database connection did not use the entered password and corrected Internal name")
 	}
-	env := s.get("/api/v1/apps/"+apps[0].ID+"/env", session)
-	if env.status != http.StatusOK || !strings.Contains(env.body, url) || !strings.Contains(env.body, "ORIGIN=https://"+templateDBHostname) {
-		t.Fatalf("App did not receive corrected Database wiring: %d %s", env.status, env.body)
+	replay := s.do(http.MethodPut, path, body, session)
+	redacted(replay, recovery)
+	if replay.status != http.StatusAccepted || replay.body != complete.body {
+		t.Fatal("replayed confirmation did not match ordinary Setup status")
 	}
 	s.runQueued()
+	appPath := "/api/v1/apps/" + apps[0].ID
+	if got := s.get(appPath+"/deployments/"+apps[0].DeploymentID, session); field(t, got, "status") != "live" {
+		t.Fatal("the App did not deploy after the Database was ready")
+	}
+	env := s.runtime.envOf(s.liveContainer(apps[0].ID))
+	if env["DATABASE_URL"] != url || env["ORIGIN"] != "https://"+templateDBHostname || env["EXTRA_SECRET"] != extraSecret {
+		t.Fatal("App did not receive the supplied connection, hostname-derived origin and extra secret")
+	}
+	assertSetupPHC(t, env["WORKBENCH_TOKEN"], recovery)
+	for _, endpoint := range []string{path, databases, appPath, appPath + "/deployments", "/api/v1/deployments/" + apps[0].DeploymentID + "/logs"} {
+		got := s.get(endpoint, session)
+		if got.status != http.StatusOK {
+			t.Fatalf("ordinary status or log at %s = %d", endpoint, got.status)
+		}
+		redacted(got, recovery)
+	}
 	select {
 	case relay := <-relays:
 		if relay.Project != project || relay.Endpoint != db || relay.Port != 5432 || relay.Alias != "main-data" {

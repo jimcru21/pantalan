@@ -373,19 +373,23 @@ shadcn/ui components style it, and Recharts draws the sparklines.
   Admin leaves the review.
 - **Template Setup.** Review offers confirmation only when Pantalan can apply
   the whole declaration. This version supports Image Apps, their Volumes and
-  Domains, internal HTTP readiness, Databases, and settings supplied as HTTPS
-  origins or declared secret inputs in Database Templates. Apps and Databases
-  can share an App Node input or use separate inputs. A v1 connection URL is
-  an explicit secret input: use the Database's Internal name shown in the
-  review, and update the URL if you correct its name.
+  Domains, internal HTTP readiness, and Databases. App settings can use a
+  fixed value, a declared input, an HTTPS origin or a generated credential.
+  Apps and Databases can share an App Node input or use separate inputs.
+  A v1 connection URL is an explicit secret input: use the Database's
+  Internal name shown in the review, and update the URL if you correct its name.
   `PUT /api/v1/projects/{id}/template-setups/{setup}` confirms the review,
   taking its existing `identity`, the draft `inputs`, and optional `names`
   keyed by declaration name for Databases and Apps without a declared name
   input. For one App, `name` is also accepted instead of `names`. `setup` is a client-generated
   UUID; repeating it in that Project with the same identity returns the
-  original Setup, including after a Catalog refresh. A stale new confirmation
-  requires fresh review and has no side effects. Pending work continues
-  without the Dashboard. `domain_options` is keyed by declared hostname input.
+  original Setup, including after a Catalog refresh. `extra_env` supplies a
+  list of additional Env vars and secrets per declared App; names must be
+  unique and cannot replace Template settings. The first accepted reply alone
+  includes generated recovery values. Save them immediately; Pantalan keeps
+  only the workload hashes. A stale new confirmation requires fresh review
+  and has no side effects. Pending work continues without the Dashboard.
+  `domain_options` is keyed by declared hostname input.
   It accepts `certificate_authority` and the ordinary `replace_dns_record`
   choice. Confirmation checks and reserves hostnames before creating resources;
   the worker creates all Domains before it queues any first Deployment.

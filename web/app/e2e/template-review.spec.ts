@@ -134,7 +134,7 @@ test("keeps independent App Node picks and the accepted review across a Catalog 
     const dialog = page.getByRole("dialog", { name: "Templates" });
     const deploy = dialog.getByRole("button", { name: "Deploy Vaultwarden" });
     await deploy.click();
-    await expect(dialog.getByText("accounts", { exact: true })).toBeVisible();
+    await expect(dialog.getByText("Database: accounts · postgresql 17")).toBeVisible();
 
     const appNode = dialog.getByRole("combobox", { name: "App Node", exact: true });
     const databaseNode = dialog.getByRole("combobox", { name: "Database node", exact: true });

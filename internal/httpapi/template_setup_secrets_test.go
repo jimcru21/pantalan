@@ -135,7 +135,7 @@ func TestTemplateSetupVaultwardenSettingsAndOneTimeRecovery(t *testing.T) {
 			t.Errorf("Vaultwarden received the wrong value for %s", key)
 		}
 	}
-	assertVaultwardenPHC(t, actual["ADMIN_TOKEN"], recovery)
+	assertSetupPHC(t, actual["ADMIN_TOKEN"], recovery)
 	for _, endpoint := range []string{list, path, appPath, appPath + "/deployments", appPath + "/deployments/" + app.DeploymentID + "/log"} {
 		got := s.get(endpoint, session)
 		if got.status != http.StatusOK {
@@ -165,11 +165,11 @@ func TestTemplateSetupVaultwardenSettingsAndOneTimeRecovery(t *testing.T) {
 	}
 }
 
-func assertVaultwardenPHC(t *testing.T, workload, recovery string) {
+func assertSetupPHC(t *testing.T, workload, recovery string) {
 	t.Helper()
 	parts := strings.Split(workload, "$")
 	if len(parts) != 6 || parts[0] != "" || parts[1] != "argon2id" || parts[2] != "v=19" {
-		t.Fatal("Vaultwarden did not receive an Argon2id PHC hash")
+		t.Fatal("the App did not receive an Argon2id PHC hash")
 	}
 	var m, iterations uint32
 	var p uint8
