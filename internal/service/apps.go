@@ -179,43 +179,66 @@ func (s *AppService) appProject(ctx context.Context, id string) (domain.Project,
 // them (see DNSService.Replace) and false leaves the record to the Admin
 // for good (domain.Domain.ManualDNSRecord).
 func (s *AppService) AddDomain(ctx context.Context, appID, hostname, redirectTo string, authority domain.CertificateAuthority, replaceDNS *bool) (domain.App, error) {
-	if authority == "" {
-		authority = domain.AuthorityLetsEncrypt
-	}
-	d := domain.Domain{Hostname: strings.ToLower(hostname), RedirectTo: strings.ToLower(redirectTo), Enabled: true, CertificateAuthority: authority,
-		ManualDNSRecord: replaceDNS != nil && !*replaceDNS, CreatedAt: s.now().UTC()}
-	if err := domain.ValidateHostname(d.Hostname); err != nil {
+	d, err := s.prepareDomain(ctx, hostname, redirectTo, authority, replaceDNS)
+	if err != nil {
 		return domain.App{}, err
-	}
-	if err := domain.ValidateCertificateAuthority(authority); err != nil {
-		return domain.App{}, err
-	}
-	if authority == domain.AuthorityCloudflareOriginCA {
-		if err := s.dns.CheckOriginCA(ctx, d.Hostname); err != nil {
-			return domain.App{}, err
-		}
 	}
 	if replaceDNS == nil {
 		app, err := s.apps.GetApp(ctx, appID)
 		if err != nil {
 			return domain.App{}, fmt.Errorf("add domain: %w", err)
 		}
-		if c := s.dns.Conflict(ctx, app, d.Hostname); c != "" {
-			return domain.App{}, domain.ConflictingField("replace_dns_record", fmt.Sprintf("%s already has %s.", d.Hostname, c))
+		if err := s.checkDomainDNS(ctx, app, d.Hostname); err != nil {
+			return domain.App{}, err
 		}
 	}
+	err = s.addDomain(ctx, appID, d, replaceDNS, s.apps.AddDomain)
+	if err != nil {
+		return domain.App{}, err
+	}
+	return s.Get(ctx, appID)
+}
+
+func (s *AppService) addDomain(ctx context.Context, appID string, d domain.Domain, replaceDNS *bool, create func(context.Context, string, domain.Domain) error) error {
 	err := s.serving.ChangeDomains(ctx, appID, replaceDNS != nil && *replaceDNS, func(app domain.App) error {
 		if !d.Serves() {
 			if err := domain.CheckRedirect(app.Domains, d); err != nil {
 				return err
 			}
 		}
-		return s.apps.AddDomain(ctx, appID, d)
+		return create(ctx, appID, d)
 	})
 	if err != nil {
-		return domain.App{}, fmt.Errorf("add domain: %w", err)
+		return fmt.Errorf("add domain: %w", err)
 	}
-	return s.Get(ctx, appID)
+	return nil
+}
+
+func (s *AppService) prepareDomain(ctx context.Context, hostname, redirectTo string, authority domain.CertificateAuthority, replaceDNS *bool) (domain.Domain, error) {
+	if authority == "" {
+		authority = domain.AuthorityLetsEncrypt
+	}
+	d := domain.Domain{Hostname: strings.ToLower(hostname), RedirectTo: strings.ToLower(redirectTo), Enabled: true, CertificateAuthority: authority,
+		ManualDNSRecord: replaceDNS != nil && !*replaceDNS, CreatedAt: s.now().UTC()}
+	if err := domain.ValidateHostname(d.Hostname); err != nil {
+		return domain.Domain{}, err
+	}
+	if err := domain.ValidateCertificateAuthority(authority); err != nil {
+		return domain.Domain{}, err
+	}
+	if authority == domain.AuthorityCloudflareOriginCA {
+		if err := s.dns.CheckOriginCA(ctx, d.Hostname); err != nil {
+			return domain.Domain{}, err
+		}
+	}
+	return d, nil
+}
+
+func (s *AppService) checkDomainDNS(ctx context.Context, app domain.App, hostname string) error {
+	if c := s.dns.Conflict(ctx, app, hostname); c != "" {
+		return domain.ConflictingField("replace_dns_record", fmt.Sprintf("%s already has %s.", hostname, c))
+	}
+	return nil
 }
 
 // RemoveDomain removes hostname, whatever its case, from the Domains of

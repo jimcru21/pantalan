@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -25,19 +26,28 @@ func NewHTTP() HTTP {
 	}
 }
 
-// Wait polls upstream until it answers with a status below 500. A 404 counts
-// as healthy: many apps have no route at "/", but answering at all means the
-// process is up and listening.
+// Wait polls the container directly. A declared readiness path must return
+// 2xx without redirects; the default probe only checks that it answers.
 func (h HTTP) Wait(ctx context.Context, upstream string) error {
 	ctx, cancel := context.WithTimeout(ctx, h.Timeout)
 	defer cancel()
 	ticker := time.NewTicker(h.Interval)
 	defer ticker.Stop()
 
-	url := "http://" + upstream + h.Path
+	host, path, readiness := strings.Cut(upstream, "/")
+	client := h.Client
+	if readiness {
+		path = "/" + path
+		direct := *client
+		direct.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		client = &direct
+	} else {
+		path = h.Path
+	}
+	url := "http://" + host + path
 	var lastErr error
 	for {
-		lastErr = h.probe(ctx, url)
+		lastErr = probe(ctx, client, url, readiness)
 		if lastErr == nil {
 			return nil
 		}
@@ -49,17 +59,17 @@ func (h HTTP) Wait(ctx context.Context, upstream string) error {
 	}
 }
 
-func (h HTTP) probe(ctx context.Context, url string) error {
+func probe(ctx context.Context, client *http.Client, url string, readiness bool) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return err
 	}
-	resp, err := h.Client.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return err
 	}
 	closeErr := resp.Body.Close()
-	if resp.StatusCode >= 500 {
+	if resp.StatusCode >= 500 || readiness && (resp.StatusCode < 200 || resp.StatusCode >= 300) {
 		return errors.Join(fmt.Errorf("status %d", resp.StatusCode), closeErr)
 	}
 	return nil

@@ -183,13 +183,17 @@
         "project": "project",
         "inputs": [
           { "name": "project", "type": "project", "required": true },
-          { "name": "app-node", "type": "app-node", "required": true }
+          { "name": "app-node", "type": "app-node", "required": true },
+          { "name": "public-hostname", "type": "hostname", "required": true }
         ],
         "apps": [
           {
             "name": "workbench",
             "image": "localhost:1/pantalan/workbench:1.0.0",
             "node": "app-node",
+            "httpPort": 8080,
+            "domains": [{ "name": "web", "hostname": "public-hostname", "scheme": "https" }],
+            "readiness": { "path": "/health/ready" },
             "volumes": [{ "name": "data", "mountPath": "/data" }]
           }
         ]

@@ -20,6 +20,11 @@ const (
 	TemplateSetupAbandoned TemplateSetupStatus = "abandoned"
 )
 
+type TemplateDomainOptions struct {
+	CertificateAuthority CertificateAuthority `json:"certificate_authority,omitempty"`
+	ReplaceDNSRecord     *bool                `json:"replace_dns_record,omitempty"`
+}
+
 // TemplateSetup reports accepted work and the identities of resources it created.
 type TemplateSetup struct {
 	ID           string                 `json:"id"`
@@ -33,12 +38,13 @@ type TemplateSetup struct {
 }
 
 type TemplateSetupApp struct {
-	Key          string                `json:"key"`
-	Name         string                `json:"name"`
-	NodeID       string                `json:"node_id"`
-	ID           string                `json:"id,omitempty"`
-	Volumes      []TemplateSetupVolume `json:"volumes"`
-	DeploymentID string                `json:"deployment_id,omitempty"`
+	Key             string                `json:"key"`
+	Name            string                `json:"name"`
+	NodeID          string                `json:"node_id"`
+	ID              string                `json:"id,omitempty"`
+	Volumes         []TemplateSetupVolume `json:"volumes"`
+	DomainHostnames []string              `json:"domain_hostnames,omitempty"`
+	DeploymentID    string                `json:"deployment_id,omitempty"`
 }
 
 type TemplateSetupVolume struct {

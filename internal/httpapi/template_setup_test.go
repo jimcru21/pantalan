@@ -105,7 +105,6 @@ func TestTemplateSetupRejectsStaleUnsupportedAndInvalidReviewsWithoutWrites(t *t
 		for _, replacement := range [][2]string{
 			{`"/data"`, `"/proc/data"`},
 			{`"volumes":[`, `"settings":[{"name":"LOG_LEVEL","source":"fixed","value":"debug"}],"volumes":[`},
-			{`"volumes":[`, `"httpPort":80,"readiness":{"path":"/health"},"volumes":[`},
 			{`"volumes":[{"name":"data","mountPath":"/data"}]`, `"volumes":[{"name":"data","mountPath":"/data"},{"name":"nested","mountPath":"/data/nested"}]`},
 		} {
 			s := setupSeam(t, strings.Replace(catalogEntry, replacement[0], replacement[1], 1))
@@ -283,7 +282,13 @@ func TestTemplateSetupUpgradeAfterQueueAdmissionButBeforeDeploymentWrite(t *test
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = db.ExecContext(t.Context(), `UPDATE template_setups SET plan = CAST(json_remove(json_set(plan,
+	_, err = db.ExecContext(t.Context(), `DROP TRIGGER release_template_domain_reservations;
+		DROP TRIGGER dashboard_domain_change_is_not_reserved;
+		DROP TRIGGER dashboard_domain_is_not_reserved;
+		DROP TRIGGER domain_is_not_reserved;
+		DROP TABLE template_domain_reservations;
+		ALTER TABLE apps DROP COLUMN http_health_path;
+		UPDATE template_setups SET plan = CAST(json_remove(json_set(plan,
 		'$.App', json_extract(plan, '$.Apps[0].App'),
 		'$.Volume', json_extract(plan, '$.Apps[0].Volumes[0]'),
 		'$.DeploymentID', json_extract(plan, '$.Apps[0].DeploymentID')), '$.Apps') AS BLOB);

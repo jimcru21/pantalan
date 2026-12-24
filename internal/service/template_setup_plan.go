@@ -8,7 +8,7 @@ import (
 	"github.com/pantalan/pantalan/internal/domain"
 )
 
-const unsupportedSetup = "This version can set up Image Apps and their Volumes, without Domains, Databases, readiness checks or environment settings."
+const unsupportedSetup = "This version can set up Image Apps with Volumes, Domains and HTTP readiness checks, without Databases or environment settings other than HTTPS origins."
 
 // TemplateSetupOffer is also used by confirmation, so the review never offers
 // to apply a declaration the Setup worker cannot fully provision.
@@ -27,8 +27,9 @@ func templateSetupDeclaration(raw json.RawMessage) (setupDeclaration, string) {
 			Name, DisplayName, Node, Image string
 			HTTPPort                       int `json:"httpPort"`
 			Volumes                        []struct{ Name, MountPath string }
-			Domains, Settings              []json.RawMessage
-			Readiness                      json.RawMessage
+			Domains                        []setupDomainDeclaration
+			Settings                       []setupOriginSetting
+			Readiness                      struct{ Path string }
 		}
 	}
 	if err := json.Unmarshal(raw, &d); err != nil || len(d.Apps) == 0 || len(d.Databases) != 0 {
@@ -37,14 +38,20 @@ func templateSetupDeclaration(raw json.RawMessage) (setupDeclaration, string) {
 	out := setupDeclaration{name: d.Name, apps: make([]setupAppDeclaration, 0, len(d.Apps)), inputs: make(map[string]setupInput, len(d.Inputs))}
 	used := map[string]bool{d.Project: true}
 	for _, a := range d.Apps {
-		if len(a.Domains) != 0 || len(a.Settings) != 0 || a.Readiness != nil {
-			return setupDeclaration{}, unsupportedSetup
+		for _, setting := range a.Settings {
+			if setting.Source != "domain-https-origin" {
+				return setupDeclaration{}, unsupportedSetup
+			}
+		}
+		for _, d := range a.Domains {
+			used[d.Hostname] = true
 		}
 		used[a.Node], used[a.DisplayName] = true, true
 		app := setupAppDeclaration{
-			app:  domain.App{Name: a.Name, Image: a.Image, BuildType: domain.BuildImage, Port: a.HTTPPort},
+			app:  domain.App{Name: a.Name, Image: a.Image, BuildType: domain.BuildImage, Port: a.HTTPPort, HTTPHealthPath: a.Readiness.Path},
 			node: a.Node, displayName: a.DisplayName,
 			volumes: make([]domain.Volume, 0, len(a.Volumes)),
+			domains: a.Domains, origins: a.Settings,
 		}
 		if err := domain.ValidateRef(app.app.Image); err != nil {
 			return setupDeclaration{}, "This Template declares an Image reference Pantalan cannot deploy."
@@ -79,11 +86,13 @@ type setupAppDeclaration struct {
 	app               domain.App
 	volumes           []domain.Volume
 	node, displayName string
+	domains           []setupDomainDeclaration
+	origins           []setupOriginSetting
 }
 
 type setupInput struct {
-	Name    string
-	Default json.RawMessage
+	Name, Type string
+	Default    json.RawMessage
 }
 
 func (d setupDeclaration) validateInputs(name string, names, inputs map[string]string) error {

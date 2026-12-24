@@ -567,7 +567,8 @@ type ContainerLogs interface {
 }
 
 type HealthChecker interface {
-	// Wait blocks until upstream is serving or gives up with an error.
+	// Wait blocks until the container is serving. Upstream is host:port,
+	// optionally with a declared HTTP readiness path.
 	Wait(ctx context.Context, upstream string) error
 }
 
@@ -817,6 +818,8 @@ type TemplateSetupStore interface {
 	PendingTemplateSetups(context.Context) ([]TemplateSetupRecord, error)
 	UpdateTemplateSetup(context.Context, TemplateSetupRecord, domain.TemplateSetupStatus) error
 	CheckTemplateAppName(ctx context.Context, project, name string) error
+	CheckTemplateHostname(ctx context.Context, hostname string) error
+	CreateTemplateDomain(ctx context.Context, project, setup, app string, d domain.Domain) error
 	// CreateTemplateApps writes the prepared Apps as a batch, or none if any conflicts.
 	CreateTemplateApps(context.Context, []TemplateSetupAppPlan) error
 }

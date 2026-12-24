@@ -1215,6 +1215,7 @@ export interface ConfirmTemplateSetupRequest {
   name?: string; // Single App without a declared name input.
   names?: { [key: string]: string}; // Overrides keyed by declared App name.
   inputs: { [key: string]: string};
+  domain_options?: { [key: string]: domain.TemplateDomainOptions };
 }
 
 //////////

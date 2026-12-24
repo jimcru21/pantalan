@@ -1,9 +1,9 @@
 import { randomBytes } from "node:crypto";
 import type { Project, TemplateSetup } from "../src/api/generated/domain";
-import type { AppListItem } from "../src/api/generated/httpapi";
+import type { App, AppListItem } from "../src/api/generated/httpapi";
 import { expect, test } from "./fixtures";
 
-test("corrects an App name, reopens a lost confirmation and returns to durable Setup progress", async ({
+test("corrects conflicting names, reopens a lost confirmation and shows public Domain status separately", async ({
   page,
   admin,
   api,
@@ -25,6 +25,13 @@ test("corrects an App name, reopens a lost confirmation and returns to durable S
       },
     });
     expect(neighbor.status(), await neighbor.text()).toBe(201);
+    const { id: neighborId } = (await neighbor.json()) as App;
+    const hostnameTaken = `taken-${randomBytes(4).toString("hex")}.invalid`;
+    const hostnameFree = `workbench-${randomBytes(4).toString("hex")}.invalid`;
+    const existing = await api.post(`/api/v1/apps/${neighborId}/domains`, {
+      data: { hostname: hostnameTaken, certificate_authority: "none" },
+    });
+    expect(existing.status(), await existing.text()).toBe(201);
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(path);
     await page.getByLabel("Username").fill(admin.username);
@@ -36,6 +43,8 @@ test("corrects an App name, reopens a lost confirmation and returns to durable S
     await dialog.getByRole("button", { name: "Deploy Workbench" }).press("Enter");
     await expect(dialog.getByRole("heading", { name: "Review Workbench" })).toBeFocused();
     const name = dialog.getByRole("textbox", { name: "App name" });
+    const hostname = dialog.getByRole("textbox", { name: "Public hostname" });
+    await hostname.fill(hostnameTaken);
     const confirm = dialog.getByRole("button", { name: "Confirm Setup" });
     await expect(name).toHaveValue("workbench");
     await expect(dialog.getByRole("combobox", { name: "App Node" })).toBeVisible();
@@ -43,6 +52,11 @@ test("corrects an App name, reopens a lost confirmation and returns to durable S
     await expect(name).toHaveAccessibleDescription(/Internal name workbench/);
     await name.fill("My Workbench");
     await expect(name).not.toHaveAttribute("aria-invalid", "true");
+    await confirm.press("Enter");
+    await expect(hostname).toHaveAccessibleDescription(/used by app Workbench/i);
+    await expect(hostname).toBeFocused();
+    await hostname.fill(hostnameFree);
+    await expect(dialog.getByText(`https://${hostnameFree}`)).toBeVisible();
     await confirm.scrollIntoViewIfNeeded();
     await dialog.screenshot({ path: info.outputPath("template-setup-review-phone.png") });
 
@@ -79,6 +93,13 @@ test("corrects an App name, reopens a lost confirmation and returns to durable S
       `${app}/volumes`,
     );
     expect((await api.get(`/api/v1${deployment}`)).ok()).toBe(true);
+    await expect(page.getByText(hostnameFree, { exact: true })).toBeVisible();
+    await expect(page.getByText("DNS set by hand")).toBeVisible();
+    await expect(page.getByRole("link", { name: `Open ${hostnameFree}` })).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "Manage Domain" })).toHaveAttribute(
+      "href",
+      `${app}/domains#dns-target`,
+    );
     await page.screenshot({ path: info.outputPath("template-setup-progress-phone.png") });
 
     await page.goto(path);

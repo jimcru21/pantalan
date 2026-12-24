@@ -152,10 +152,11 @@ hour, while it lasts.
    set it, and each of the App's Volumes that isn't removed mounted (see
    below). Startup recovery looks the container up on the recorded port.
    Deleting the Project removes the network.
-4. Health-check the new container: over HTTP when the App has a serving
-   Domain, on or off; with none, wait a settle period of 5 s on the
-   Deployer's clock and ask the Runtime whether it is still running. On
-   failure, remove it. The old one keeps serving.
+4. Health-check the new container: an App with a declared readiness path
+   must answer HTTP with 2xx at that path. Otherwise, check HTTP when it
+   has a serving Domain, on or off; with none, wait 5 s and ask the Runtime
+   whether it is still running. These checks reach the container directly.
+   On failure, remove it. The old one keeps serving.
 5. **live**: route each of the App's serving Domains that's on, as they are now, to the new container (and each redirect that's on to its target),
    which leaves no route to the previous one, then mark the previous
    deployment **superseded** and remove its container. Last, delete the
@@ -369,9 +370,10 @@ shadcn/ui components style it, and Recharts draws the sparklines.
   Node IDs; an empty string means unset. It discards the draft when the
   Admin leaves the review.
 - **Template Setup.** Review offers confirmation only when Pantalan can apply
-  the whole declaration. This version supports Image Apps and their Volumes,
-  with a shared App Node input or separate App Node inputs. A Template with
-  other resources, settings or readiness checks can still be reviewed.
+  the whole declaration. This version supports Image Apps, their Volumes and
+  Domains, internal HTTP readiness, and settings derived from HTTPS origins.
+  Apps can share an App Node input or use separate inputs. Templates with
+  other resource types or settings can still be reviewed.
   `PUT /api/v1/projects/{id}/template-setups/{setup}` confirms the review,
   taking its existing `identity`, the draft `inputs`, and optional `names`
   keyed by declared App name for Apps without a declared name input. For one
@@ -379,7 +381,12 @@ shadcn/ui components style it, and Recharts draws the sparklines.
   UUID; repeating it in that Project with the same identity returns the
   original Setup, including after a Catalog refresh. A stale new confirmation
   requires fresh review and has no side effects. Pending work continues
-  without the Dashboard.
+  without the Dashboard. `domain_options` is keyed by declared hostname input.
+  It accepts `certificate_authority` and the ordinary `replace_dns_record`
+  choice. Confirmation checks and reserves hostnames before creating resources;
+  the worker creates all Domains before it queues any first Deployment.
+  Public DNS and Certificates follow the normal Domain workflow and never
+  gate internal Deployment health. The Setup page shows both separately.
   The Project’s **Template Setups** list and each Setup page show created
   resources, blockers and each App’s first Deployment. A blocked Setup can be
   resumed or abandoned without deleting resources. Setup completes when all

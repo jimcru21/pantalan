@@ -22,7 +22,7 @@ func formatTime(t time.Time) string { return t.UTC().Format(timeLayout) }
 
 func parseTime(s string) (time.Time, error) { return time.Parse(time.RFC3339Nano, s) }
 
-const appColumns = `id, project_id, name, repo_url, branch, build_type, image, registry_username, registry_password, port, dockerfile_path, docker_context, build_stage, cpu_limit, memory_limit_mb, env, created_at, node_id, rate_limit_rps, rate_limit_burst, ip_ban_revision`
+const appColumns = `id, project_id, name, repo_url, branch, build_type, image, registry_username, registry_password, port, dockerfile_path, docker_context, build_stage, cpu_limit, memory_limit_mb, env, created_at, node_id, rate_limit_rps, rate_limit_burst, ip_ban_revision, http_health_path`
 
 // selectApps reads appColumns, the rate limit revision, out_of_memory_at, which only
 // SetAppOutOfMemory writes, and run_state, which only SetAppRunState does.
@@ -43,11 +43,11 @@ func insertApp(ctx context.Context, db interface {
 	}
 	rate, burst := rateLimitColumns(app.RateLimit)
 	res, err := db.ExecContext(ctx, `INSERT INTO apps (`+appColumns+`, internal_name)
-		SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?18, ?, ?, ?, ?
+		SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?18, ?, ?, ?, ?, ?
 		WHERE ?18 = '' OR EXISTS (SELECT 1 FROM nodes WHERE id = ?18 AND role = 'app')`,
 		app.ID, app.ProjectID, app.Name, app.RepoURL, app.Branch, string(app.BuildType), app.Image, app.RegistryUsername, app.RegistryPassword, app.Port,
 		app.DockerfilePath, app.DockerContext, app.BuildStage, app.CPULimit, app.MemoryLimitMB, env,
-		formatTime(app.CreatedAt), app.NodeID, rate, burst, app.IPBanRevision, domain.InternalName(app.Name))
+		formatTime(app.CreatedAt), app.NodeID, rate, burst, app.IPBanRevision, app.HTTPHealthPath, domain.InternalName(app.Name))
 	if err != nil {
 		return err
 	}
@@ -128,14 +128,21 @@ func (s *Store) SetAppEnv(ctx context.Context, id string, env map[string]string)
 
 // AddDomain adds d to the Domains of the App with ID appID.
 func (s *Store) AddDomain(ctx context.Context, appID string, d domain.Domain) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO domains (hostname, app_id, redirect_to, enabled, certificate_authority, manual_dns_record, created_at) VALUES (?, ?, NULLIF(?, ''), ?, ?, ?, ?)`,
-		d.Hostname, appID, d.RedirectTo, d.Enabled, d.CertificateAuthority, d.ManualDNSRecord, formatTime(d.CreatedAt))
+	err := insertDomain(ctx, s.db, appID, d)
 	if isUniqueViolation(err) {
 		return s.domainTaken(ctx, d.Hostname)
 	}
 	if isForeignKeyViolation(err) {
 		return appNotFound(appID)
 	}
+	return err
+}
+
+func insertDomain(ctx context.Context, conn interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}, appID string, d domain.Domain) error {
+	_, err := conn.ExecContext(ctx, `INSERT INTO domains (hostname, app_id, redirect_to, enabled, certificate_authority, manual_dns_record, created_at) VALUES (?, ?, NULLIF(?, ''), ?, ?, ?, ?)`,
+		d.Hostname, appID, d.RedirectTo, d.Enabled, d.CertificateAuthority, d.ManualDNSRecord, formatTime(d.CreatedAt))
 	return err
 }
 
@@ -453,7 +460,7 @@ func scanApp(row scanner) (domain.App, error) {
 		rate, burst *int
 	)
 	if err := row.Scan(&app.ID, &app.ProjectID, &app.Name, &app.RepoURL, &app.Branch, &buildType, &app.Image, &app.RegistryUsername, &app.RegistryPassword, &app.Port,
-		&app.DockerfilePath, &app.DockerContext, &app.BuildStage, &app.CPULimit, &app.MemoryLimitMB, &env, &createdAt, &app.NodeID, &rate, &burst, &app.IPBanRevision, &app.RateLimitRevision,
+		&app.DockerfilePath, &app.DockerContext, &app.BuildStage, &app.CPULimit, &app.MemoryLimitMB, &env, &createdAt, &app.NodeID, &rate, &burst, &app.IPBanRevision, &app.HTTPHealthPath, &app.RateLimitRevision,
 		&outOfMem, &runState, &app.HTTPAccessCapture, &app.PendingNodeID); err != nil {
 		return domain.App{}, err
 	}

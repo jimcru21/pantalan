@@ -66,6 +66,7 @@ export interface App {
    */
   registry_username: string;
   port: number /* int */; // port the app listens on inside its container; 0 detects it
+  http_health_path?: string; // empty uses the ordinary health policy
   /**
    * The Dockerfile build's settings, all optional: the Dockerfile's path
    * ("" is "Dockerfile"), the build context ("" is the Dockerfile's
@@ -1430,6 +1431,10 @@ export const TemplateSetupPending: TemplateSetupStatus = "pending";
 export const TemplateSetupBlocked: TemplateSetupStatus = "blocked";
 export const TemplateSetupComplete: TemplateSetupStatus = "complete";
 export const TemplateSetupAbandoned: TemplateSetupStatus = "abandoned";
+export interface TemplateDomainOptions {
+  certificate_authority?: CertificateAuthority;
+  replace_dns_record?: boolean;
+}
 /**
  * TemplateSetup reports accepted work and the identities of resources it created.
  */
@@ -1449,6 +1454,7 @@ export interface TemplateSetupApp {
   node_id: string;
   id?: string;
   volumes: TemplateSetupVolume[];
+  domain_hostnames?: string[];
   deployment_id?: string;
 }
 export interface TemplateSetupVolume {

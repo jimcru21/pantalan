@@ -7,10 +7,11 @@ import (
 )
 
 type ConfirmTemplateSetupRequest struct {
-	Identity domain.TemplateReviewIdentity `json:"identity"`
-	Name     string                        `json:"name,omitempty"`  // Single App without a declared name input.
-	Names    map[string]string             `json:"names,omitempty"` // Overrides keyed by declared App name.
-	Inputs   map[string]string             `json:"inputs"`
+	Identity      domain.TemplateReviewIdentity           `json:"identity"`
+	Name          string                                  `json:"name,omitempty"`  // Single App without a declared name input.
+	Names         map[string]string                       `json:"names,omitempty"` // Overrides keyed by declared App name.
+	Inputs        map[string]string                       `json:"inputs"`
+	DomainOptions map[string]domain.TemplateDomainOptions `json:"domain_options,omitempty" tstype:"{ [key: string]: domain.TemplateDomainOptions }"`
 }
 
 func (h *handler) confirmTemplateSetup(w http.ResponseWriter, r *http.Request) {
@@ -19,7 +20,7 @@ func (h *handler) confirmTemplateSetup(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, err)
 		return
 	}
-	setup, err := h.deps.TemplateSetups.Confirm(r.Context(), r.PathValue("id"), r.PathValue("setup"), req.Identity, req.Name, req.Names, req.Inputs)
+	setup, err := h.deps.TemplateSetups.Confirm(r.Context(), r.PathValue("id"), r.PathValue("setup"), req.Identity, req.Name, req.Names, req.Inputs, req.DomainOptions)
 	h.writeTemplateSetup(w, http.StatusAccepted, setup, err)
 }
 

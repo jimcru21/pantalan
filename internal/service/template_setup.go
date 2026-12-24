@@ -28,6 +28,8 @@ type TemplateSetupAppPlan struct {
 	App          domain.App
 	Volumes      []domain.Volume
 	DeploymentID string
+	Domains      []templateDomainPlan `json:",omitempty"`
+	DomainEnv    map[string]string    `json:",omitempty"`
 }
 
 type TemplateSetupRecord struct {
@@ -46,7 +48,7 @@ const setupApps = 1
 func (p TemplateSetupPlan) provisionedStep() int {
 	step := setupApps
 	for _, app := range p.Apps {
-		step += len(app.Volumes)
+		step += len(app.Volumes) + len(app.Domains)
 	}
 	return step
 }
@@ -71,6 +73,10 @@ func (r TemplateSetupRecord) view() domain.TemplateSetup {
 			}
 			app.Volumes = append(app.Volumes, resource)
 		}
+		for _, d := range a.Domains {
+			app.DomainHostnames = append(app.DomainHostnames, d.Hostname)
+		}
+		step += len(a.Domains)
 		if r.Step >= provisioned+i+1 {
 			app.DeploymentID = a.DeploymentID
 		}
@@ -95,7 +101,7 @@ func NewTemplateSetupService(store TemplateSetupStore, catalog *CatalogService, 
 
 var setupID = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
 
-func (s *TemplateSetupService) Confirm(ctx context.Context, project, id string, identity domain.TemplateReviewIdentity, name string, names, inputs map[string]string) (domain.TemplateSetup, error) {
+func (s *TemplateSetupService) Confirm(ctx context.Context, project, id string, identity domain.TemplateReviewIdentity, name string, names, inputs map[string]string, options map[string]domain.TemplateDomainOptions) (domain.TemplateSetup, error) {
 	if !setupID.MatchString(id) {
 		return domain.TemplateSetup{}, domain.InvalidField("id", "Use a UUID for the Setup attempt.")
 	}
@@ -143,8 +149,15 @@ func (s *TemplateSetupService) Confirm(ctx context.Context, project, id string, 
 	if err := d.validateInputs(name, names, inputs); err != nil {
 		return domain.TemplateSetup{}, err
 	}
+	for input := range options {
+		if d.inputs[input].Type != "hostname" {
+			return domain.TemplateSetup{}, domain.InvalidField("domain_options", "Configure only Domains declared by this Template.")
+		}
+	}
 	plan := TemplateSetupPlan{Identity: identity, TemplateName: d.name, Apps: make([]TemplateSetupAppPlan, 0, len(d.apps))}
 	internalNames := make(map[string]bool, len(d.apps))
+	hostnames := make(map[string]bool)
+	step := setupApps
 	for _, a := range d.apps {
 		override := name
 		if candidate, ok := names[a.app.Name]; ok {
@@ -176,7 +189,17 @@ func (s *TemplateSetupService) Confirm(ctx context.Context, project, id string, 
 		for i := range a.volumes {
 			a.volumes[i].ID, a.volumes[i].CreatedAt = domain.NewID(), app.CreatedAt
 		}
-		plan.Apps = append(plan.Apps, TemplateSetupAppPlan{Key: a.app.Name, App: app, Volumes: a.volumes, DeploymentID: domain.NewID()})
+		domains, env, err := s.planDomains(ctx, a, app, inputs, options, hostnames)
+		if err != nil {
+			return domain.TemplateSetup{}, err
+		}
+		step += len(a.volumes)
+		for i := range domains {
+			step++
+			domains[i].Step = step
+		}
+		plan.Apps = append(plan.Apps, TemplateSetupAppPlan{Key: a.app.Name, App: app, Volumes: a.volumes,
+			DeploymentID: domain.NewID(), Domains: domains, DomainEnv: env})
 	}
 	r := TemplateSetupRecord{
 		ID: id, ProjectID: project, Status: domain.TemplateSetupPending, CreatedAt: plan.Apps[0].App.CreatedAt, Plan: plan,
@@ -323,6 +346,19 @@ func (s *TemplateSetupService) apply(ctx context.Context, r TemplateSetupRecord)
 					if err := s.store.UpdateTemplateSetup(ctx, r, domain.TemplateSetupPending); err != nil {
 						return err
 					}
+				}
+			}
+			for _, d := range a.Domains {
+				step = d.Step
+				if r.Step >= step {
+					continue
+				}
+				if err := s.applyDomain(ctx, app, r, d); err != nil {
+					return s.block(ctx, r, err, fmt.Sprintf("Couldn't create %s for %s. Check its Domains, then resume.", d.Hostname, a.App.Name))
+				}
+				r.Step = step
+				if err := s.store.UpdateTemplateSetup(ctx, r, domain.TemplateSetupPending); err != nil {
+					return err
 				}
 			}
 		}

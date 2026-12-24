@@ -190,6 +190,11 @@ func (d *Deployer) checkTemplateApp(ctx context.Context, plan TemplateSetupAppPl
 			return domain.ConflictingField("path", fmt.Sprintf("The Setup's Volume at %s on %s is missing or changed. Restore it before resuming.", volume.Path, accepted.Name))
 		}
 	}
+	for _, planned := range plan.Domains {
+		if _, ok := domain.FindDomain(app.Domains, planned.Hostname); !ok {
+			return domain.ConflictingField("hostname", fmt.Sprintf("%s was removed from %s. Restore it before resuming.", planned.Hostname, accepted.Name))
+		}
+	}
 	return nil
 }
 
@@ -580,8 +585,8 @@ func (d *Deployer) runtimeOn(ctx context.Context, id string) (Runtime, error) {
 const settlePeriod = 5 * time.Second
 
 // healthy waits until dep's container is fit to go live. An App with a
-// serving Domain (on or off) must answer HTTP. One with none may never
-// answer HTTP, so its container need only keep running through
+// serving Domain (on or off) or a declared readiness path must answer
+// HTTP. Otherwise its container need only keep running through
 // settlePeriod. The Domains are read now, as they may have changed while
 // the Deployment built.
 func (d *Deployer) healthy(ctx context.Context, rt Runtime, appID string, dep domain.Deployment, logs io.Writer) error {
@@ -589,11 +594,12 @@ func (d *Deployer) healthy(ctx context.Context, rt Runtime, appID string, dep do
 	if err != nil {
 		return fmt.Errorf("read the app's domains: %w", err)
 	}
-	if slices.ContainsFunc(app.Domains, domain.Domain.Serves) {
-		fmt.Fprintf(logs, "==> waiting for %s to become healthy\n", dep.Upstream)
+	if app.HTTPHealthPath != "" || slices.ContainsFunc(app.Domains, domain.Domain.Serves) {
+		target := dep.Upstream + app.HTTPHealthPath
+		fmt.Fprintf(logs, "==> waiting for %s to become healthy\n", target)
 		node, err := d.deps.AppNodes.Reach(dep.NodeID)
 		if err == nil {
-			err = node.WaitHealthy(ctx, dep.Upstream)
+			err = node.WaitHealthy(ctx, target)
 		}
 		if err != nil {
 			return fmt.Errorf("health check on port %d: %w", dep.Port, err)

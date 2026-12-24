@@ -16,16 +16,21 @@ func (s *Store) CreateTemplateSetup(ctx context.Context, setup service.TemplateS
 		return err
 	}
 	identity := setup.Plan.Identity
-	res, err := s.db.ExecContext(ctx, `INSERT INTO template_setups (project_id, id, accepted_at, status, plan)
-		SELECT ?, ?, ?, ?, ? FROM catalog WHERE repository = ? AND tag = ? AND sha256 = ?`,
-		setup.ProjectID, setup.ID, formatTime(setup.CreatedAt), setup.Status, plan, identity.Repository, identity.Tag, identity.SHA256)
-	if isForeignKeyViolation(err) {
-		return noSuchProject(setup.ProjectID)
-	}
-	if err != nil {
-		return err
-	}
-	return touchedRow(res, service.ErrTemplateReviewStale)
+	return s.inTx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `INSERT INTO template_setups (project_id, id, accepted_at, status, plan)
+			SELECT ?, ?, ?, ?, ? FROM catalog WHERE repository = ? AND tag = ? AND sha256 = ?`,
+			setup.ProjectID, setup.ID, formatTime(setup.CreatedAt), setup.Status, plan, identity.Repository, identity.Tag, identity.SHA256)
+		if isForeignKeyViolation(err) {
+			return noSuchProject(setup.ProjectID)
+		}
+		if err != nil {
+			return err
+		}
+		if err := touchedRow(res, service.ErrTemplateReviewStale); err != nil {
+			return err
+		}
+		return reserveTemplateDomains(ctx, tx, setup)
+	})
 }
 
 const selectTemplateSetups = `SELECT project_id, id, accepted_at, status, blocker, step, plan FROM template_setups`
@@ -99,7 +104,9 @@ func (s *Store) CreateTemplateApps(ctx context.Context, apps []service.TemplateS
 	}
 	defer tx.Rollback()
 	for _, a := range apps {
-		if err := insertApp(ctx, tx, a.App); err != nil {
+		app := a.App
+		app.Env = a.DomainEnv
+		if err := insertApp(ctx, tx, app); err != nil {
 			_ = tx.Rollback() // Release the writer before querying the conflicting name.
 			return s.appCreateError(ctx, a.App, err)
 		}

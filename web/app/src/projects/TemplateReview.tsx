@@ -1,12 +1,14 @@
 import { Input } from "@ui-sdk/react/input";
 import { ArrowLeft, ChevronDown } from "lucide-react";
-import { useId, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router";
 import { useTemplateReview } from "@/api/catalog";
 import { ApiError } from "@/api/client";
+import type { TemplateDomainOptions } from "@/api/generated/domain";
 import type { TemplateReview, TemplateReviewInput } from "@/api/generated/httpapi";
 import { useConfirmTemplateSetup } from "@/api/template-setups";
-import { errorsFor, Field, FormAlert, inputClass } from "@/components/form";
+import { ConfirmDNSReplacement } from "@/components/domain-options";
+import { errorsFor, Field, focusFieldOf, FormAlert, inputClass } from "@/components/form";
 import { Loading, Spinner } from "@/components/spinner";
 import { Button } from "@/components/ui/button";
 import {
@@ -18,6 +20,8 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { templateSetupPage } from "@/projects/TemplateSetups";
+import { cn } from "@/lib/utils";
+import { authorityField, dnsField, TemplateDomainReview } from "@/projects/TemplateDomainReview";
 
 function focusHeading(heading: HTMLHeadingElement | null) {
   heading?.focus();
@@ -99,6 +103,13 @@ function TemplateReviewDraft({
   );
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const attempt = useRef<string>(null);
+  const form = useRef<HTMLFormElement>(null);
+  const [domainOptions, setDomainOptions] = useState<Record<string, TemplateDomainOptions>>({});
+  const [dnsConflict, setDNSConflict] = useState<{
+    input: string;
+    hostname: string;
+    message: string;
+  }>();
   const confirm = useConfirmTemplateSetup(project.id);
   const navigate = useNavigate();
   const canConfirm = !review.setup_blocker;
@@ -111,51 +122,116 @@ function TemplateReviewDraft({
   const inputs = declaration.inputs.filter((input) => input.type !== "project");
   const singleApp = declaration.apps.length === 1 ? declaration.apps[0] : undefined;
   const nameFields = declaration.apps.filter((app) => !app.displayName);
+  const domains = declaration.apps.flatMap((app) =>
+    (app.domains ?? []).map((domain) => ({ ...domain, app: app.name, node: app.node })),
+  );
   const nameErrorField = (key: string) => (singleApp ? "name" : `names.${key}`);
   const inputErrorField = (key: string) =>
     key === singleApp?.displayName ? "name" : key === singleApp?.node ? "node_id" : `inputs.${key}`;
   const { byField, other } = errorsFor(confirm.error, [
     ...nameFields.map(({ name }) => nameErrorField(name)),
     ...inputs.map(({ name }) => inputErrorField(name)),
+    ...domains.flatMap(({ hostname }) => [authorityField(hostname), dnsField(hostname)]),
   ]);
-  const advanced = inputs.filter((input) => input.group === "advanced");
+  const advanced = inputs.filter(
+    (input) => input.group === "advanced" && !domains.some((d) => d.hostname === input.name),
+  );
+  useEffect(() => {
+    if (confirm.error && !dnsConflict) focusFieldOf(form.current, confirm.error);
+  }, [confirm.error, dnsConflict]);
   const placement = (input: string) => {
     const label = inputLabel(input);
     const node = appNodes.find(({ value }) => value === values[input]);
     return `${label}: ${node?.label ?? "Not selected"}`;
   };
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
+  const confirmSetup = (options: Record<string, TemplateDomainOptions>) => {
     if (!canConfirm || !appNodes.length || stale || confirm.isPending) return;
     attempt.current ??= crypto.randomUUID();
     confirm.mutate(
       {
         id: attempt.current,
-        json: { identity, inputs: values, names },
+        json: {
+          identity,
+          inputs: values,
+          names,
+          domain_options: Object.keys(options).length ? options : undefined,
+        },
       },
-      { onSuccess: (setup) => void navigate(templateSetupPage(project.id, setup.id)) },
+      {
+        onSuccess: (setup) => void navigate(templateSetupPage(project.id, setup.id)),
+        onError: (error) => {
+          if (!(error instanceof ApiError) || error.status !== 409) return;
+          const conflict = domains.find(({ hostname }) => error.field === dnsField(hostname));
+          if (conflict) {
+            setDNSConflict({
+              input: conflict.hostname,
+              hostname: values[conflict.hostname] ?? "",
+              message: error.message,
+            });
+          }
+        },
+      },
     );
   };
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    confirmSetup(domainOptions);
+  };
   const field = (input: TemplateReviewInput) => {
-    const error = byField[inputErrorField(input.name)];
+    const errorField = inputErrorField(input.name);
+    const error = byField[errorField];
+    const domain = domains.find(({ hostname }) => hostname === input.name);
     return (
-      <ReviewInput
-        key={input.name}
-        input={input}
-        value={values[input.name] ?? ""}
-        required={input.required || !!(input.requiredWith && values[input.requiredWith])}
-        error={error}
-        appNodes={appNodes}
-        onChange={(value) => {
-          if (error) confirm.reset();
-          setValues((draft) => ({ ...draft, [input.name]: value }));
-        }}
-      />
+      <div key={input.name} className="grid gap-3">
+        <ReviewInput
+          input={input}
+          name={errorField}
+          value={values[input.name] ?? ""}
+          required={input.required || !!(input.requiredWith && values[input.requiredWith])}
+          disabled={confirm.isPending}
+          error={error}
+          appNodes={appNodes}
+          onChange={(value) => {
+            if (!stale && (error || domain || input.type === "app-node")) confirm.reset();
+            if (domain || input.type === "app-node") {
+              setDNSConflict(undefined);
+              setDomainOptions((previous) => {
+                const next = { ...previous };
+                if (domain) delete next[input.name];
+                else {
+                  for (const { node, hostname } of domains) {
+                    const option = next[hostname];
+                    if (node === input.name && option?.replace_dns_record === true) {
+                      next[hostname] = { ...option, replace_dns_record: undefined };
+                    }
+                  }
+                }
+                return next;
+              });
+            }
+            setValues((draft) => ({ ...draft, [input.name]: value }));
+          }}
+        />
+        {canConfirm && domain && (
+          <TemplateDomainReview
+            declaration={domain}
+            label={singleApp ? domain.name : `${domain.app} · ${domain.name}`}
+            hostname={values[input.name] ?? ""}
+            options={domainOptions[input.name]}
+            error={confirm.error}
+            disabled={confirm.isPending}
+            onChange={(option) => {
+              if (!stale) confirm.reset();
+              setDomainOptions((previous) => ({ ...previous, [input.name]: option }));
+            }}
+          />
+        )}
+      </div>
     );
   };
 
   return (
-    <form className="grid gap-5" onSubmit={submit}>
+    <form ref={form} className="grid gap-5" onSubmit={submit}>
       <div className="grid gap-1">
         <p className="m-0">
           Project: <strong>{project.name}</strong>
@@ -255,7 +331,7 @@ function TemplateReviewDraft({
                 </Field>
               );
             })}
-          {inputs.filter((input) => input.group !== "advanced").map(field)}
+          {inputs.filter((input) => !advanced.includes(input)).map(field)}
         </div>
         {advanced.length > 0 && (
           <>
@@ -309,26 +385,44 @@ function TemplateReviewDraft({
           )}
         </div>
       )}
+      <ConfirmDNSReplacement
+        conflict={dnsConflict}
+        onClose={() => setDNSConflict(undefined)}
+        onAnswer={(replace) => {
+          if (!dnsConflict) return;
+          const { input } = dnsConflict;
+          const options = {
+            ...domainOptions,
+            [input]: { ...domainOptions[input], replace_dns_record: replace },
+          };
+          setDomainOptions(options);
+          confirmSetup(options);
+        }}
+      />
     </form>
   );
 }
 
 function ReviewInput({
   input,
+  name,
   value,
   required,
+  disabled,
   error,
   appNodes,
   onChange,
 }: {
   input: TemplateReviewInput;
+  name: string;
   value: string;
   required: boolean;
+  disabled: boolean;
   error?: string;
   appNodes: Choice[];
   onChange: (value: string) => void;
 }) {
-  const { name, type, requiredWith } = input;
+  const { type, requiredWith } = input;
   const placeholder = type === "app-node" ? "Choose an App Node" : "Choose an option";
   const items =
     type === "app-node"
@@ -345,7 +439,7 @@ function ReviewInput({
       ? "Required"
       : undefined;
   return (
-    <Field label={inputLabel(name)} hint={hint} error={error}>
+    <Field label={inputLabel(input.name)} hint={hint} error={error}>
       {(control) =>
         items ? (
           <Select
@@ -355,7 +449,7 @@ function ReviewInput({
             value={value || null}
             onValueChange={(selected) => onChange(selected ?? "")}
             required={required}
-            disabled={!items.length}
+            disabled={disabled || !items.length}
           >
             <SelectTrigger
               {...control}
@@ -379,7 +473,8 @@ function ReviewInput({
           <Input
             {...control}
             name={name}
-            className={inputClass}
+            className={cn(inputClass, type === "hostname" && "font-mono text-code")}
+            disabled={disabled}
             type={
               type === "secret"
                 ? "password"

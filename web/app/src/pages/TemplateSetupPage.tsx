@@ -1,6 +1,8 @@
 import { useRef } from "react";
 import { Link, useParams } from "react-router";
 import { isNotFound } from "@/api/apps";
+import { useDeployment } from "@/api/deployments";
+import { DeploymentStatus } from "@/apps/DeploymentStatus";
 import {
   type TemplateSetup,
   TemplateSetupAbandoned,
@@ -15,6 +17,7 @@ import { ReadError } from "@/components/read-error";
 import { Loading, Spinner } from "@/components/spinner";
 import { Button } from "@/components/ui/button";
 import { TemplateSetupBadge, templateSetupLabel } from "@/projects/TemplateSetups";
+import { TemplateDomainStatus } from "@/projects/TemplateDomainStatus";
 import { NotFoundPage, Page } from "@/shell/Page";
 
 export function TemplateSetupPage() {
@@ -107,18 +110,18 @@ function SetupProgress({ setup }: { setup: TemplateSetup }) {
                 <div>
                   <dt>First Deployment</dt>
                   <dd>
-                    {appPath && app.deployment_id ? (
-                      <Link
-                        to={`${appPath}/deployments/${encodeURIComponent(app.deployment_id)}`}
-                        aria-label={multiple ? `View first Deployment for ${app.name}` : undefined}
-                      >
-                        View first Deployment
-                      </Link>
+                    {app.id && app.deployment_id ? (
+                      <FirstDeployment
+                        appId={app.id}
+                        deploymentId={app.deployment_id}
+                        label={multiple ? `View first Deployment for ${app.name}` : undefined}
+                      />
                     ) : (
                       "Not queued"
                     )}
                   </dd>
                 </div>
+                <TemplateDomainStatus app={app} status={setup.status} />
               </dl>
             </li>
           );
@@ -190,5 +193,36 @@ function SetupProgress({ setup }: { setup: TemplateSetup }) {
         </>
       )}
     </section>
+  );
+}
+
+function FirstDeployment({
+  appId,
+  deploymentId,
+  label,
+}: {
+  appId: string;
+  deploymentId: string;
+  label?: string;
+}) {
+  const deployment = useDeployment(appId, deploymentId);
+  const to = `/apps/${encodeURIComponent(appId)}/deployments/${encodeURIComponent(deploymentId)}`;
+  return (
+    <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
+      {deployment.isError ? (
+        <span className="text-muted-foreground">
+          {isNotFound(deployment.error) ? "Removed" : "Status unavailable"}
+        </span>
+      ) : deployment.data ? (
+        <DeploymentStatus status={deployment.data.status} />
+      ) : (
+        <span className="text-muted-foreground">Reading status…</span>
+      )}
+      {!isNotFound(deployment.error) && (
+        <Link to={to} aria-label={label}>
+          View first Deployment
+        </Link>
+      )}
+    </span>
   );
 }
