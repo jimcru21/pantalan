@@ -363,7 +363,8 @@ type fakeRuntime struct {
 	streamCode                 int
 	streamStdout, streamStderr string
 	// onStop, when set, runs after each Stop, outside the lock.
-	onStop func()
+	onStop      func()
+	beforeStart func(context.Context) error
 	// onDie, when set, hears of each running container Stop, Remove or
 	// RemoveLabelled ends, with its attributes and exit code, as Docker's
 	// event stream reports its die; outside the lock.
@@ -652,6 +653,16 @@ func (r *fakeRuntime) networkList() map[string]map[string]string {
 // Disconnect fails, as docker network disconnect does, when the
 // container isn't on the network.
 func (r *fakeRuntime) SetNetworkAlias(ctx context.Context, network, id, alias string) error {
+	r.mu.Lock()
+	found, ok := r.find(id)
+	extra := r.containers[found].alsoNetwork == network && r.containers[found].alias == alias
+	r.mu.Unlock()
+	if ok {
+		id = found
+		if extra {
+			return nil
+		}
+	}
 	if current, name := r.networkOf(id); current == network {
 		if name == alias {
 			return nil
@@ -709,8 +720,14 @@ func (r *fakeRuntime) networkOf(id string) (network, alias string) {
 
 func (r *fakeRuntime) Start(ctx context.Context, spec service.ContainerSpec) (service.Container, error) {
 	r.mu.Lock()
-	via := r.via
+	via, beforeStart := r.via, r.beforeStart
+	r.beforeStart = nil
 	r.mu.Unlock()
+	if beforeStart != nil {
+		if err := beforeStart(ctx); err != nil {
+			return service.Container{}, err
+		}
+	}
 	if via != "" {
 		if err := throughLink(ctx, via, "run "+spec.Image+"\n"); err != nil {
 			return service.Container{}, fmt.Errorf("docker: error during connect: %w", err)
@@ -848,7 +865,7 @@ func (r *fakeRuntime) Running(_ context.Context, idOrName string) (bool, error) 
 	defer r.mu.Unlock()
 	id, ok := r.find(idOrName)
 	if !ok {
-		return false, fmt.Errorf("no such container: %s", idOrName)
+		return false, fmt.Errorf("%w: no such container: %s", domain.ErrNotFound, idOrName)
 	}
 	return !r.containers[id].exited, nil
 }

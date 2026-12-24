@@ -185,6 +185,9 @@ func exposedPorts(config string) ([]int, error) {
 // Running asks Docker whether the container is running now.
 func (r *Runtime) Running(ctx context.Context, containerID string) (bool, error) {
 	out, err := execx.Output(r.command(ctx, "container", "inspect", "--format", "{{.State.Running}}", containerID))
+	if err != nil && (strings.Contains(err.Error(), "No such container") || strings.Contains(err.Error(), "No such object")) {
+		return false, fmt.Errorf("%w: %v", domain.ErrNotFound, err)
+	}
 	if err != nil {
 		return false, fmt.Errorf("inspect container: %w", err)
 	}

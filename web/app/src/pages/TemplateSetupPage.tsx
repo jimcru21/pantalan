@@ -8,6 +8,7 @@ import {
   TemplateSetupAbandoned,
   TemplateSetupBlocked,
   TemplateSetupComplete,
+  TemplateSetupPending,
 } from "@/api/generated/domain";
 import { useProject } from "@/api/projects";
 import { useChangeTemplateSetup, useTemplateSetup } from "@/api/template-setups";
@@ -80,7 +81,26 @@ function SetupProgress({ setup }: { setup: TemplateSetup }) {
       <h2 id="setup-resources" className="m-0 text-sm font-semibold">
         Resources
       </h2>
+      {setup.status === TemplateSetupPending && !!setup.databases?.length && (
+        <p className="m-0 text-meta text-muted-foreground">
+          Setup waits for every Database to run before queuing the first Deployments.
+        </p>
+      )}
       <ul className="m-0 list-none divide-y rounded-md border bg-card p-0">
+        {setup.databases?.map((database) => (
+          <li key={database.key} className="grid gap-1 p-4">
+            <h3 className="m-0 font-semibold wrap-anywhere">
+              {database.id ? (
+                <Link to={`/databases/${encodeURIComponent(database.id)}`}>{database.name}</Link>
+              ) : (
+                database.name
+              )}
+            </h3>
+            <p className="m-0 text-meta text-muted-foreground">
+              Database{!database.id && ` · ${missing}`}
+            </p>
+          </li>
+        ))}
         {setup.apps.map((app) => {
           const appPath = app.id && `/apps/${encodeURIComponent(app.id)}`;
           return (

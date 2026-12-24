@@ -70,7 +70,7 @@ func (d setupDeclaration) resolveInputs(supplied map[string]string) (map[string]
 	for _, input := range d.inputs {
 		value := values[input.Name]
 		field := "inputs." + input.Name
-		if len(d.apps) == 1 {
+		if len(d.apps) == 1 && len(d.databases) == 0 {
 			switch input.Name {
 			case d.apps[0].node:
 				field = "node_id"

@@ -56,10 +56,13 @@ type TemplateReviewDomain struct {
 }
 
 type TemplateReviewDatabase struct {
-	Name    string `json:"name"`
-	Node    string `json:"node"`
-	Engine  string `json:"engine"`
-	Version string `json:"version"`
+	Name         string `json:"name"`
+	Node         string `json:"node"`
+	Engine       string `json:"engine"`
+	Version      string `json:"version"`
+	Username     string `json:"username,omitempty"`
+	DatabaseName string `json:"databaseName,omitempty"`
+	Persistence  *bool  `json:"persistence,omitempty"`
 }
 
 type TemplateReviewNode struct {

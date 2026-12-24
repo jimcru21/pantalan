@@ -21,6 +21,7 @@ type TemplateSetupPlan struct {
 	Identity     domain.TemplateReviewIdentity
 	TemplateName string
 	Apps         []TemplateSetupAppPlan
+	Databases    []TemplateSetupDatabasePlan `json:",omitempty"`
 }
 
 type TemplateSetupAppPlan struct {
@@ -29,24 +30,26 @@ type TemplateSetupAppPlan struct {
 	Volumes      []domain.Volume
 	DeploymentID string
 	Domains      []templateDomainPlan `json:",omitempty"`
-	Env          map[string]string    `json:"DomainEnv,omitempty"` // Retain the key in existing Setup plans.
+	Env          map[string]string    `json:"DomainEnv,omitempty"` // Keep the key used by existing Setup plans.
+	DatabaseEnv  map[string]string    `json:",omitempty"`          // Read connections from older pending Database Setups.
 }
 
 type TemplateSetupRecord struct {
-	ID, ProjectID string
-	CreatedAt     time.Time
-	Status        domain.TemplateSetupStatus
-	Blocker       string
-	Step          int
-	Plan          TemplateSetupPlan
+	ID, ProjectID   string
+	CreatedAt       time.Time
+	Status          domain.TemplateSetupStatus
+	Blocker         string
+	DatabaseBlocker string
+	Step            int
+	Plan            TemplateSetupPlan
 }
 
-// The App batch commits first, then each App's resources in declaration order,
-// then one admission per App. No Deployment precedes the provisioning barrier.
-const setupApps = 1
+// The workload batch commits first, then each App's resources in declaration
+// order, then one admission per App. No Deployment precedes Database readiness.
+const setupWorkloads = 1
 
 func (p TemplateSetupPlan) provisionedStep() int {
-	step := setupApps
+	step := setupWorkloads
 	for _, app := range p.Apps {
 		step += len(app.Volumes) + len(app.Domains)
 	}
@@ -59,10 +62,17 @@ func (r TemplateSetupRecord) view() domain.TemplateSetup {
 		Status: r.Status, Blocker: r.Blocker, CreatedAt: r.CreatedAt,
 		Apps: make([]domain.TemplateSetupApp, 0, len(r.Plan.Apps)),
 	}
-	provisioned, step := r.Plan.provisionedStep(), setupApps
+	provisioned, step := r.Plan.provisionedStep(), setupWorkloads
+	for _, d := range r.Plan.Databases {
+		db := domain.TemplateSetupDatabase{Key: d.Key, Name: d.Database.Name, NodeID: d.Database.NodeID}
+		if r.Step >= setupWorkloads {
+			db.ID = d.Database.ID
+		}
+		v.Databases = append(v.Databases, db)
+	}
 	for i, a := range r.Plan.Apps {
 		app := domain.TemplateSetupApp{Key: a.Key, Name: a.App.Name, NodeID: a.App.NodeID, Volumes: make([]domain.TemplateSetupVolume, 0, len(a.Volumes))}
-		if r.Step >= setupApps {
+		if r.Step >= setupWorkloads {
 			app.ID = a.App.ID
 		}
 		for _, volume := range a.Volumes {
@@ -86,17 +96,18 @@ func (r TemplateSetupRecord) view() domain.TemplateSetup {
 }
 
 type TemplateSetupService struct {
-	store    TemplateSetupStore
-	catalog  *CatalogService
-	apps     *AppService
-	deployer *Deployer
-	log      *slog.Logger
-	wake     chan struct{}
-	confirm  sync.Mutex
+	store     TemplateSetupStore
+	catalog   *CatalogService
+	apps      *AppService
+	databases *DatabaseService
+	deployer  *Deployer
+	log       *slog.Logger
+	wake      chan struct{}
+	confirm   sync.Mutex
 }
 
-func NewTemplateSetupService(store TemplateSetupStore, catalog *CatalogService, apps *AppService, deployer *Deployer, log *slog.Logger) *TemplateSetupService {
-	return &TemplateSetupService{store: store, catalog: catalog, apps: apps, deployer: deployer, log: log, wake: make(chan struct{}, 1)}
+func NewTemplateSetupService(store TemplateSetupStore, catalog *CatalogService, apps *AppService, databases *DatabaseService, deployer *Deployer, log *slog.Logger) *TemplateSetupService {
+	return &TemplateSetupService{store: store, catalog: catalog, apps: apps, databases: databases, deployer: deployer, log: log, wake: make(chan struct{}, 1)}
 }
 
 var setupID = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
@@ -177,9 +188,29 @@ func (s *TemplateSetupService) Confirm(ctx context.Context, project, id string, 
 		}
 	}
 	plan := TemplateSetupPlan{Identity: identity, TemplateName: d.name, Apps: make([]TemplateSetupAppPlan, 0, len(d.apps))}
-	internalNames := make(map[string]bool, len(d.apps))
+	internalNames := make(map[string]bool, len(d.apps)+len(d.databases))
+	checkName := func(name string) error {
+		internal := domain.InternalName(name)
+		if internalNames[internal] {
+			return domain.ConflictingField("name", fmt.Sprintf("Another resource in this Setup has the Internal name %s.", internal))
+		}
+		internalNames[internal] = true
+		return s.store.CheckTemplateInternalName(ctx, project, name)
+	}
+	for _, decl := range d.databases {
+		db, err := s.prepareTemplateDatabase(ctx, decl, project, names, inputs)
+		if err != nil {
+			return TemplateSetupConfirmation{}, err
+		}
+		if err := checkName(db.Name); err != nil {
+			return TemplateSetupConfirmation{}, setupDomainField("names."+decl.database.Name, err)
+		}
+		plan.Databases = append(plan.Databases, TemplateSetupDatabasePlan{
+			Key: decl.database.Name, Database: db, Password: db.Password, RootPassword: db.RootPassword,
+		})
+	}
 	hostnames := make(map[string]bool)
-	step := setupApps
+	step := setupWorkloads
 	for _, a := range d.apps {
 		override := name
 		if candidate, ok := names[a.app.Name]; ok {
@@ -193,13 +224,7 @@ func (s *TemplateSetupService) Confirm(ctx context.Context, project, id string, 
 			app, err = s.apps.prepareNewApp(ctx, app)
 		}
 		if err == nil {
-			internal := domain.InternalName(app.Name)
-			if internalNames[internal] {
-				err = domain.ConflictingField("name", fmt.Sprintf("Another App in this Setup has the Internal name %s.", internal))
-			} else {
-				internalNames[internal] = true
-				err = s.store.CheckTemplateAppName(ctx, project, app.Name)
-			}
+			err = checkName(app.Name)
 		}
 		if err != nil {
 			var field *domain.FieldError
@@ -283,7 +308,7 @@ func (s *TemplateSetupService) changeBlocked(ctx context.Context, project, id st
 	if r.Status != domain.TemplateSetupBlocked {
 		return domain.TemplateSetup{}, domain.ConflictingField("status", "Only a blocked Template Setup can be resumed or abandoned.")
 	}
-	r.Status, r.Blocker = to, ""
+	r.Status, r.Blocker, r.DatabaseBlocker = to, "", ""
 	if to == domain.TemplateSetupPending {
 		defer s.signal()
 	}
@@ -303,12 +328,26 @@ func (s *TemplateSetupService) signal() {
 // Run picks up pending work on startup as well as after confirmation and resume.
 // A storage failure writing a checkpoint leaves the row pending for another pass.
 func (s *TemplateSetupService) Run(ctx context.Context) {
+	defer s.databases.templateStarts.Wait()
+	recoverBlocked := true
 	for ctx.Err() == nil {
-		err := s.runPending(ctx)
+		var err error
+		if recoverBlocked {
+			err = s.store.ResumeFixedTemplateDatabases(ctx)
+			recoverBlocked = err != nil
+		}
+		var waiting bool
+		if err == nil {
+			waiting, err = s.runPending(ctx)
+		}
 		var retry <-chan time.Time
+		if waiting {
+			retry = time.After(250 * time.Millisecond)
+		} else if err != nil {
+			retry = time.After(time.Second)
+		}
 		if err != nil && ctx.Err() == nil {
 			s.log.Error("run Template Setups", "err", err)
-			retry = time.After(time.Second)
 		}
 		select {
 		case <-ctx.Done():
@@ -319,48 +358,47 @@ func (s *TemplateSetupService) Run(ctx context.Context) {
 	}
 }
 
-func (s *TemplateSetupService) runPending(ctx context.Context) error {
+var errTemplateDatabaseStarting = errors.New("waiting for a Template Database to start")
+
+func (s *TemplateSetupService) runPending(ctx context.Context) (waiting bool, failed error) {
 	records, err := s.store.PendingTemplateSetups(ctx)
 	if err != nil {
-		return err
+		return false, err
 	}
-	var failed error
 	for _, r := range records {
 		if ctx.Err() != nil {
-			return ctx.Err()
+			return false, ctx.Err()
 		}
-		if err := s.apply(ctx, r); err != nil {
+		if err := s.apply(ctx, r); errors.Is(err, errTemplateDatabaseStarting) {
+			waiting = true
+		} else if err != nil {
 			failed = errors.Join(failed, fmt.Errorf("Template Setup %s: %w", r.ID, err))
 		}
 	}
-	return failed
+	return waiting, failed
 }
 
 func (s *TemplateSetupService) apply(ctx context.Context, r TemplateSetupRecord) error {
-	if r.Step < setupApps {
-		// The batch is atomic: finding its first reserved ID proves the
-		// transaction committed even if the Setup checkpoint didn't.
-		_, err := s.apps.apps.GetApp(ctx, r.Plan.Apps[0].App.ID)
-		if errors.Is(err, domain.ErrNotFound) {
-			for _, a := range r.Plan.Apps {
-				if _, err := s.apps.nodes.SelectAppNode(ctx, a.App.NodeID); err != nil {
-					return s.block(ctx, r, err, fmt.Sprintf("Couldn't create %s. Check its App Node, then resume.", a.App.Name))
-				}
+	if r.Step < setupWorkloads {
+		if err := s.createWorkloads(ctx, r); err != nil {
+			return s.block(ctx, r, err, "Couldn't create the resources. Check their App Nodes and names, then resume.")
+		}
+		r.Step = setupWorkloads
+		if len(r.Plan.Databases) == 0 {
+			if err := s.store.UpdateTemplateSetup(ctx, r, domain.TemplateSetupPending); err != nil {
+				return err
 			}
-			err = s.store.CreateTemplateApps(ctx, r.Plan.Apps)
 		}
-		if err != nil {
-			return s.block(ctx, r, err, "Couldn't create the Apps. Check their App Nodes and names, then resume.")
-		}
-		r.Step = setupApps
-		if err := s.store.UpdateTemplateSetup(ctx, r, domain.TemplateSetupPending); err != nil {
-			return err
+	}
+	for _, d := range r.Plan.Databases {
+		if err := s.databases.ensureTemplateDatabaseStarted(ctx, d.Database.ID); err != nil && !errors.Is(err, domain.ErrNotFound) {
+			return s.block(ctx, r, err, fmt.Sprintf("Couldn't start Database %s. Check its App Node, then resume.", d.Database.Name))
 		}
 	}
 
 	provisioned := r.Plan.provisionedStep()
 	if r.Step < provisioned {
-		step := setupApps
+		step := setupWorkloads
 		for _, a := range r.Plan.Apps {
 			app, err := s.apps.apps.GetApp(ctx, a.App.ID)
 			if errors.Is(err, domain.ErrNotFound) {
@@ -407,6 +445,9 @@ func (s *TemplateSetupService) apply(ctx context.Context, r TemplateSetupRecord)
 		}
 		_, err := s.deployer.Get(ctx, a.App.ID, a.DeploymentID)
 		if errors.Is(err, domain.ErrNotFound) {
+			if ready, err := s.checkTemplateDatabases(ctx, r); !ready || err != nil {
+				return err
+			}
 			if i == 0 {
 				// A paused Setup may have lost a provisioned resource before
 				// admission. Check the siblings before queueing anything.
@@ -431,6 +472,28 @@ func (s *TemplateSetupService) apply(ctx context.Context, r TemplateSetupRecord)
 		}
 	}
 	return nil
+}
+
+func (s *TemplateSetupService) createWorkloads(ctx context.Context, r TemplateSetupRecord) error {
+	if len(r.Plan.Databases) == 0 {
+		// App-only batches have a separate checkpoint; the reserved ID survives a restart.
+		_, err := s.apps.apps.GetApp(ctx, r.Plan.Apps[0].App.ID)
+		if !errors.Is(err, domain.ErrNotFound) {
+			return err
+		}
+	}
+	for _, a := range r.Plan.Apps {
+		if _, err := s.apps.nodes.SelectAppNode(ctx, a.App.NodeID); err != nil {
+			return err
+		}
+	}
+	for _, d := range r.Plan.Databases {
+		if _, err := s.apps.nodes.SelectAppNode(ctx, d.Database.NodeID); err != nil {
+			return err
+		}
+	}
+	r.Step = setupWorkloads
+	return s.store.CreateTemplateWorkloads(ctx, r)
 }
 
 func (s *TemplateSetupService) block(ctx context.Context, r TemplateSetupRecord, err error, message string) error {

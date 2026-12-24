@@ -148,6 +148,8 @@ type Database struct {
 	// Ran is whether it has ever been running: until then its volume
 	// holds no data worth keeping.
 	Ran bool `json:"-"`
+	// FirstStartPending distinguishes a Template's durable insert from a completed start attempt.
+	FirstStartPending bool `json:"-"`
 }
 
 // How many scheduled Backups a Database keeps: DefaultKeepBackups unless

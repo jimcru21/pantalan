@@ -7,7 +7,7 @@ import (
 	"github.com/pantalan/pantalan/internal/domain"
 )
 
-const unsupportedSetup = "This version can set up Image Apps, but not Templates with Databases or unused inputs."
+const unsupportedSetup = "This version cannot set up a Template without an Image App or with unused inputs."
 
 // TemplateSetupOffer is also used by confirmation, so the review never offers
 // to apply a declaration the Setup worker cannot fully provision.
@@ -20,9 +20,13 @@ func templateSetupDeclaration(raw json.RawMessage) (setupDeclaration, string) {
 	var d struct {
 		Name      string
 		Project   string
-		Databases []json.RawMessage
-		Inputs    []setupInput
-		Apps      []struct {
+		Databases []struct {
+			Name, Node, Version, Username, DatabaseName, PasswordInput string
+			Engine                                                     domain.Engine
+			Persistence                                                *bool
+		}
+		Inputs []setupInput
+		Apps   []struct {
 			Name, DisplayName, Node, Image string
 			HTTPPort                       int `json:"httpPort"`
 			Volumes                        []struct{ Name, MountPath string }
@@ -31,7 +35,7 @@ func templateSetupDeclaration(raw json.RawMessage) (setupDeclaration, string) {
 			Readiness                      struct{ Path string }
 		}
 	}
-	if err := json.Unmarshal(raw, &d); err != nil || len(d.Apps) == 0 || len(d.Databases) != 0 {
+	if err := json.Unmarshal(raw, &d); err != nil || len(d.Apps) == 0 {
 		return setupDeclaration{}, unsupportedSetup
 	}
 	out := setupDeclaration{name: d.Name, apps: make([]setupAppDeclaration, 0, len(d.Apps))}
@@ -64,6 +68,13 @@ func templateSetupDeclaration(raw json.RawMessage) (setupDeclaration, string) {
 		}
 		out.apps = append(out.apps, app)
 	}
+	for _, db := range d.Databases {
+		used[db.Node], used[db.PasswordInput] = true, true
+		out.databases = append(out.databases, setupDatabaseDeclaration{
+			database: domain.Database{Name: db.Name, Engine: db.Engine, Version: db.Version, Username: db.Username, DatabaseName: db.DatabaseName, Persistence: db.Persistence},
+			node:     db.Node, passwordInput: db.PasswordInput,
+		})
+	}
 	for _, input := range d.Inputs {
 		if !used[input.Name] {
 			return setupDeclaration{}, unsupportedSetup
@@ -76,9 +87,10 @@ func templateSetupDeclaration(raw json.RawMessage) (setupDeclaration, string) {
 }
 
 type setupDeclaration struct {
-	name   string
-	apps   []setupAppDeclaration
-	inputs []setupInput
+	name      string
+	apps      []setupAppDeclaration
+	databases []setupDatabaseDeclaration
+	inputs    []setupInput
 }
 
 type setupAppDeclaration struct {
@@ -87,6 +99,11 @@ type setupAppDeclaration struct {
 	node, displayName string
 	domains           []setupDomainDeclaration
 	settings          []setupSetting
+}
+
+type setupDatabaseDeclaration struct {
+	database            domain.Database
+	node, passwordInput string
 }
 
 func (d setupDeclaration) validateNames(name string, names map[string]string) error {
@@ -102,7 +119,15 @@ func (d setupDeclaration) validateNames(name string, names map[string]string) er
 			}
 		}
 		if !found {
-			return domain.InvalidField("names", "Provide names only for Apps without a declared name input.")
+			for _, db := range d.databases {
+				if db.database.Name == key {
+					found = true
+					break
+				}
+			}
+		}
+		if !found {
+			return domain.InvalidField("names", "Provide names only for declared Databases or Apps without a declared name input.")
 		}
 	}
 	return nil
@@ -130,7 +155,7 @@ func (d setupDeclaration) resolveApp(a setupAppDeclaration, project, name string
 }
 
 func (d setupDeclaration) appField(a setupAppDeclaration, field string) string {
-	if len(d.apps) == 1 {
+	if len(d.apps) == 1 && len(d.databases) == 0 {
 		return field
 	}
 	switch field {
