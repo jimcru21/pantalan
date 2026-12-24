@@ -72,6 +72,12 @@ _Avoid_: Firewall, Dashboard login protection
 
 ### Apps
 
+**Template**:
+A declarative blueprint for ordinary Pantalan resources. It is not a live installation and does not own the resources created from it.
+
+**Catalog**:
+The collection of available **Templates** and their descriptions, icons and guides.
+
 **Project**:
 A named group of **Apps** and **Databases** that the **Admin** manages together, with no **App Node** of its own. Its Apps can reach its Apps and Databases by their **Internal names**, even on different App Nodes, but share no private access with other Projects.
 _Avoid_: Workspace, stack, environment
