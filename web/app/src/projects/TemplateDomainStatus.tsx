@@ -28,7 +28,7 @@ export function TemplateDomainStatus({
   return (
     <div>
       <dt>Public Domains</dt>
-      <dd>
+      <dd className="max-sm:col-span-full">
         {app.id ? (
           <DomainRows appId={app.id} hosts={hosts} status={status} />
         ) : (

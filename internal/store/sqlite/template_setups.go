@@ -105,7 +105,7 @@ func (s *Store) CreateTemplateApps(ctx context.Context, apps []service.TemplateS
 	defer tx.Rollback()
 	for _, a := range apps {
 		app := a.App
-		app.Env = a.DomainEnv
+		app.Env = a.Env
 		if err := insertApp(ctx, tx, app); err != nil {
 			_ = tx.Rollback() // Release the writer before querying the conflicting name.
 			return s.appCreateError(ctx, a.App, err)

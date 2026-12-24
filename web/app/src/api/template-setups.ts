@@ -1,7 +1,11 @@
 import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { retryUnlessAnswered } from "@/api/apps";
 import { request } from "@/api/client";
-import { type TemplateSetup, TemplateSetupPending } from "@/api/generated/domain";
+import {
+  type TemplateSetup,
+  TemplateSetupPending,
+  type TemplateSetupRecovery,
+} from "@/api/generated/domain";
 import type { ConfirmTemplateSetupRequest } from "@/api/generated/httpapi";
 import { projectPaths } from "@/api/paths";
 
@@ -40,11 +44,14 @@ function saveSetup(client: QueryClient) {
 
 export function useConfirmTemplateSetup(project: string) {
   const client = useQueryClient();
-  return useMutation({
-    mutationFn: ({ id, json }: { id: string; json: ConfirmTemplateSetupRequest }) =>
-      request<TemplateSetup>(projectPaths.templateSetup(project, id), { method: "PUT", json }),
-    onSuccess: saveSetup(client),
-  });
+  // Neither the draft nor the one-time reply belongs in a Query or mutation cache.
+  return async (id: string, json: ConfirmTemplateSetupRequest, signal: AbortSignal) => {
+    const { recovery, ...setup } = await request<
+      TemplateSetup & { recovery?: TemplateSetupRecovery[] }
+    >(projectPaths.templateSetup(project, id), { method: "PUT", json, signal, cache: "no-store" });
+    await saveSetup(client)(setup);
+    return { setup, recovery };
+  };
 }
 
 export function useChangeTemplateSetup(project: string, id: string, action: "resume" | "abandon") {

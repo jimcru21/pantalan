@@ -152,7 +152,9 @@ func TestMultiAppTemplateSetupRejectsLaterAppRaceBeforeWritingResources(t *testi
 func TestMultiAppTemplateSetupUsesEachIndependentPlacement(t *testing.T) {
 	entry := strings.NewReplacer(
 		`"mountPath":"/data"}]`, `"mountPath":"/data"},{"name":"config","mountPath":"/config"}]`,
-		`,"volumes":[{"name":"jobs","mountPath":"/jobs"}]`, "",
+		`"worker-node","type":"app-node","required":true}]`, `"worker-node","type":"app-node","required":true},{"name":"workers","type":"integer","required":true,"default":3e0},{"name":"feature","type":"boolean","required":true,"default":false}]`,
+		`"node":"app-node","volumes"`, `"node":"app-node","settings":[{"name":"MODE","source":"fixed","value":"primary"}],"volumes"`,
+		`,"volumes":[{"name":"jobs","mountPath":"/jobs"}]`, `,"settings":[{"name":"MODE","source":"fixed","value":"worker"},{"name":"WORKERS","source":"input","input":"workers"},{"name":"FEATURE","source":"input","input":"feature"}]`,
 	).Replace(multiAppTemplate("worker-node"))
 	s := setupSeam(t, entry)
 	remote, _, _ := s.readyAppNode("worker-node")
@@ -165,7 +167,13 @@ func TestMultiAppTemplateSetupUsesEachIndependentPlacement(t *testing.T) {
 	path := "/api/v1/projects/" + project + "/template-setups/6b920ad4-01de-4c52-90f2-2858a1b50c81"
 	inputs := map[string]string{"app-node": domain.FirstNodeID}
 	confirm := func() response {
-		body, err := json.Marshal(map[string]any{"identity": field(t, review, "identity"), "inputs": inputs})
+		body, err := json.Marshal(map[string]any{
+			"identity": field(t, review, "identity"), "inputs": inputs,
+			"extra_env": map[string][]domain.TemplateEnvEntry{
+				"workbench": {{Name: "LOCAL_TAG", Value: "one"}},
+				"worker":    {{Name: "LOCAL_TAG", Value: "two"}},
+			},
+		})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -178,6 +186,13 @@ func TestMultiAppTemplateSetupUsesEachIndependentPlacement(t *testing.T) {
 		t.Fatalf("invalid placement wrote Apps: %s", got.body)
 	}
 	inputs["worker-node"] = remote
+	for name, invalid := range map[string]string{"workers": "1.5", "feature": "yes"} {
+		inputs[name] = invalid
+		if got := confirm(); got.status != http.StatusBadRequest || field(t, got, "field") != "inputs."+name {
+			t.Fatalf("invalid %s = %d %s", name, got.status, got.body)
+		}
+		delete(inputs, name)
+	}
 	if got := confirm(); got.status != http.StatusAccepted {
 		t.Fatalf("confirm distinct placement = %d %s", got.status, got.body)
 	}
@@ -185,10 +200,16 @@ func TestMultiAppTemplateSetupUsesEachIndependentPlacement(t *testing.T) {
 	if vols := apps[0].Volumes; len(vols) != 2 || vols[0].Path != "/data" || vols[1].Path != "/config" || vols[0].ID == "" || vols[1].ID == "" || len(apps[1].Volumes) != 0 {
 		t.Fatalf("wrong Volume plan for stateful and stateless Apps: %+v", apps)
 	}
-	for i, node := range []string{domain.FirstNodeID, remote} {
-		got := s.get("/api/v1/apps/"+apps[i].ID, session)
-		if got.status != http.StatusOK || field(t, got, "node_id") != node {
-			t.Fatalf("App on incorrect Node, want %s: %d %s", node, got.status, got.body)
+	for i, tc := range []struct{ node, env string }{
+		{domain.FirstNodeID, "LOCAL_TAG=one\nMODE=primary\n"},
+		{remote, "FEATURE=false\nLOCAL_TAG=two\nMODE=worker\nWORKERS=3\n"},
+	} {
+		path := "/api/v1/apps/" + apps[i].ID
+		if got := s.get(path, session); got.status != http.StatusOK || field(t, got, "node_id") != tc.node {
+			t.Fatalf("App on incorrect Node, want %s: %d %s", tc.node, got.status, got.body)
+		}
+		if got := s.get(path+"/env", session); got.status != http.StatusOK || field(t, got, "env") != tc.env {
+			t.Fatalf("App did not receive only its own settings: %d %s", got.status, got.body)
 		}
 	}
 }

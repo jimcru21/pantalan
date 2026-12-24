@@ -37,6 +37,18 @@ type TemplateSetup struct {
 	CreatedAt    time.Time              `json:"created_at"`
 }
 
+type TemplateSetupRecovery struct {
+	App   string `json:"app"`
+	Name  string `json:"name"`
+	Value string `json:"value"`
+}
+
+// TemplateEnvEntry is a list entry so duplicate names cannot be silently merged.
+type TemplateEnvEntry struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
+}
+
 type TemplateSetupApp struct {
 	Key             string                `json:"key"`
 	Name            string                `json:"name"`

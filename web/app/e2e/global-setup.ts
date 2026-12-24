@@ -90,7 +90,11 @@ export default async function globalSetup() {
   Object.assign(
     process.env,
     serverEnv({ url, username, password, adminToken: env.PANTALAN_ADMIN_TOKEN }),
-    { PANTALAN_SMOKE_PROXY_URL: `http://127.0.0.1:${proxyPort}` },
+    {
+      PANTALAN_SMOKE_PROXY_URL: `http://127.0.0.1:${proxyPort}`,
+      PANTALAN_SMOKE_PROXY_TLS_URL: `https://127.0.0.1:${proxyTLSPort}`,
+      PANTALAN_SMOKE_DATA_DIR: dataDir,
+    },
   );
   return stop;
 }

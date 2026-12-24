@@ -4,7 +4,7 @@ import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router";
 import { useTemplateReview } from "@/api/catalog";
 import { ApiError } from "@/api/client";
-import type { TemplateDomainOptions } from "@/api/generated/domain";
+import type { TemplateDomainOptions, TemplateSetupRecovery } from "@/api/generated/domain";
 import type { TemplateReview, TemplateReviewInput } from "@/api/generated/httpapi";
 import { useConfirmTemplateSetup } from "@/api/template-setups";
 import { ConfirmDNSReplacement } from "@/components/domain-options";
@@ -22,6 +22,7 @@ import {
 import { templateSetupPage } from "@/projects/TemplateSetups";
 import { cn } from "@/lib/utils";
 import { authorityField, dnsField, TemplateDomainReview } from "@/projects/TemplateDomainReview";
+import { TemplateExtraEnv, type ExtraEnvDraft } from "@/projects/TemplateExtraEnv";
 
 function focusHeading(heading: HTMLHeadingElement | null) {
   heading?.focus();
@@ -102,6 +103,11 @@ function TemplateReviewDraft({
     ),
   );
   const [advancedOpen, setAdvancedOpen] = useState(false);
+  const [extraEnv, setExtraEnv] = useState(() => new Map<string, ExtraEnvDraft[]>());
+  const [recovery, setRecovery] = useState<{ id: string; entries: TemplateSetupRecovery[] }>();
+  const [pending, setPending] = useState(false);
+  const [confirmError, setConfirmError] = useState<unknown>();
+  const submission = useRef<AbortController>(null);
   const attempt = useRef<string>(null);
   const form = useRef<HTMLFormElement>(null);
   const [domainOptions, setDomainOptions] = useState<Record<string, TemplateDomainOptions>>({});
@@ -114,9 +120,9 @@ function TemplateReviewDraft({
   const navigate = useNavigate();
   const canConfirm = !review.setup_blocker;
   const stale =
-    confirm.error instanceof ApiError &&
-    confirm.error.status === 409 &&
-    confirm.error.field === "identity";
+    confirmError instanceof ApiError &&
+    confirmError.status === 409 &&
+    confirmError.field === "identity";
   const advancedId = useId();
   const appNodes = review.app_nodes.map(({ id, name }) => ({ label: name, value: id }));
   const inputs = declaration.inputs.filter((input) => input.type !== "project");
@@ -128,54 +134,83 @@ function TemplateReviewDraft({
   const nameErrorField = (key: string) => (singleApp ? "name" : `names.${key}`);
   const inputErrorField = (key: string) =>
     key === singleApp?.displayName ? "name" : key === singleApp?.node ? "node_id" : `inputs.${key}`;
-  const { byField, other } = errorsFor(confirm.error, [
+  const { byField, other } = errorsFor(confirmError, [
     ...nameFields.map(({ name }) => nameErrorField(name)),
     ...inputs.map(({ name }) => inputErrorField(name)),
+    ...declaration.apps.map(({ name }) => `extra_env.${name}`),
     ...domains.flatMap(({ hostname }) => [authorityField(hostname), dnsField(hostname)]),
   ]);
   const advanced = inputs.filter(
     (input) => input.group === "advanced" && !domains.some((d) => d.hostname === input.name),
   );
+  useEffect(() => () => submission.current?.abort(), []);
   useEffect(() => {
-    if (confirm.error && !dnsConflict) focusFieldOf(form.current, confirm.error);
-  }, [confirm.error, dnsConflict]);
+    if (confirmError && !dnsConflict) focusFieldOf(form.current, confirmError);
+  }, [confirmError, dnsConflict]);
   const placement = (input: string) => {
     const label = inputLabel(input);
     const node = appNodes.find(({ value }) => value === values[input]);
     return `${label}: ${node?.label ?? "Not selected"}`;
   };
-  const confirmSetup = (options: Record<string, TemplateDomainOptions>) => {
-    if (!canConfirm || !appNodes.length || stale || confirm.isPending) return;
+  const confirmSetup = async (options: Record<string, TemplateDomainOptions>) => {
+    if (!canConfirm || !appNodes.length || stale || submission.current) return;
     attempt.current ??= crypto.randomUUID();
-    confirm.mutate(
-      {
-        id: attempt.current,
-        json: {
+    const controller = new AbortController();
+    submission.current = controller;
+    setPending(true);
+    setConfirmError(undefined);
+    try {
+      const result = await confirm(
+        attempt.current,
+        {
           identity,
           inputs: values,
           names,
           domain_options: Object.keys(options).length ? options : undefined,
+          extra_env: extraEnv.size
+            ? Object.fromEntries(
+                Array.from(extraEnv, ([app, rows]) => [
+                  app,
+                  rows.map(({ name, value }) => ({ name, value })),
+                ]),
+              )
+            : undefined,
         },
-      },
-      {
-        onSuccess: (setup) => void navigate(templateSetupPage(project.id, setup.id)),
-        onError: (error) => {
-          if (!(error instanceof ApiError) || error.status !== 409) return;
-          const conflict = domains.find(({ hostname }) => error.field === dnsField(hostname));
-          if (conflict) {
-            setDNSConflict({
-              input: conflict.hostname,
-              hostname: values[conflict.hostname] ?? "",
-              message: error.message,
-            });
-          }
-        },
-      },
-    );
+        controller.signal,
+      );
+      if (controller.signal.aborted) return;
+      if (result.recovery?.length) {
+        setValues({});
+        setExtraEnv(new Map());
+        setRecovery({ id: result.setup.id, entries: result.recovery });
+      } else {
+        void navigate(templateSetupPage(project.id, result.setup.id));
+      }
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      setConfirmError(error);
+      if (error instanceof ApiError) {
+        if (advanced.some(({ name }) => error.field === inputErrorField(name)))
+          setAdvancedOpen(true);
+        const conflict =
+          error.status === 409 &&
+          domains.find(({ hostname }) => error.field === dnsField(hostname));
+        if (conflict) {
+          setDNSConflict({
+            input: conflict.hostname,
+            hostname: values[conflict.hostname] ?? "",
+            message: error.message,
+          });
+        }
+      }
+    } finally {
+      submission.current = null;
+      if (!controller.signal.aborted) setPending(false);
+    }
   };
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    confirmSetup(domainOptions);
+    void confirmSetup(domainOptions);
   };
   const field = (input: TemplateReviewInput) => {
     const errorField = inputErrorField(input.name);
@@ -188,11 +223,12 @@ function TemplateReviewDraft({
           name={errorField}
           value={values[input.name] ?? ""}
           required={input.required || !!(input.requiredWith && values[input.requiredWith])}
-          disabled={confirm.isPending}
+          disabled={pending}
           error={error}
           appNodes={appNodes}
           onChange={(value) => {
-            if (!stale && (error || domain || input.type === "app-node")) confirm.reset();
+            if (!stale && (error || domain || input.type === "app-node"))
+              setConfirmError(undefined);
             if (domain || input.type === "app-node") {
               setDNSConflict(undefined);
               setDomainOptions((previous) => {
@@ -218,10 +254,10 @@ function TemplateReviewDraft({
             label={singleApp ? domain.name : `${domain.app} · ${domain.name}`}
             hostname={values[input.name] ?? ""}
             options={domainOptions[input.name]}
-            error={confirm.error}
-            disabled={confirm.isPending}
+            error={confirmError}
+            disabled={pending}
             onChange={(option) => {
-              if (!stale) confirm.reset();
+              if (!stale) setConfirmError(undefined);
               setDomainOptions((previous) => ({ ...previous, [input.name]: option }));
             }}
           />
@@ -229,6 +265,47 @@ function TemplateReviewDraft({
       </div>
     );
   };
+
+  if (recovery) {
+    return (
+      <section className="grid gap-3">
+        <h4 ref={focusHeading} tabIndex={-1} className="m-0 text-base font-semibold">
+          Save your recovery values now
+        </h4>
+        <p className="m-0 text-meta">
+          These values won't be shown again. If you lose one, replace it in the App’s Env vars and
+          deploy again.
+        </p>
+        <div className="grid gap-3" data-agent-hidden>
+          {recovery.entries.map(({ app, name, value }) => (
+            <Field key={`${app}:${name}`} label={`${name} for ${app}`}>
+              {(control) => (
+                <Input
+                  {...control}
+                  className={cn(inputClass, "font-mono text-code")}
+                  value={value}
+                  readOnly
+                  autoComplete="off"
+                  spellCheck={false}
+                  onFocus={(event) => event.currentTarget.select()}
+                />
+              )}
+            </Field>
+          ))}
+        </div>
+        <Button
+          className="justify-self-start"
+          data-agent-confirm="Closes the one-time recovery values."
+          onClick={() => {
+            setRecovery(undefined);
+            void navigate(templateSetupPage(project.id, recovery.id));
+          }}
+        >
+          Continue to Setup
+        </Button>
+      </section>
+    );
+  }
 
   return (
     <form ref={form} className="grid gap-5" onSubmit={submit}>
@@ -320,8 +397,9 @@ function TemplateReviewDraft({
                       name={field}
                       className={inputClass}
                       value={names[key] ?? ""}
+                      disabled={pending}
                       onValueChange={(value) => {
-                        if (error) confirm.reset();
+                        if (error) setConfirmError(undefined);
                         setNames((draft) => ({ ...draft, [key]: value }));
                       }}
                       required
@@ -349,12 +427,42 @@ function TemplateReviewDraft({
               />
               Advanced inputs
             </Button>
-            <div id={advancedId} hidden={!advancedOpen}>
+            {!advancedOpen && advanced.some(({ name, required }) => required && !values[name]) && (
+              <p className="m-0 text-meta text-muted-foreground">
+                Some advanced inputs are required.
+              </p>
+            )}
+            <fieldset id={advancedId} hidden={!advancedOpen} disabled={!advancedOpen}>
               <div className="grid gap-3 sm:grid-cols-2">{advanced.map(field)}</div>
-            </div>
+            </fieldset>
           </>
         )}
       </section>
+      {canConfirm && (
+        <section className="grid gap-3">
+          <h4 className="m-0 text-sm font-semibold">Extra Env vars and secrets</h4>
+          <p className="m-0 text-meta text-muted-foreground">
+            Add values each App needs. Change declared settings through the Template inputs above.
+          </p>
+          {declaration.apps.map(({ name, displayName }) => {
+            const field = `extra_env.${name}`;
+            return (
+              <TemplateExtraEnv
+                key={name}
+                app={(displayName ? values[displayName] : names[name]) || name}
+                field={field}
+                rows={extraEnv.get(name) ?? []}
+                error={byField[field]}
+                disabled={pending}
+                onChange={(rows) => {
+                  if (!stale && byField[field]) setConfirmError(undefined);
+                  setExtraEnv((draft) => new Map(draft).set(name, rows));
+                }}
+              />
+            );
+          })}
+        </section>
+      )}
       {review.setup_blocker ? (
         <p className="m-0 rounded-md border p-3 text-meta text-muted-foreground">
           {review.setup_blocker}
@@ -362,8 +470,8 @@ function TemplateReviewDraft({
       ) : (
         <div className="grid justify-items-start gap-3 border-t pt-4">
           {other && <FormAlert>{other}</FormAlert>}
-          {confirm.error &&
-            (!(confirm.error instanceof ApiError) || confirm.error.status >= 500) && (
+          {confirmError !== undefined &&
+            (!(confirmError instanceof ApiError) || confirmError.status >= 500) && (
               <p className="m-0 text-meta text-muted-foreground">
                 The result may be unknown. Confirm again to reopen the same attempt, or check the
                 Project’s Template Setups.
@@ -376,11 +484,11 @@ function TemplateReviewDraft({
           ) : (
             <Button
               type="submit"
-              disabled={!appNodes.length || confirm.isPending}
+              disabled={!appNodes.length || pending}
               data-agent-confirm="Creates the reviewed resources and queues each App’s first Deployment."
             >
-              {confirm.isPending && <Spinner />}
-              {confirm.isPending ? "Confirming…" : "Confirm Setup"}
+              {pending && <Spinner />}
+              {pending ? "Confirming…" : "Confirm Setup"}
             </Button>
           )}
         </div>
@@ -396,7 +504,7 @@ function TemplateReviewDraft({
             [input]: { ...domainOptions[input], replace_dns_record: replace },
           };
           setDomainOptions(options);
-          confirmSetup(options);
+          void confirmSetup(options);
         }}
       />
     </form>

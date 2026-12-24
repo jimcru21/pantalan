@@ -1216,6 +1216,7 @@ export interface ConfirmTemplateSetupRequest {
   names?: { [key: string]: string}; // Overrides keyed by declared App name.
   inputs: { [key: string]: string};
   domain_options?: { [key: string]: domain.TemplateDomainOptions };
+  extra_env?: { [key: string]: domain.TemplateEnvEntry[] };
 }
 
 //////////

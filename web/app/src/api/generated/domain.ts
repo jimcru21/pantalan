@@ -1448,6 +1448,18 @@ export interface TemplateSetup {
   blocker?: string;
   created_at: string /* RFC 3339 */;
 }
+export interface TemplateSetupRecovery {
+  app: string;
+  name: string;
+  value: string;
+}
+/**
+ * TemplateEnvEntry is a list entry so duplicate names cannot be silently merged.
+ */
+export interface TemplateEnvEntry {
+  name: string;
+  value: string;
+}
 export interface TemplateSetupApp {
   key: string;
   name: string;

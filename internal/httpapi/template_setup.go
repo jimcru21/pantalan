@@ -12,16 +12,22 @@ type ConfirmTemplateSetupRequest struct {
 	Names         map[string]string                       `json:"names,omitempty"` // Overrides keyed by declared App name.
 	Inputs        map[string]string                       `json:"inputs"`
 	DomainOptions map[string]domain.TemplateDomainOptions `json:"domain_options,omitempty" tstype:"{ [key: string]: domain.TemplateDomainOptions }"`
+	ExtraEnv      map[string][]domain.TemplateEnvEntry    `json:"extra_env,omitempty" tstype:"{ [key: string]: domain.TemplateEnvEntry[] }"`
 }
 
 func (h *handler) confirmTemplateSetup(w http.ResponseWriter, r *http.Request) {
 	var req ConfirmTemplateSetupRequest
 	if err := decodeJSON(w, r, &req); err != nil {
+		h.writeError(w, domain.InvalidField("", "Invalid Template Setup confirmation."))
+		return
+	}
+	setup, err := h.deps.TemplateSetups.Confirm(r.Context(), r.PathValue("id"), r.PathValue("setup"), req.Identity, req.Name, req.Names, req.Inputs, req.DomainOptions, req.ExtraEnv)
+	if err != nil {
 		h.writeError(w, err)
 		return
 	}
-	setup, err := h.deps.TemplateSetups.Confirm(r.Context(), r.PathValue("id"), r.PathValue("setup"), req.Identity, req.Name, req.Names, req.Inputs, req.DomainOptions)
-	h.writeTemplateSetup(w, http.StatusAccepted, setup, err)
+	w.Header().Set("Cache-Control", "no-store")
+	h.writeJSON(w, http.StatusAccepted, setup)
 }
 
 func (h *handler) listTemplateSetups(w http.ResponseWriter, r *http.Request) {

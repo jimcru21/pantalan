@@ -2,13 +2,12 @@ package service
 
 import (
 	"encoding/json"
-	"fmt"
 	"strings"
 
 	"github.com/pantalan/pantalan/internal/domain"
 )
 
-const unsupportedSetup = "This version can set up Image Apps with Volumes, Domains and HTTP readiness checks, without Databases or environment settings other than HTTPS origins."
+const unsupportedSetup = "This version can set up Image Apps, but not Templates with Databases or unused inputs."
 
 // TemplateSetupOffer is also used by confirmation, so the review never offers
 // to apply a declaration the Setup worker cannot fully provision.
@@ -28,19 +27,19 @@ func templateSetupDeclaration(raw json.RawMessage) (setupDeclaration, string) {
 			HTTPPort                       int `json:"httpPort"`
 			Volumes                        []struct{ Name, MountPath string }
 			Domains                        []setupDomainDeclaration
-			Settings                       []setupOriginSetting
+			Settings                       []setupSetting
 			Readiness                      struct{ Path string }
 		}
 	}
 	if err := json.Unmarshal(raw, &d); err != nil || len(d.Apps) == 0 || len(d.Databases) != 0 {
 		return setupDeclaration{}, unsupportedSetup
 	}
-	out := setupDeclaration{name: d.Name, apps: make([]setupAppDeclaration, 0, len(d.Apps)), inputs: make(map[string]setupInput, len(d.Inputs))}
+	out := setupDeclaration{name: d.Name, apps: make([]setupAppDeclaration, 0, len(d.Apps))}
 	used := map[string]bool{d.Project: true}
 	for _, a := range d.Apps {
 		for _, setting := range a.Settings {
-			if setting.Source != "domain-https-origin" {
-				return setupDeclaration{}, unsupportedSetup
+			if setting.Source == "input" {
+				used[setting.Input] = true
 			}
 		}
 		for _, d := range a.Domains {
@@ -51,7 +50,7 @@ func templateSetupDeclaration(raw json.RawMessage) (setupDeclaration, string) {
 			app:  domain.App{Name: a.Name, Image: a.Image, BuildType: domain.BuildImage, Port: a.HTTPPort, HTTPHealthPath: a.Readiness.Path},
 			node: a.Node, displayName: a.DisplayName,
 			volumes: make([]domain.Volume, 0, len(a.Volumes)),
-			domains: a.Domains, origins: a.Settings,
+			domains: a.Domains, settings: a.Settings,
 		}
 		if err := domain.ValidateRef(app.app.Image); err != nil {
 			return setupDeclaration{}, "This Template declares an Image reference Pantalan cannot deploy."
@@ -70,7 +69,7 @@ func templateSetupDeclaration(raw json.RawMessage) (setupDeclaration, string) {
 			return setupDeclaration{}, unsupportedSetup
 		}
 		if input.Name != d.Project {
-			out.inputs[input.Name] = input
+			out.inputs = append(out.inputs, input)
 		}
 	}
 	return out, ""
@@ -79,7 +78,7 @@ func templateSetupDeclaration(raw json.RawMessage) (setupDeclaration, string) {
 type setupDeclaration struct {
 	name   string
 	apps   []setupAppDeclaration
-	inputs map[string]setupInput
+	inputs []setupInput
 }
 
 type setupAppDeclaration struct {
@@ -87,20 +86,10 @@ type setupAppDeclaration struct {
 	volumes           []domain.Volume
 	node, displayName string
 	domains           []setupDomainDeclaration
-	origins           []setupOriginSetting
+	settings          []setupSetting
 }
 
-type setupInput struct {
-	Name, Type string
-	Default    json.RawMessage
-}
-
-func (d setupDeclaration) validateInputs(name string, names, inputs map[string]string) error {
-	for input := range inputs {
-		if _, ok := d.inputs[input]; !ok {
-			return domain.InvalidField("inputs", "Use only the inputs from this Template review.")
-		}
-	}
+func (d setupDeclaration) validateNames(name string, names map[string]string) error {
 	if name != "" && (len(d.apps) != 1 || len(names) != 0) {
 		return domain.InvalidField("names", "Provide names by declared App for this Template.")
 	}
@@ -130,11 +119,6 @@ func (d setupDeclaration) resolveApp(a setupAppDeclaration, project, name string
 			return domain.App{}, domain.InvalidField("name", "Set the App name using its declared Template input.")
 		}
 		name = inputs[a.displayName]
-		if def := d.inputs[a.displayName].Default; name == "" && def != nil {
-			if err := json.Unmarshal(def, &name); err != nil {
-				return domain.App{}, fmt.Errorf("read App name default: %w", err)
-			}
-		}
 		if strings.TrimSpace(name) == "" {
 			return domain.App{}, domain.InvalidField("name", "Enter an App name.")
 		}

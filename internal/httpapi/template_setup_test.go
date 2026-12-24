@@ -104,7 +104,7 @@ func TestTemplateSetupRejectsStaleUnsupportedAndInvalidReviewsWithoutWrites(t *t
 	t.Run("unsupported declarations never get an offer", func(t *testing.T) {
 		for _, replacement := range [][2]string{
 			{`"/data"`, `"/proc/data"`},
-			{`"volumes":[`, `"settings":[{"name":"LOG_LEVEL","source":"fixed","value":"debug"}],"volumes":[`},
+			{`"type":"app-node","required":true}]`, `"type":"app-node","required":true},{"name":"unused","type":"string","required":true}]`},
 			{`"volumes":[{"name":"data","mountPath":"/data"}]`, `"volumes":[{"name":"data","mountPath":"/data"},{"name":"nested","mountPath":"/data/nested"}]`},
 		} {
 			s := setupSeam(t, strings.Replace(catalogEntry, replacement[0], replacement[1], 1))

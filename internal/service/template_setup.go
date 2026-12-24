@@ -29,7 +29,7 @@ type TemplateSetupAppPlan struct {
 	Volumes      []domain.Volume
 	DeploymentID string
 	Domains      []templateDomainPlan `json:",omitempty"`
-	DomainEnv    map[string]string    `json:",omitempty"`
+	Env          map[string]string    `json:"DomainEnv,omitempty"` // Retain the key in existing Setup plans.
 }
 
 type TemplateSetupRecord struct {
@@ -101,9 +101,15 @@ func NewTemplateSetupService(store TemplateSetupStore, catalog *CatalogService, 
 
 var setupID = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
 
-func (s *TemplateSetupService) Confirm(ctx context.Context, project, id string, identity domain.TemplateReviewIdentity, name string, names, inputs map[string]string, options map[string]domain.TemplateDomainOptions) (domain.TemplateSetup, error) {
+// TemplateSetupConfirmation is the only reply that can carry one-time recovery values.
+type TemplateSetupConfirmation struct {
+	domain.TemplateSetup
+	Recovery []domain.TemplateSetupRecovery `json:"recovery,omitempty"`
+}
+
+func (s *TemplateSetupService) Confirm(ctx context.Context, project, id string, identity domain.TemplateReviewIdentity, name string, names, inputs map[string]string, options map[string]domain.TemplateDomainOptions, extra map[string][]domain.TemplateEnvEntry) (TemplateSetupConfirmation, error) {
 	if !setupID.MatchString(id) {
-		return domain.TemplateSetup{}, domain.InvalidField("id", "Use a UUID for the Setup attempt.")
+		return TemplateSetupConfirmation{}, domain.InvalidField("id", "Use a UUID for the Setup attempt.")
 	}
 	// The replay check precedes validation of current Catalog and workload state.
 	s.confirm.Lock()
@@ -111,47 +117,63 @@ func (s *TemplateSetupService) Confirm(ctx context.Context, project, id string, 
 	existing, err := s.store.GetTemplateSetup(ctx, project, id)
 	if err == nil {
 		if existing.Plan.Identity != identity {
-			return domain.TemplateSetup{}, domain.ConflictingField("id", "This Setup attempt already belongs to a different Template review.")
+			return TemplateSetupConfirmation{}, domain.ConflictingField("id", "This Setup attempt already belongs to a different Template review.")
 		}
-		return existing.view(), nil
+		return TemplateSetupConfirmation{TemplateSetup: existing.view()}, nil
 	}
 	if !errors.Is(err, domain.ErrNotFound) {
-		return domain.TemplateSetup{}, err
+		return TemplateSetupConfirmation{}, err
 	}
 	if _, err := s.apps.projects.GetProject(ctx, project); err != nil {
-		return domain.TemplateSetup{}, err
+		return TemplateSetupConfirmation{}, err
 	}
 	snapshot, err := s.catalog.Read(ctx)
 	if errors.Is(err, domain.ErrNotFound) || (err == nil && (snapshot.Repository != identity.Repository || snapshot.Tag != identity.Tag || snapshot.SHA256 != identity.SHA256)) {
-		return domain.TemplateSetup{}, ErrTemplateReviewStale
+		return TemplateSetupConfirmation{}, ErrTemplateReviewStale
 	}
 	if err != nil {
-		return domain.TemplateSetup{}, err
+		return TemplateSetupConfirmation{}, err
 	}
 	raw, err := snapshot.TemplateDefinition(identity.Slug)
 	if errors.Is(err, domain.ErrNotFound) {
-		return domain.TemplateSetup{}, ErrTemplateReviewStale
+		return TemplateSetupConfirmation{}, ErrTemplateReviewStale
 	}
 	if err != nil {
-		return domain.TemplateSetup{}, err
+		return TemplateSetupConfirmation{}, err
 	}
 	var version struct{ Revision int64 }
 	if err := json.Unmarshal(raw, &version); err != nil {
-		return domain.TemplateSetup{}, err
+		return TemplateSetupConfirmation{}, err
 	}
 	if version.Revision != identity.Revision {
-		return domain.TemplateSetup{}, ErrTemplateReviewStale
+		return TemplateSetupConfirmation{}, ErrTemplateReviewStale
 	}
 	d, reason := templateSetupDeclaration(raw)
 	if reason != "" {
-		return domain.TemplateSetup{}, domain.InvalidField("identity", reason)
+		return TemplateSetupConfirmation{}, domain.InvalidField("identity", reason)
 	}
-	if err := d.validateInputs(name, names, inputs); err != nil {
-		return domain.TemplateSetup{}, err
+	if err := d.validateNames(name, names); err != nil {
+		return TemplateSetupConfirmation{}, err
+	}
+	inputs, err = d.resolveInputs(inputs)
+	if err != nil {
+		return TemplateSetupConfirmation{}, err
+	}
+	domainInputs, appKeys := map[string]bool{}, map[string]bool{}
+	for _, a := range d.apps {
+		appKeys[a.app.Name] = true
+		for _, declared := range a.domains {
+			domainInputs[declared.Hostname] = true
+		}
 	}
 	for input := range options {
-		if d.inputs[input].Type != "hostname" {
-			return domain.TemplateSetup{}, domain.InvalidField("domain_options", "Configure only Domains declared by this Template.")
+		if !domainInputs[input] {
+			return TemplateSetupConfirmation{}, domain.InvalidField("domain_options", "Configure only Domains declared by this Template.")
+		}
+	}
+	for key := range extra {
+		if !appKeys[key] {
+			return TemplateSetupConfirmation{}, domain.InvalidField("extra_env", "Add Env vars only to Apps declared by this Template.")
 		}
 	}
 	plan := TemplateSetupPlan{Identity: identity, TemplateName: d.name, Apps: make([]TemplateSetupAppPlan, 0, len(d.apps))}
@@ -162,7 +184,7 @@ func (s *TemplateSetupService) Confirm(ctx context.Context, project, id string, 
 		override := name
 		if candidate, ok := names[a.app.Name]; ok {
 			if candidate == "" {
-				return domain.TemplateSetup{}, domain.InvalidField(d.appField(a, "name"), "Enter an App name.")
+				return TemplateSetupConfirmation{}, domain.InvalidField(d.appField(a, "name"), "Enter an App name.")
 			}
 			override = candidate
 		}
@@ -184,14 +206,18 @@ func (s *TemplateSetupService) Confirm(ctx context.Context, project, id string, 
 			if errors.As(err, &field) {
 				err = &domain.FieldError{Field: d.appField(a, field.Field), Kind: field.Kind, Msg: field.Msg}
 			}
-			return domain.TemplateSetup{}, err
+			return TemplateSetupConfirmation{}, err
 		}
 		for i := range a.volumes {
 			a.volumes[i].ID, a.volumes[i].CreatedAt = domain.NewID(), app.CreatedAt
 		}
-		domains, env, err := s.planDomains(ctx, a, app, inputs, options, hostnames)
+		domains, err := s.planDomains(ctx, a, app, inputs, options, hostnames)
 		if err != nil {
-			return domain.TemplateSetup{}, err
+			return TemplateSetupConfirmation{}, err
+		}
+		env, err := a.resolveEnv(inputs, extra[a.app.Name])
+		if err != nil {
+			return TemplateSetupConfirmation{}, err
 		}
 		step += len(a.volumes)
 		for i := range domains {
@@ -199,16 +225,26 @@ func (s *TemplateSetupService) Confirm(ctx context.Context, project, id string, 
 			domains[i].Step = step
 		}
 		plan.Apps = append(plan.Apps, TemplateSetupAppPlan{Key: a.app.Name, App: app, Volumes: a.volumes,
-			DeploymentID: domain.NewID(), Domains: domains, DomainEnv: env})
+			DeploymentID: domain.NewID(), Domains: domains, Env: env})
+	}
+	var recovery []domain.TemplateSetupRecovery
+	for i, a := range d.apps {
+		for _, setting := range a.settings {
+			if setting.Source == "local-random-argon2id-phc" {
+				value, hash := generateSetupCredential()
+				plan.Apps[i].Env[setting.Name] = hash
+				recovery = append(recovery, domain.TemplateSetupRecovery{App: a.app.Name, Name: setting.Name, Value: value})
+			}
+		}
 	}
 	r := TemplateSetupRecord{
 		ID: id, ProjectID: project, Status: domain.TemplateSetupPending, CreatedAt: plan.Apps[0].App.CreatedAt, Plan: plan,
 	}
 	defer s.signal() // The request may be cancelled as SQLite commits.
 	if err := s.store.CreateTemplateSetup(ctx, r); err != nil {
-		return domain.TemplateSetup{}, err
+		return TemplateSetupConfirmation{}, err
 	}
-	return r.view(), nil
+	return TemplateSetupConfirmation{TemplateSetup: r.view(), Recovery: recovery}, nil
 }
 
 func (s *TemplateSetupService) Get(ctx context.Context, project, id string) (domain.TemplateSetup, error) {
