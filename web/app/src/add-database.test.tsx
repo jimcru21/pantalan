@@ -21,7 +21,7 @@ const noConnections: Api = {
 };
 
 describe("the Add button on a Project", () => {
-  it("offers GitHub repository, Docker image and Database", async () => {
+  it("offers GitHub repository, Docker image, Database and Templates", async () => {
     const { user } = renderApp("/projects/p1", {
       api: { ...projectPageApi(aProject(), [anAppListItem()]), ...noConnections },
     });
@@ -36,7 +36,7 @@ describe("the Add button on a Project", () => {
       within(menu)
         .getAllByRole("button")
         .map((b) => b.textContent),
-    ).toEqual(["GitHub repository", "Docker image", "Database"]);
+    ).toEqual(["GitHub repository", "Docker image", "Database", "Templates"]);
   });
 
   it("opens the New App form on GitHub repository, and on Docker image with the Image tab", async () => {

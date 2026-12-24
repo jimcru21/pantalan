@@ -13,6 +13,7 @@ packages:
       - app.go
       - app_ban_view.go
       - backup_destination.go
+      - catalog.go
       - cloudflare.go
       - database.go
       - deployment.go
@@ -39,6 +40,7 @@ packages:
       - app_types.go
       - backup_destination.go
       - bans.go
+      - catalog.go
       - cloudflare_connection.go
       - dashboard_domain.go
       - databases.go
@@ -60,3 +62,5 @@ packages:
     preserve_comments: types
     frontmatter: |
       import type * as domain from "./domain";
+    type_mappings:
+      domain.CatalogTemplate: domain.CatalogTemplate

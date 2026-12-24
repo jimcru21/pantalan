@@ -136,8 +136,9 @@ function ZoneBody({
       focusKey.current = view.record?.id ?? "add";
       setView({ kind: "records" });
     };
-    dialog.addEventListener("cancel", stay);
-    return () => dialog.removeEventListener("cancel", stay);
+    // Veto dismissal before the dialog handles the cancel event.
+    dialog.addEventListener("cancel", stay, true);
+    return () => dialog.removeEventListener("cancel", stay, true);
   }, [view]);
   const domainOf = (r: { type: string; name: string }) =>
     isAddress(r.type) ? domains.find((d) => d.domain.hostname === r.name) : undefined;

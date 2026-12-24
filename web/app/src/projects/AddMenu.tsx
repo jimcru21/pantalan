@@ -1,21 +1,22 @@
 import { useEffect, useRef, useState } from "react";
-import { ChevronDown, Container, Database, GitBranch, Plus } from "lucide-react";
+import { ChevronDown, Container, Database, GitBranch, LayoutTemplate, Plus } from "lucide-react";
 import { NewAppDialog } from "@/apps/NewAppDialog";
 import { buttonClass } from "@/components/form";
 import { NewDatabaseDialog } from "@/databases/NewDatabaseDialog";
+import { CatalogDialog } from "@/projects/CatalogDialog";
 
 const choices = [
   { key: "github", Icon: GitBranch, title: "GitHub repository" },
   { key: "image", Icon: Container, title: "Docker image" },
   { key: "database", Icon: Database, title: "Database" },
+  { key: "templates", Icon: LayoutTemplate, title: "Templates" },
 ] as const;
 
 type Choice = (typeof choices)[number]["key"];
 
 /**
- * A Project's Add: a menu of what a Project holds, each opening its own
- * create dialog. The menu closes on a choice, on Escape and on a click
- * outside it; a closed dialog gives focus back to Add.
+ * A Project's Add: each choice opens its own dialog. The menu closes on
+ * a choice, on Escape or on a click outside; a dialog gives focus back to Add.
  */
 export function AddMenu({ projectId }: { projectId: string }) {
   const [menu, setMenu] = useState(false);
@@ -88,6 +89,7 @@ export function AddMenu({ projectId }: { projectId: string }) {
         onClose={close}
       />
       <NewDatabaseDialog projectId={projectId} open={open === "database"} onClose={close} />
+      <CatalogDialog open={open === "templates"} onClose={close} />
     </div>
   );
 }
