@@ -70,7 +70,11 @@ func TestCloudflareRefreshChangesAdmissionAndForwardingTogether(t *testing.T) {
 		fmt.Fprint(w, r.Header.Get("X-Forwarded-For"))
 	}))
 	defer backend.Close()
-	p := New(slog.New(slog.DiscardHandler), func(string) bool { return false })
+	var refreshInFlight func()
+	p := New(slog.New(slog.DiscardHandler), func(string) bool {
+		refreshInFlight()
+		return false
+	})
 	p.SetAppRoutes([]service.NodeDomain{
 		{Hostname: "shop.test", AppID: "shop", Upstream: backend.Listener.Addr().String(), Authority: domain.AuthorityCloudflareOriginCA},
 		{Hostname: "open.test", AppID: "shop", Upstream: backend.Listener.Addr().String()},
@@ -122,16 +126,25 @@ func TestCloudflareRefreshChangesAdmissionAndForwardingTogether(t *testing.T) {
 	}
 
 	check(t, oldV4, oldV6, newV4, newV6)
-	refresh(t, v4, func(w http.ResponseWriter, _ *http.Request) {
-		check(t, oldV4, oldV6, newV4, newV6) // while only the IPv4 result is available
-		fmt.Fprint(w, v6)
-	})
+	refreshInFlight = func() {
+		refresh(t, v4, func(w http.ResponseWriter, _ *http.Request) {
+			check(t, oldV4, oldV6, newV4, newV6) // while only the IPv4 result is available
+			fmt.Fprint(w, v6)
+		})
+	}
+	request := func(url string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodGet, url, nil)
+		r.RemoteAddr = oldV4
+		r.Header.Set("CF-Connecting-IP", "203.0.113.7")
+		w := httptest.NewRecorder()
+		p.ServeHTTP(w, r)
+		return w
+	}
+	if w := request("http://shop.test/"); w.Code != http.StatusOK || w.Body.String() != "203.0.113.7" {
+		t.Errorf("peer removed during request got %d %q, want the admitted client's IP", w.Code, w.Body)
+	}
 	check(t, newV4, newV6, oldV4, oldV6)
-	r := httptest.NewRequest(http.MethodGet, "https://open.test/", nil)
-	r.RemoteAddr = oldV4
-	r.Header.Set("CF-Connecting-IP", "203.0.113.7")
-	w := httptest.NewRecorder()
-	p.ServeHTTP(w, r)
+	w := request("https://open.test/")
 	if w.Code != http.StatusOK || w.Body.String() != "104.16.0.1" {
 		t.Errorf("removed peer on unrestricted route got %d %q, want its immediate IP", w.Code, w.Body)
 	}

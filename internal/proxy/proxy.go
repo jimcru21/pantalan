@@ -5,6 +5,7 @@ package proxy
 
 import (
 	"bufio"
+	"context"
 	"log/slog"
 	"net"
 	"net/http"
@@ -161,7 +162,7 @@ func (p *Proxy) reverseProxy(upstream string) *httputil.ReverseProxy {
 		Rewrite: func(r *httputil.ProxyRequest) {
 			r.SetURL(target)
 			r.SetXForwarded()
-			p.forwardCloudflareClient(r)
+			forwardCloudflareClient(r)
 			r.Out.Host = r.In.Host // apps see their public domain, not 127.0.0.1
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
@@ -206,7 +207,15 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "no app is configured for this domain", http.StatusNotFound)
 		return
 	}
-	if rt.cloudflareOnly && !p.fromCloudflare(connectionPeer(r.RemoteAddr)) {
+	// A refresh must not change the peer's identity between admission,
+	// rate limiting, and upstream forwarding.
+	var peer netip.Addr
+	var trusted bool
+	if rt.cloudflareOnly || rt.proxy != nil {
+		peer = connectionPeer(r.RemoteAddr)
+		trusted = p.fromCloudflare(peer)
+	}
+	if rt.cloudflareOnly && !trusted {
 		http.Error(w, http.StatusText(http.StatusForbidden), http.StatusForbidden)
 		return
 	}
@@ -238,8 +247,15 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "https://"+host+r.URL.RequestURI(), http.StatusPermanentRedirect)
 		return
 	}
+	var client netip.Addr
+	if trusted {
+		client = cloudflareClient(r.Header)
+	}
 	if rt.limiter != nil {
-		ip, attributable := p.clientIP(r)
+		ip, attributable := peer, peer.IsValid() && !trusted
+		if client.IsValid() {
+			ip, attributable = client.Unmap(), true
+		}
 		if rt.bans != nil && attributable {
 			if wait := rt.bans.remaining(ip, time.Now(), rt.banRev); wait > 0 {
 				rejectPublicRequest(w, wait)
@@ -257,6 +273,9 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			rejectPublicRequest(w, wait)
 			return
 		}
+	}
+	if trusted {
+		r = r.WithContext(context.WithValue(r.Context(), trustedCloudflareClientKey{}, client))
 	}
 	start := time.Now()
 	rec := &recorder{ResponseWriter: w, answered: func(status int) { p.count(rt.app, time.Since(start), status) }}

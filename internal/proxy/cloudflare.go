@@ -27,8 +27,12 @@ var bundledCloudflareRanges = func() []netip.Prefix {
 }()
 
 // RunCloudflareRefresh refreshes Cloudflare's IPv4 and IPv6 ranges at startup
-// and daily until ctx is canceled. Failed refreshes leave the active set intact.
-func (p *Proxy) RunCloudflareRefresh(ctx context.Context) {
+// and daily until ctx is canceled. An empty baseURL keeps the bundled ranges.
+// Failed refreshes leave the active set intact.
+func (p *Proxy) RunCloudflareRefresh(ctx context.Context, baseURL string) {
+	if baseURL == "" {
+		return
+	}
 	client := &http.Client{
 		Timeout:       10 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
@@ -36,7 +40,7 @@ func (p *Proxy) RunCloudflareRefresh(ctx context.Context) {
 	ticker := time.NewTicker(24 * time.Hour)
 	defer ticker.Stop()
 	for ctx.Err() == nil {
-		p.refreshCloudflareRanges(ctx, client, "https://www.cloudflare.com")
+		p.refreshCloudflareRanges(ctx, client, baseURL)
 		select {
 		case <-ctx.Done():
 			return
@@ -92,14 +96,17 @@ func fetchCloudflareRanges(ctx context.Context, client *http.Client, url string,
 	return ranges
 }
 
+// The value is present for a trusted peer even if its client IP is invalid.
+type trustedCloudflareClientKey struct{}
+
 // forwardCloudflareClient makes CF-Connecting-IP the client IP in
 // X-Forwarded-For, but only on a request from Cloudflare: from anywhere
 // else it and True-Client-IP could be forged, so the App never sees them.
 // X-Real-IP is never set by Cloudflare or the proxy, so it is always
 // dropped. Call it after SetXForwarded.
-func (p *Proxy) forwardCloudflareClient(r *httputil.ProxyRequest) {
+func forwardCloudflareClient(r *httputil.ProxyRequest) {
 	r.Out.Header.Del("X-Real-IP")
-	_, client, trusted := p.cloudflareIdentity(r.In)
+	client, trusted := r.In.Context().Value(trustedCloudflareClientKey{}).(netip.Addr)
 	if !trusted {
 		r.Out.Header.Del("CF-Connecting-IP")
 		r.Out.Header.Del("True-Client-IP")
@@ -110,26 +117,9 @@ func (p *Proxy) forwardCloudflareClient(r *httputil.ProxyRequest) {
 	}
 }
 
-// clientIP also says whether the rate limit identity can accrue IP bans.
-func (p *Proxy) clientIP(r *http.Request) (netip.Addr, bool) {
-	peer, client, trusted := p.cloudflareIdentity(r)
-	if client.IsValid() {
-		return client.Unmap(), true
-	}
-	return peer, peer.IsValid() && !trusted
-}
-
 func connectionPeer(remoteAddr string) netip.Addr {
 	source, _ := netip.ParseAddrPort(remoteAddr)
 	return source.Addr().Unmap().WithZone("")
-}
-
-func (p *Proxy) cloudflareIdentity(r *http.Request) (peer, client netip.Addr, trusted bool) {
-	peer = connectionPeer(r.RemoteAddr)
-	if p.fromCloudflare(peer) {
-		return peer, cloudflareClient(r.Header), true
-	}
-	return peer, netip.Addr{}, false
 }
 
 func cloudflareClient(h http.Header) netip.Addr {

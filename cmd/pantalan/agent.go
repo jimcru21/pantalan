@@ -67,7 +67,7 @@ func agentCmd(ctx context.Context, inv invocation) int {
 			fmt.Fprintln(inv.stdio.Err, "pantalan: serve private App endpoints:", err)
 			return 1
 		}
-		serveDomains(ctx, a)
+		serveDomains(ctx, a, inv.world.CloudflareRangesURL)
 	}
 	a.Run(ctx)
 	return 0
@@ -95,12 +95,12 @@ func privateRelayCmd(ctx context.Context, inv invocation) int {
 // proxy and Certificates of its own, as serve does on the first Node.
 // Never the Dashboard: an unknown hostname fails the TLS handshake. As
 // there, without 443 its Domains are served over plain HTTP only.
-func serveDomains(ctx context.Context, a *nodelink.Agent) {
+func serveDomains(ctx context.Context, a *nodelink.Agent, cloudflareRangesURL string) {
 	router := proxy.New(a.Log, a.HasCertificate)
 	router.PersistAppBans(nodelink.DataDir + "/app-bans")
 	authorities := letsencrypt.New(agentCertsDir, a)
 	a.Proxy, a.Certificates, a.Health = router, authorities, health.NewHTTP()
-	go router.RunCloudflareRefresh(ctx)
+	go router.RunCloudflareRefresh(ctx, cloudflareRangesURL)
 	for _, s := range []struct {
 		addr string
 		srv  *http.Server
