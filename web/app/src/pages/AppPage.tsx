@@ -568,9 +568,11 @@ export function AppLogsTab() {
   if (!app.deployment_summary) return <Loading what="Deployments" />;
   return (
     <AppLog
+      key={app.id}
       app={app}
       liveID={app.deployment_summary.live?.id}
-      logClass="h-[calc(100vh-22rem)] min-h-80 max-h-none"
+      logClass="h-[calc(100dvh-27rem)] min-h-80 max-h-none"
+      searchable
     />
   );
 }
