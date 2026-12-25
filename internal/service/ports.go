@@ -337,6 +337,8 @@ type WebhookSender interface {
 type DeploymentRepository interface {
 	// SaveDeployment inserts or replaces a deployment by ID.
 	SaveDeployment(ctx context.Context, dep domain.Deployment) error
+	// SetDeploymentUpstream updates only the address, never lifecycle state.
+	SetDeploymentUpstream(ctx context.Context, id, upstream string) error
 	// CommitAppMove makes the destination live and assigned in the same write.
 	CommitAppMove(ctx context.Context, dep domain.Deployment, previousID string, hostnames []string) error
 	MoveRetirements(ctx context.Context) (map[string][]string, error)

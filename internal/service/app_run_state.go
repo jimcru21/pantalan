@@ -70,7 +70,7 @@ func (d *Deployer) setRunState(ctx context.Context, appID, verb string, state do
 		return err
 	}
 	if state == domain.AppRunning {
-		d.refreshLiveRoute(ctx, rt, dep)
+		d.deps.Serving.refreshLiveRoute(ctx, appID)
 	}
 	return nil
 }

@@ -20,6 +20,14 @@ func (s *Store) SaveDeployment(ctx context.Context, dep domain.Deployment) error
 	return saveDeployment(ctx, s.db, dep)
 }
 
+func (s *Store) SetDeploymentUpstream(ctx context.Context, id, upstream string) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE deployments SET upstream = ? WHERE id = ?`, upstream, id)
+	if err != nil {
+		return err
+	}
+	return touchedRow(res, domain.ErrNotFound)
+}
+
 func saveDeployment(ctx context.Context, db interface {
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
 }, dep domain.Deployment) error {

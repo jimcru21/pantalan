@@ -219,16 +219,52 @@ func (s *Serving) wentLive(ctx context.Context, app domain.App, dep domain.Deplo
 	return hostnames, app, moved
 }
 
-func (s *Serving) rebind(ctx context.Context, dep domain.Deployment, upstream string) {
+// refreshLiveRoute refreshes the Deployment actually answering for appID.
+func (s *Serving) refreshLiveRoute(ctx context.Context, appID string) {
+	if live, ok := s.route(appID); ok {
+		s.refreshUpstream(ctx, appID, live, true)
+	}
+}
+
+func (s *Serving) refreshUpstream(ctx context.Context, appID string, live liveRoute, publish bool) {
+	_, docker, err := s.deps.AppNodes.Docker(ctx, live.node)
+	var upstream string
+	if err == nil {
+		upstream, err = docker.Runtime.Upstream(ctx, live.containerID, live.port)
+	}
+	if err != nil {
+		s.deps.Log.Warn("look up upstream, keeping the previous address", "deployment", live.deploymentID, "err", err)
+		return
+	}
+	if upstream == live.upstream {
+		return
+	}
+
 	s.changing.Lock()
 	defer s.changing.Unlock()
-	live, ok := s.route(dep.AppID)
-	if !ok || live.deploymentID != dep.ID || live.upstream == upstream {
+	if current, ok := s.route(appID); !ok || current != live {
+		return // the lookup raced a route change
+	}
+	if err := s.deps.Deployments.SetDeploymentUpstream(ctx, live.deploymentID, upstream); err != nil {
+		s.deps.Log.Warn("save refreshed upstream", "deployment", live.deploymentID, "err", err)
 		return
 	}
 	live.upstream = upstream
-	s.set(dep.AppID, live)
-	s.handOver(ctx, live.node)
+	s.set(appID, live)
+	if publish {
+		s.handOver(ctx, live.node)
+	}
+}
+
+// saveLiveDeployment records go-live without losing a refresh between
+// publication and the worker's final write.
+func (s *Serving) saveLiveDeployment(ctx context.Context, dep domain.Deployment) error {
+	s.changing.Lock()
+	defer s.changing.Unlock()
+	if live, ok := s.route(dep.AppID); ok && live.deploymentID == dep.ID {
+		dep.Upstream = live.upstream
+	}
+	return s.deps.Deployments.SaveDeployment(ctx, dep)
 }
 
 // switchTo has app's DNS records, then its Certificates, follow it to the
@@ -310,22 +346,14 @@ func (s *Serving) Restore(app domain.App, dep domain.Deployment) {
 	}
 }
 
-// Reached sends added App Node node, whose Node agent has connected, its
-// Domains, each App live there routed to the upstream refresh gives it
-// now ("" keeps the one before).
-func (s *Serving) Reached(ctx context.Context, node string, refresh func(appID string) (upstream string, err error)) {
+// Reached refreshes and republishes the Node's routes, even if the
+// addresses haven't changed: the Node agent may have lost its table.
+func (s *Serving) Reached(ctx context.Context, node string) {
+	for appID, live := range s.liveOn(node) {
+		s.refreshUpstream(ctx, appID, live, false)
+	}
 	s.changing.Lock()
 	defer s.changing.Unlock()
-	for _, appID := range s.liveOn(node) {
-		upstream, err := refresh(appID)
-		if err != nil {
-			s.deps.Log.Warn("look up upstream, keeping the stored one", "app", appID, "err", err)
-		} else if upstream != "" {
-			live, _ := s.route(appID)
-			live.upstream = upstream
-			s.set(appID, live)
-		}
-	}
 	s.readApps(ctx)
 	s.handOver(ctx, node)
 }
@@ -349,15 +377,15 @@ func (s *Serving) set(appID string, r liveRoute) {
 	}
 }
 
-// liveOn is the IDs of the Apps live on App Node node.
-func (s *Serving) liveOn(node string) []string {
+// liveOn snapshots the routes on node so Docker lookups don't hold locks.
+func (s *Serving) liveOn(node string) map[string]liveRoute {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var ids []string
+	routes := make(map[string]liveRoute)
 	for id, live := range s.live {
 		if live.node == node {
-			ids = append(ids, id)
+			routes[id] = live
 		}
 	}
-	return ids
+	return routes
 }
