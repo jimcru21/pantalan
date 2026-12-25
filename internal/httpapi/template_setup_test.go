@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -59,6 +60,94 @@ func TestTemplateSetupConfirmsReviewedAppAndVolumeOnce(t *testing.T) {
 	}
 	if got := s.get(path, session); got.body != complete.body {
 		t.Fatalf("Deployment failure/retry changed Setup: %s → %s", complete.body, got.body)
+	}
+}
+
+func TestTemplateSetupReportsSavedProgressWithAnEmptyAppBesideAProvisionedApp(t *testing.T) {
+	entry := strings.NewReplacer(
+		`"apps":[`, `"apps":[{"name":"worker","image":"example/worker:1.0.0","node":"app-node"},`,
+		`"mountPath":"/data"}]`, `"mountPath":"/data"},{"name":"cache","mountPath":"/cache"}]`,
+	).Replace(domainCatalogEntry)
+	s := setupSeam(t, entry)
+	project, session := s.project(), withSession(s.signedIn())
+	review := s.setupReview(project, session)
+	path := "/api/v1/projects/" + project + "/template-setups/6b920ad4-01de-4c52-90f2-2858a1b50c81"
+	const hostname = "workbench.example.test"
+	body := confirmSetupDomain(t, review, "", hostname, nil)
+
+	db, err := sql.Open("sqlite", filepath.Join(s.storeDir, sqlite.FileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	exec := func(statement string) {
+		t.Helper()
+		if _, err := db.ExecContext(t.Context(), statement); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The second Volume is written, but its saved checkpoint is interrupted.
+	exec(`CREATE TRIGGER interrupt_second_volume BEFORE UPDATE ON template_setups
+		WHEN NEW.step = 3 BEGIN SELECT RAISE(ABORT, 'interrupted second Volume checkpoint'); END`)
+	confirmed := s.do(http.MethodPut, path, body, session)
+	if confirmed.status != http.StatusAccepted {
+		t.Fatalf("confirmation = %d %s", confirmed.status, confirmed.body)
+	}
+	accepted := setupAppProgress(t, confirmed, 2)
+	if worker, web := accepted[0], accepted[1]; worker.Key != "worker" || web.Key != "workbench" ||
+		worker.ID != "" || web.ID != "" || worker.DeploymentID != "" || web.DeploymentID != "" ||
+		len(worker.Volumes) != 0 || len(worker.DomainHostnames) != 0 ||
+		!slices.Equal(web.Volumes, []domain.TemplateSetupVolume{{Path: "/data"}, {Path: "/cache"}}) ||
+		!slices.Equal(web.DomainHostnames, []string{hostname}) {
+		t.Fatalf("confirmation exposed unearned resources or lost the plan: %s", confirmed.body)
+	}
+
+	s.waitForLog("interrupted second Volume checkpoint")
+	pending := s.get(path, session)
+	progress := setupAppProgress(t, pending, 2)
+	worker, web := progress[0], progress[1]
+	if field(t, pending, "status") != "pending" || worker.ID == "" || web.ID == "" ||
+		worker.DeploymentID != "" || web.DeploymentID != "" || len(web.Volumes) != 2 ||
+		web.Volumes[0].ID == "" || web.Volumes[1] != (domain.TemplateSetupVolume{Path: "/cache"}) ||
+		!slices.Equal(web.DomainHostnames, []string{hostname}) {
+		t.Fatalf("progress did not reflect the saved checkpoint: %s", pending.body)
+	}
+	webPath := "/api/v1/apps/" + web.ID
+	volumes := decode[[]domain.Volume](t, s.get(webPath+"/volumes", session))
+	cache := slices.IndexFunc(volumes, func(v domain.Volume) bool { return v.Path == "/cache" })
+	if len(volumes) != 2 || cache < 0 || volumes[cache].ID == "" {
+		t.Fatalf("the second Volume was not written: %+v", volumes)
+	}
+	if got := hostnamesIn(t, s.get(webPath, session)); len(got) != 0 {
+		t.Fatalf("Domain attached before the Volume checkpoint committed: %v", got)
+	}
+	if got := s.setDashboardDomain(hostname); got.status != http.StatusConflict {
+		t.Fatalf("planned hostname was not reserved: %d %s", got.status, got.body)
+	}
+	s.setupReview(project, session) // Refresh changes the reviewed Image and first Volume path.
+	if got := s.do(http.MethodPut, path, body, session); got.status != http.StatusAccepted || got.body != pending.body {
+		t.Fatalf("repeated confirmation did not preserve the accepted progress: %d %s", got.status, got.body)
+	}
+	s.stop()
+	exec(`DROP TRIGGER interrupt_second_volume`)
+	s.restartWithReopenedStore()
+
+	complete := s.waitForSetup(path, session, "complete")
+	after := setupAppProgress(t, complete, 2)
+	if after[0].ID != worker.ID || after[1].ID != web.ID ||
+		after[0].NodeID != worker.NodeID || after[1].NodeID != web.NodeID ||
+		!slices.Equal(after[1].Volumes, []domain.TemplateSetupVolume{web.Volumes[0], {Path: "/cache", ID: volumes[cache].ID}}) {
+		t.Fatalf("reopen changed the reviewed workload or Volume identities: %s", complete.body)
+	}
+	if got := hostnamesIn(t, s.get(webPath, session)); !slices.Equal(got, []string{hostname}) {
+		t.Fatalf("reopen attached Domains %v, want only %s", got, hostname)
+	}
+	for i, image := range []string{"example/worker:1.0.0", "example/workbench:1.0.0"} {
+		app := after[i]
+		if app.DeploymentID == "" {
+			t.Fatalf("complete Setup hid the Deployment for %s: %s", app.Key, complete.body)
+		}
+		assertSetupList(t, s.get("/api/v1/apps/"+app.ID+"/deployments", session), app.DeploymentID, image)
 	}
 }
 

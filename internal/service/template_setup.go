@@ -44,53 +44,46 @@ type TemplateSetupRecord struct {
 	Plan            TemplateSetupPlan
 }
 
-// The workload batch commits first, then each App's resources in declaration
-// order, then one admission per App. No Deployment precedes Database readiness.
-const setupWorkloads = 1
-
-func (p TemplateSetupPlan) provisionedStep() int {
-	step := setupWorkloads
-	for _, app := range p.Apps {
-		step += len(app.Volumes) + len(app.Domains)
-	}
-	return step
-}
-
 func (r TemplateSetupRecord) view() domain.TemplateSetup {
 	v := domain.TemplateSetup{
 		ID: r.ID, ProjectID: r.ProjectID, Identity: r.Plan.Identity, TemplateName: r.Plan.TemplateName,
 		Status: r.Status, Blocker: r.Blocker, CreatedAt: r.CreatedAt,
 		Apps: make([]domain.TemplateSetupApp, 0, len(r.Plan.Apps)),
 	}
-	provisioned, step := r.Plan.provisionedStep(), setupWorkloads
 	for _, d := range r.Plan.Databases {
-		db := domain.TemplateSetupDatabase{Key: d.Key, Name: d.Database.Name, NodeID: d.Database.NodeID}
-		if r.Step >= setupWorkloads {
-			db.ID = d.Database.ID
-		}
-		v.Databases = append(v.Databases, db)
+		v.Databases = append(v.Databases, domain.TemplateSetupDatabase{Key: d.Key, Name: d.Database.Name, NodeID: d.Database.NodeID})
 	}
-	for i, a := range r.Plan.Apps {
-		app := domain.TemplateSetupApp{Key: a.Key, Name: a.App.Name, NodeID: a.App.NodeID, Volumes: make([]domain.TemplateSetupVolume, 0, len(a.Volumes))}
-		if r.Step >= setupWorkloads {
-			app.ID = a.App.ID
-		}
-		for _, volume := range a.Volumes {
-			step++
+	for _, a := range r.Plan.Apps {
+		v.Apps = append(v.Apps, domain.TemplateSetupApp{Key: a.Key, Name: a.App.Name, NodeID: a.App.NodeID, Volumes: make([]domain.TemplateSetupVolume, 0, len(a.Volumes))})
+	}
+	for step, work := range r.Plan.checkpoints {
+		saved := r.Step >= step
+		switch work.kind {
+		case setupWorkloadBatch:
+			if saved {
+				for i := range v.Apps {
+					v.Apps[i].ID = r.Plan.Apps[i].App.ID
+				}
+				for i := range v.Databases {
+					v.Databases[i].ID = r.Plan.Databases[i].Database.ID
+				}
+			}
+		case setupVolume:
+			volume := r.Plan.Apps[work.app].Volumes[work.resource]
 			resource := domain.TemplateSetupVolume{Path: volume.Path}
-			if r.Step >= step {
+			if saved {
 				resource.ID = volume.ID
 			}
+			app := &v.Apps[work.app]
 			app.Volumes = append(app.Volumes, resource)
+		case setupDomain:
+			app := &v.Apps[work.app]
+			app.DomainHostnames = append(app.DomainHostnames, r.Plan.Apps[work.app].Domains[work.resource].Hostname)
+		case setupAdmission:
+			if saved {
+				v.Apps[work.app].DeploymentID = r.Plan.Apps[work.app].DeploymentID
+			}
 		}
-		for _, d := range a.Domains {
-			app.DomainHostnames = append(app.DomainHostnames, d.Hostname)
-		}
-		step += len(a.Domains)
-		if r.Step >= provisioned+i+1 {
-			app.DeploymentID = a.DeploymentID
-		}
-		v.Apps = append(v.Apps, app)
 	}
 	return v
 }
@@ -210,7 +203,6 @@ func (s *TemplateSetupService) Confirm(ctx context.Context, project, id string, 
 		})
 	}
 	hostnames := make(map[string]bool)
-	step := setupWorkloads
 	for _, a := range d.apps {
 		override := name
 		if candidate, ok := names[a.app.Name]; ok {
@@ -244,13 +236,16 @@ func (s *TemplateSetupService) Confirm(ctx context.Context, project, id string, 
 		if err != nil {
 			return TemplateSetupConfirmation{}, err
 		}
-		step += len(a.volumes)
-		for i := range domains {
-			step++
-			domains[i].Step = step
-		}
 		plan.Apps = append(plan.Apps, TemplateSetupAppPlan{Key: a.app.Name, App: app, Volumes: a.volumes,
 			DeploymentID: domain.NewID(), Domains: domains, Env: env})
+	}
+	for step, work := range plan.checkpoints {
+		if work.kind == setupAdmission {
+			break
+		}
+		if work.kind == setupDomain {
+			plan.Apps[work.app].Domains[work.resource].Step = step
+		}
 	}
 	var recovery []domain.TemplateSetupRecovery
 	for i, a := range d.apps {

@@ -9,6 +9,62 @@ import (
 
 const unsupportedSetup = "This version cannot set up a Template without an Image App or with unused inputs."
 
+type setupWorkKind uint8
+
+const (
+	setupWorkloadBatch setupWorkKind = iota
+	setupVolume
+	setupDomain
+	setupAdmission
+)
+
+type setupWork struct {
+	kind          setupWorkKind
+	app, resource int // Indexes into Apps and, for a Volume or Domain, that App's resource slice.
+}
+
+const setupWorkloads = 1
+
+// checkpoints yields the durable checkpoint earned by each piece of work.
+// This ordering must also interpret plans written by older Releases.
+func (p TemplateSetupPlan) checkpoints(yield func(int, setupWork) bool) {
+	step := setupWorkloads
+	if !yield(step, setupWork{kind: setupWorkloadBatch}) {
+		return
+	}
+	for i, a := range p.Apps {
+		for j := range a.Volumes {
+			step++
+			if !yield(step, setupWork{kind: setupVolume, app: i, resource: j}) {
+				return
+			}
+		}
+		for j := range a.Domains {
+			step++
+			if !yield(step, setupWork{kind: setupDomain, app: i, resource: j}) {
+				return
+			}
+		}
+	}
+	for i := range p.Apps {
+		step++
+		if !yield(step, setupWork{kind: setupAdmission, app: i}) {
+			return
+		}
+	}
+}
+
+func (p TemplateSetupPlan) provisionedStep() int {
+	var last int
+	for step, work := range p.checkpoints {
+		if work.kind == setupAdmission {
+			break
+		}
+		last = step
+	}
+	return last
+}
+
 // TemplateSetupOffer is also used by confirmation, so the review never offers
 // to apply a declaration the Setup worker cannot fully provision.
 func TemplateSetupOffer(raw json.RawMessage) string {
