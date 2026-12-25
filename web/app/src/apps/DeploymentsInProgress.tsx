@@ -24,7 +24,7 @@ export function DeploymentsInProgress({ deployments }: { deployments: Deployment
     <>
       <section
         aria-label="Deployment in progress"
-        className="flex flex-col gap-3.5 rounded-md border border-progress/30 bg-progress-soft p-4 shadow-card"
+        className="flex flex-col gap-3.5 rounded-md border border-progress/30 bg-progress-soft p-4 shadow-card motion-safe:deployment-banner-arrival"
       >
         <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-2">
           <div className="flex flex-wrap items-baseline gap-x-3">
@@ -49,11 +49,13 @@ export function DeploymentsInProgress({ deployments }: { deployments: Deployment
               className="flex flex-[1_1_130px] items-center gap-2.5"
             >
               <span
+                key={running.id}
                 aria-hidden
                 className={cn(
                   "grid size-6.5 flex-none place-items-center rounded-full border-2 text-meta font-bold",
                   i < current && "border-progress bg-progress text-card",
-                  i === current && "border-progress bg-card text-progress",
+                  i === current &&
+                    "border-progress bg-card text-progress motion-safe:deployment-step-arrival",
                   i > current && "border-progress/30 bg-card text-muted-foreground",
                 )}
               >

@@ -84,6 +84,41 @@
   }
 }
 
+@utility deployment-banner-arrival {
+  animation: deployment-banner-arrival 360ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes deployment-banner-arrival {
+  from {
+    border-color: color-mix(in oklab, var(--progress) 85%, transparent);
+  }
+}
+
+@utility deployment-step-arrival {
+  position: relative;
+
+  &::after {
+    content: "";
+    position: absolute;
+    inset: -2px;
+    pointer-events: none;
+    border: 1px solid currentColor;
+    border-radius: inherit;
+    animation: deployment-step-arrival 360ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+}
+
+@keyframes deployment-step-arrival {
+  from {
+    opacity: 0.75;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(1.5);
+  }
+}
+
 :root {
   color-scheme: dark;
   --radius: 10px;
