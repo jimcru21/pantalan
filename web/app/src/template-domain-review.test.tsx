@@ -81,11 +81,12 @@ test("DNS replacement requires an explicit answer and does not survive a hostnam
   );
   const hostname = await screen.findByRole("textbox", { name: "Public hostname" });
   const setup = screen.getByRole("button", { name: "Confirm Setup" });
+  await screen.findByRole("combobox", { name: "Public hostname: Cloudflare zone" });
   const filled = await agent.act({
-    steps: [{ ref: "Public hostname", action: "setValue", args: ["shop.example.com"] }],
+    steps: [{ ref: "Public hostname", action: "setValue", args: ["shop"] }],
   });
   expect(filled.ok, filled.error?.message).toBe(true);
-  expect(hostname).toHaveValue("shop.example.com");
+  expect(hostname).toHaveValue("shop");
   expect(await screen.findByRole("combobox", { name: "DNS for web" })).toHaveTextContent(
     "Managed in Cloudflare",
   );
@@ -98,6 +99,7 @@ test("DNS replacement requires an explicit answer and does not survive a hostnam
   const replace = { steps: [{ ref: "Replace it", action: "press" }] };
   expect((await agent.act(replace)).ok).toBe(false);
   expect(sent).toHaveLength(1);
+  expect(sent[0]?.inputs["public-hostname"]).toBe("shop.example.com");
   expect(sent[0]?.domain_options?.["public-hostname"]?.replace_dns_record).toBeUndefined();
   if (!screen.queryByRole("dialog", { name: /replace the dns record/i })) await user.click(setup);
   conflict = await screen.findByRole("dialog", { name: /replace the dns record/i });
@@ -114,7 +116,7 @@ test("DNS replacement requires an explicit answer and does not survive a hostnam
     "changed-record-set",
   );
   await user.clear(hostname);
-  await user.type(hostname, "other.example.com");
+  await user.type(hostname, "other");
   await user.click(setup);
   await screen.findByRole("dialog", { name: /other\.example\.com/i });
   expect(sent.at(-1)?.inputs["public-hostname"]).toBe("other.example.com");

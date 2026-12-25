@@ -1,4 +1,4 @@
-import { useCallback, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useRef, useState, type FormEvent } from "react";
 import { useLocation } from "react-router";
 import { ArrowRight, Box, ChevronDown, ExternalLink, Globe, Trash2 } from "lucide-react";
 import {
@@ -28,7 +28,7 @@ import { ApiError } from "@/api/client";
 import { useCloudflareConnection } from "@/api/cloudflare";
 import { CopyButton } from "@/components/copy-button";
 import { CertificateBadge, DNSRecordBadge } from "@/components/domain-badges";
-import { Pick } from "@/components/pick";
+import { HostnameField } from "@/components/hostname-field";
 import { Dialog } from "@/components/dialog";
 import {
   certificateAuthorities,
@@ -44,7 +44,6 @@ import {
   focusFieldOf,
   FormAlert,
   inputClass,
-  type FieldControl,
 } from "@/components/form";
 import { zoneOf } from "@/dns/zone";
 import { explainCertificateError } from "@/lib/explain";
@@ -282,6 +281,12 @@ export function DomainsPanel({ app, port }: { app: App; port?: number }) {
             onChange={setHostname}
             error={byField.hostname}
             inputClassName="h-10"
+            zoneHint={(zone) => (
+              <>
+                Pantalan keeps its DNS <span className="font-mono">A</span> record in the Cloudflare
+                zone <span className="font-mono">{zone}</span>.
+              </>
+            )}
             hint={
               zone ? (
                 <>
@@ -373,109 +378,6 @@ export function DomainsPanel({ app, port }: { app: App; port?: number }) {
         }
       />
     </Panel>
-  );
-}
-
-// The zone picker's option for a hostname in no zone the Cloudflare Connection sees.
-const anotherDomain = "Another domain";
-
-function zoneHostname(prefix: string, zone: string) {
-  if (!prefix) return "";
-  return prefix === "@" ? zone : `${prefix}.${zone}`;
-}
-
-/**
- * The hostname of a Domain to add. When the Cloudflare Connection sees
- * zones, it takes a subdomain or @ for the zone itself, so Pantalan keeps
- * its DNS record; "Another domain" takes a whole
- * hostname, whose DNS record is set by hand. hint is for that one.
- */
-function HostnameField({
-  label = "Hostname",
-  hostname,
-  onChange,
-  error,
-  hint,
-  inputClassName,
-}: {
-  label?: string;
-  hostname: string;
-  onChange: (hostname: string) => void;
-  error?: string;
-  hint: ReactNode;
-  inputClassName?: string;
-}) {
-  const zones = (useCloudflareConnection().data?.connection?.zones ?? []).map((z) => z.name);
-  const zoneId = useId();
-  // Unset until the Admin picks one: the first zone; "" is another domain.
-  const [picked, setPicked] = useState<string>();
-  const zone = picked ?? zones[0] ?? "";
-  const suffix = `.${zone}`;
-  let prefix = "";
-  if (hostname === zone) prefix = "@";
-  else if (hostname.endsWith(suffix)) prefix = hostname.slice(0, -suffix.length);
-  const input = cn(inputClass, inputClassName, "border-dashed bg-transparent px-4 font-mono");
-  const plain = (c: FieldControl, placeholder: string) => (
-    <input
-      {...c}
-      name="hostname"
-      value={zone ? prefix : hostname}
-      onChange={(e) => onChange(zone ? zoneHostname(e.target.value, zone) : e.target.value)}
-      placeholder={placeholder}
-      autoComplete="off"
-      autoCapitalize="none"
-      spellCheck={false}
-      className={input}
-    />
-  );
-  return (
-    <Field
-      label={label}
-      error={error}
-      hint={
-        zone ? (
-          <>
-            Enter <span className="font-mono">@</span> for the zone itself, or a subdomain like{" "}
-            <span className="font-mono">www</span>. Pantalan keeps its DNS{" "}
-            <span className="font-mono">A</span> record in the Cloudflare zone{" "}
-            <span className="font-mono">{zone}</span>.
-          </>
-        ) : (
-          hint
-        )
-      }
-    >
-      {(c) =>
-        zones.length === 0 ? (
-          plain(c, "shop.example.com")
-        ) : (
-          <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,min(55%,14rem))] items-center gap-1.5">
-            {plain(c, zone ? "shop" : "shop.example.com")}
-            <span aria-hidden className="font-mono text-muted-foreground">
-              {zone && prefix !== "@" && "."}
-            </span>
-            <div>
-              <label htmlFor={zoneId} className="sr-only">
-                Cloudflare zone
-              </label>
-              <Pick
-                control={{ id: zoneId }}
-                name="zone"
-                value={zone || anotherDomain}
-                options={[...zones, anotherDomain]}
-                listLabel="Cloudflare zones"
-                className={cn(inputClassName, "font-mono")}
-                onPick={(z) => {
-                  const next = z === anotherDomain ? "" : z;
-                  setPicked(next);
-                  if (next) onChange(zone ? zoneHostname(prefix, next) : "");
-                }}
-              />
-            </div>
-          </div>
-        )
-      }
-    </Field>
   );
 }
 

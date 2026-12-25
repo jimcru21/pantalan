@@ -34,6 +34,7 @@ import {
 } from "@/api/template-setups";
 import { ConfirmDNSReplacement } from "@/components/domain-options";
 import { errorsFor, Field, focusFieldOf, FormAlert, inputClass } from "@/components/form";
+import { HostnameField } from "@/components/hostname-field";
 import { Loading, Spinner } from "@/components/spinner";
 import { Button } from "@/components/ui/button";
 import {
@@ -286,9 +287,10 @@ function TemplateReviewDraft({
     const error = byField[errorField];
     const domain = domains.find(({ hostname }) => hostname === input.name);
     return (
-      <div key={input.name} className="grid gap-3">
+      <div key={input.name} className="grid min-w-0 gap-3">
         <ReviewInput
           input={input}
+          isDomain={!!domain}
           name={errorField}
           value={values[input.name] ?? ""}
           required={input.required || !!(input.requiredWith && values[input.requiredWith])}
@@ -613,6 +615,7 @@ function TemplateReviewDraft({
 
 function ReviewInput({
   input,
+  isDomain,
   name,
   value,
   required,
@@ -622,6 +625,7 @@ function ReviewInput({
   onChange,
 }: {
   input: TemplateReviewInput;
+  isDomain: boolean;
   name: string;
   value: string;
   required: boolean;
@@ -646,8 +650,25 @@ function ReviewInput({
     : required
       ? "Required"
       : undefined;
+  const label = inputLabel(input.name);
+  if (isDomain) {
+    return (
+      <HostnameField
+        name={name}
+        label={label}
+        zoneLabel={`${label}: Cloudflare zone`}
+        inputClassName="text-code"
+        hostname={value}
+        required={required}
+        disabled={disabled}
+        error={error}
+        hint={hint}
+        onChange={onChange}
+      />
+    );
+  }
   return (
-    <Field label={inputLabel(input.name)} hint={hint} error={error}>
+    <Field label={label} hint={hint} error={error}>
       {(control) =>
         items ? (
           <Select

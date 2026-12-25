@@ -3,9 +3,8 @@ import { inputClass, type FieldControl } from "@/components/form";
 import { cn } from "@/lib/utils";
 
 /**
- * A searchable, pick-only combobox: typing filters the options, an exact
- * match or a chosen option picks it, and leaving it shows the picked value
- * again. The list is a popover anchored to the input, not a native
+ * A searchable, pick-only combobox: typing filters the options, and leaving
+ * it shows the picked value again. The list is a popover anchored to the input, not a native
  * <datalist>, whose popup the browser misplaces over a modal <dialog> and
  * can't style; in the top layer, no scrolling Panel or dialog clips it.
  */
@@ -17,6 +16,8 @@ export function Pick({
   onPick,
   listLabel,
   className,
+  disabled,
+  pickOnExactMatch = true,
 }: {
   control: FieldControl;
   name: string;
@@ -26,6 +27,8 @@ export function Pick({
   /** The accessible name of its list of options, such as "Branches". */
   listLabel: string;
   className?: string;
+  disabled?: boolean;
+  pickOnExactMatch?: boolean;
 }) {
   const listId = useId();
   const list = useRef<HTMLUListElement>(null);
@@ -33,7 +36,7 @@ export function Pick({
   const [shown, setShown] = useState(value);
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(-1);
-  const listed = open && options.length > 0;
+  const listed = open && !disabled && options.length > 0;
   // Optional: jsdom has no Popover API.
   useEffect(() => {
     list.current?.togglePopover?.(listed);
@@ -52,6 +55,7 @@ export function Pick({
   const choose = (o: string) => {
     setQuery(o);
     setOpen(false);
+    setActive(-1);
     onPick(o);
   };
   const move = (by: number) => {
@@ -66,11 +70,12 @@ export function Pick({
       <input
         {...control}
         name={name}
+        disabled={disabled}
         role="combobox"
         aria-autocomplete="list"
-        aria-expanded={open}
+        aria-expanded={listed}
         aria-controls={listId}
-        aria-activedescendant={open && active >= 0 ? `${listId}-${active}` : undefined}
+        aria-activedescendant={listed && active >= 0 ? `${listId}-${active}` : undefined}
         className={cn(inputClass, className)}
         style={{ anchorName: anchor }}
         autoComplete="off"
@@ -83,15 +88,23 @@ export function Pick({
           setQuery(e.target.value);
           setOpen(true);
           setActive(-1);
-          const hit = options.find((o) => o.toLowerCase() === e.target.value.trim().toLowerCase());
-          if (hit !== undefined) onPick(hit);
+          if (pickOnExactMatch) {
+            const text = e.target.value.trim().toLowerCase();
+            const hit = options.find((o) => o.toLowerCase() === text);
+            if (hit !== undefined) onPick(hit);
+          }
         }}
         onKeyDown={(e) => {
           if (e.key === "ArrowDown") move(1);
           else if (e.key === "ArrowUp") move(-1);
-          else if (e.key === "Enter" && open && matches[active] !== undefined)
-            choose(matches[active]);
-          else if (e.key === "Escape" && open) setOpen(false);
+          else if (e.key === "Enter" && open) {
+            const option =
+              matches[active] ??
+              (!pickOnExactMatch && typed
+                ? matches.find((o) => o.toLowerCase() === typed)
+                : undefined);
+            if (option !== undefined) choose(option);
+          } else if (e.key === "Escape" && open) setOpen(false);
           else return;
           // Keeps Enter from submitting the form and Escape from closing the dialog.
           e.preventDefault();

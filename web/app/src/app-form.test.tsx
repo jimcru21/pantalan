@@ -1508,7 +1508,8 @@ describe("the Settings tab's panels", () => {
     await user.click(overview);
     dialog = within(await screen.findByRole("dialog", { name: "Leave App Settings?" }));
     await user.click(dialog.getByRole("button", { name: "Discard and leave" }));
-    await vi.waitFor(() => expect(location.pathname).toBe("/apps/app7"));
+    await vi.waitFor(() => expect(overview).toHaveAttribute("aria-current", "page"));
+    expect(location.pathname).toBe("/apps/app7");
     await user.click(
       within(screen.getByRole("navigation", { name: "App" })).getByRole("link", {
         name: "Settings",

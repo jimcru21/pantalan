@@ -1,3 +1,4 @@
+import { focusManager } from "@tanstack/react-query";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type {
@@ -95,22 +96,27 @@ describe("an App's Domains tab", () => {
     } satisfies AddDomainRequest);
   });
 
-  it("shows a refused hostname's error beside it, keeping what was typed", async () => {
+  it("returns focus to the hostname after a delayed rejection, keeping what was typed", async () => {
+    const rejected = Promise.withResolvers<Response>();
     const { user } = renderApp("/apps/app7/domains", {
       api: {
         ...appPageApi(app),
-        "POST /api/v1/apps/app7/domains": () =>
-          json<ErrorResponse>(
-            { error: "domain blog.example.com is used by app blog", field: "hostname" },
-            { status: 409 },
-          ),
+        "POST /api/v1/apps/app7/domains": () => rejected.promise,
       },
     });
     const p = within(await screen.findByRole("region", { name: "Domains" }));
     const hostname = p.getByLabelText("Hostname");
+    const add = p.getByRole("button", { name: "Add Domain" });
 
     await user.type(hostname, "blog.example.com");
-    await user.click(p.getByRole("button", { name: "Add Domain" }));
+    await user.click(add);
+    await waitFor(() => expect(add).toBeDisabled());
+    rejected.resolve(
+      json<ErrorResponse>(
+        { error: "domain blog.example.com is used by app blog", field: "hostname" },
+        { status: 409 },
+      ),
+    );
 
     expect(await p.findByText("domain blog.example.com is used by app blog")).toBeVisible();
     expect(hostname).toHaveAttribute("aria-invalid", "true");
@@ -478,6 +484,53 @@ describe("a Domain's DNS record", () => {
       hostname: "blog.example.com",
       certificate_authority: "letsencrypt",
     } satisfies AddDomainRequest);
+  });
+
+  it("keeps the hostname typed while Zones were unavailable when they return", async () => {
+    let names = ["example.com", "example.net"];
+    const { user, calls } = renderApp("/apps/app7/domains", {
+      api: {
+        ...appPageApi(app),
+        "GET /api/v1/cloudflare-connection": () =>
+          json<CloudflareConnection>({
+            connection: {
+              account_id: "acc1",
+              account_name: "Alice's Account",
+              zones: names.map((name) => ({ id: name, name })),
+              missing_permissions: [],
+            },
+            domains: [],
+          }),
+        "POST /api/v1/apps/app7/domains": () => json<App>(app, { status: 201 }),
+      },
+    });
+    const p = within(await screen.findByRole("region", { name: "Domains" }));
+    const zone = { name: "Cloudflare zone" };
+    const picker = await p.findByRole("combobox", zone);
+    const hostname = p.getByRole("textbox", { name: "Hostname" });
+    await user.click(picker);
+    await user.click(p.getByRole("option", { name: "example.net" }));
+    await user.type(hostname, "blog");
+
+    function refresh(next: string[]) {
+      names = next;
+      act(() => focusManager.setFocused(true));
+      act(() => focusManager.setFocused(undefined));
+    }
+    refresh([]);
+    await waitFor(() => expect(p.queryByRole("combobox", zone)).not.toBeInTheDocument());
+    expect(hostname).toHaveValue("blog.example.net");
+    await user.clear(hostname);
+    await user.type(hostname, "vault.example.com");
+
+    refresh(["example.com", "example.net"]);
+    expect(await p.findByRole("combobox", zone)).toHaveValue("Another domain");
+    expect(hostname).toHaveValue("vault.example.com");
+    await user.click(p.getByRole("button", { name: "Add Domain" }));
+    await waitFor(() => expect(calls.some((c) => c.method === "POST")).toBe(true));
+    expect(await calls.find((c) => c.method === "POST")?.request.json()).toMatchObject({
+      hostname: "vault.example.com",
+    });
   });
 
   it("adds www as a serving Domain and @ as a redirect to it in the same zone", async () => {
