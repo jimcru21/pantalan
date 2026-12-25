@@ -7,7 +7,15 @@ import { Loading } from "@/components/spinner";
 import { Button } from "@/components/ui/button";
 import { CatalogBrowser } from "@/projects/CatalogBrowser";
 
-export function CatalogDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function CatalogDialog({
+  projectId,
+  open,
+  onClose,
+}: {
+  projectId: string;
+  open: boolean;
+  onClose: () => void;
+}) {
   const cached = useCatalog(open);
   const refresh = useRefreshCatalog();
   const { mutate, isRefreshing } = refresh;
@@ -69,7 +77,7 @@ export function CatalogDialog({ open, onClose }: { open: boolean; onClose: () =>
           </div>
           <div className="overflow-y-auto wrap-anywhere">
             {templateList ? (
-              <CatalogBrowser templates={templateList} />
+              <CatalogBrowser projectId={projectId} templates={templateList} />
             ) : error && !cached.isFetching && !isRefreshing ? (
               <div className="grid justify-items-start gap-3">
                 <FormAlert>Catalog unavailable: {errorDetail}</FormAlert>

@@ -172,6 +172,7 @@ type seamConfig struct {
 	sshStatus        service.SSHSignIn
 	buildLimit       time.Duration // how long a Deployment may build; 0 is an hour
 	privateSocket    func(*service.PrivateApps) error
+	privateRelays    func(node, project string, desired []service.PrivateRelay)
 	// registry is the Build Node's registry's address on its loopback,
 	// relayed on registryRelay, an address on Pantalan's Node's.
 	registry, registryRelay string
@@ -365,18 +366,25 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 		BuildLimit:    cfg.buildLimit,
 		HashAfter:     s.hashWait.After,
 	}
-	var syncPrivateRelays func(context.Context, string, []service.PrivateRelay) error
-	if cfg.privateSocket != nil {
-		syncPrivateRelays = func(context.Context, string, []service.PrivateRelay) error { return nil }
-		s.edges.PrivateRelays, s.edges.PrivateSocket = syncPrivateRelays, cfg.privateSocket
+	privateRelaysOn := func(node string) func(context.Context, string, []service.PrivateRelay) error {
+		if cfg.privateSocket == nil {
+			return nil
+		}
+		return func(_ context.Context, project string, desired []service.PrivateRelay) error {
+			if cfg.privateRelays != nil {
+				cfg.privateRelays(node, project, desired)
+			}
+			return nil
+		}
 	}
+	s.edges.PrivateRelays, s.edges.PrivateSocket = privateRelaysOn(domain.FirstNodeID), cfg.privateSocket
 	s.edges.AppNodeSockets = shortDir(t)
 	s.edges.AppNodeDocker = func(id, socket string) pantalan.AppNodeDocker {
 		r := s.appNode(id)
 		r.mu.Lock()
 		r.via = socket
 		r.mu.Unlock()
-		return pantalan.AppNodeDocker{Runtime: r, Containers: r, Usage: nodeinfo.UsageReader{Docker: s.appNodeDocker(id)}, Events: s.appNodeEventsOf(id), PrivateRelays: syncPrivateRelays}
+		return pantalan.AppNodeDocker{Runtime: r, Containers: r, Usage: nodeinfo.UsageReader{Docker: s.appNodeDocker(id)}, Events: s.appNodeEventsOf(id), PrivateRelays: privateRelaysOn(id)}
 	}
 	if cfg.proxy {
 		s.proxy = proxy.New(slog.New(slog.DiscardHandler), func(string) bool { return false })

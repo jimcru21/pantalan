@@ -1043,6 +1043,7 @@ export interface NewProject {
 export interface ErrorResponse {
   error: string;
   field?: string;
+  dns_conflict_token?: string;
 }
 
 //////////
@@ -1150,6 +1151,83 @@ export const NodeSetupFailed: StreamEnd = "failed";
  * keeps no more than this of any log on screen.
  */
 export const LogReplay = 256 << 10;
+
+//////////
+// source: template_review.go
+
+/**
+ * TemplateReview is a read-only projection of an accepted Template in an existing Project.
+ */
+export interface TemplateReview {
+  identity: any /* domain.TemplateReviewIdentity */;
+  project: any /* domain.Project */;
+  declaration: TemplateReviewDeclaration;
+  app_nodes: TemplateReviewNode[];
+  setup_blocker?: string;
+}
+export interface TemplateReviewDeclaration {
+  name: string;
+  inputs: TemplateReviewInput[];
+  apps: TemplateReviewApp[];
+  databases?: TemplateReviewDatabase[];
+}
+export interface TemplateReviewInput {
+  name: string;
+  type: string;
+  required: boolean;
+  group?: string;
+  requiredWith?: string;
+  default?: string | number | boolean;
+  choices?: string[];
+}
+export interface TemplateReviewApp {
+  name: string;
+  displayName?: string;
+  node: string;
+  image: string;
+  volumes?: TemplateReviewVolume[];
+  domains?: TemplateReviewDomain[];
+}
+export interface TemplateReviewVolume {
+  name: string;
+  mountPath: string;
+}
+export interface TemplateReviewDomain {
+  name: string;
+  scheme: string;
+  hostname: string;
+}
+export interface TemplateReviewDatabase {
+  name: string;
+  node: string;
+  engine: string;
+  version: string;
+  username?: string;
+  databaseName?: string;
+  persistence?: boolean;
+}
+export interface TemplateReviewNode {
+  id: string;
+  name: string;
+}
+export interface InternalNamePreviewRequest {
+  name: string;
+}
+export interface InternalNamePreview {
+  internal_name: string;
+}
+
+//////////
+// source: template_setup.go
+
+export interface ConfirmTemplateSetupRequest {
+  identity: any /* domain.TemplateReviewIdentity */;
+  name?: string; // Single App without a declared name input.
+  names?: { [key: string]: string}; // Overrides keyed by declared App name.
+  inputs: { [key: string]: string};
+  domain_options?: { [key: string]: domain.TemplateDomainOptions };
+  extra_env?: { [key: string]: domain.TemplateEnvEntry[] };
+}
 
 //////////
 // source: upgrade.go

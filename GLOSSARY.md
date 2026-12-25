@@ -73,7 +73,10 @@ _Avoid_: Firewall, Dashboard login protection
 ### Apps
 
 **Template**:
-A declarative blueprint for ordinary Pantalan resources. It is not a live installation and does not own the resources created from it.
+A blueprint for creating the Pantalan resources its **Apps** need and starting their first **Deployments**. It is not a live installation and does not own the resources created from it.
+
+**Template Setup**:
+A resumable attempt to create the resources declared by one **Template** in a **Project** and queue its **Apps**' first **Deployments**. Each **Deployment** has its own outcome and can be retried independently.
 
 **Catalog**:
 The collection of available **Templates** and their descriptions, icons and guides.

@@ -1,0 +1,289 @@
+{
+  "schemaVersion": 1,
+  "templates": [
+    {
+      "definition": {
+        "schemaVersion": 1,
+        "slug": "vaultwarden",
+        "revision": 2,
+        "applicationVersion": "1.38.0",
+        "name": "Vaultwarden",
+        "category": "Security",
+        "description": "A self-hosted password manager compatible with Bitwarden clients.",
+        "icon": {
+          "file": "icon.svg",
+          "license": "MIT",
+          "attribution": "Pantalan Templates contributors"
+        },
+        "guide": "guide.md",
+        "upstream": {
+          "repository": "https://github.com/dani-garcia/vaultwarden",
+          "documentation": "https://github.com/dani-garcia/vaultwarden/wiki"
+        },
+        "inputs": [
+          {
+            "name": "project",
+            "type": "project",
+            "required": true
+          },
+          {
+            "name": "app-node",
+            "type": "app-node",
+            "required": true
+          },
+          {
+            "name": "app-name",
+            "type": "string",
+            "required": true,
+            "default": "Vaultwarden"
+          },
+          {
+            "name": "hostname",
+            "type": "hostname",
+            "required": true
+          },
+          {
+            "name": "smtp-host",
+            "type": "hostname",
+            "required": true,
+            "group": "advanced"
+          },
+          {
+            "name": "smtp-from",
+            "type": "email",
+            "required": true,
+            "group": "advanced"
+          },
+          {
+            "name": "smtp-security",
+            "type": "enum",
+            "required": true,
+            "group": "advanced",
+            "choices": ["starttls", "force_tls"],
+            "default": "starttls"
+          },
+          {
+            "name": "smtp-port",
+            "type": "port",
+            "required": true,
+            "group": "advanced",
+            "default": 587
+          },
+          {
+            "name": "smtp-username",
+            "type": "string",
+            "required": false,
+            "group": "advanced",
+            "requiredWith": "smtp-password"
+          },
+          {
+            "name": "smtp-password",
+            "type": "secret",
+            "required": false,
+            "group": "advanced",
+            "requiredWith": "smtp-username"
+          }
+        ],
+        "project": "project",
+        "apps": [
+          {
+            "name": "vaultwarden",
+            "displayName": "app-name",
+            "node": "app-node",
+            "image": "vaultwarden/server:1.38.0@sha256:56a42f2a8c00a9cdc4ba9e4bcbbe752799d2fa602544b380aa487ca1013ff950",
+            "httpPort": 80,
+            "storage": "sqlite",
+            "volumes": [
+              {
+                "name": "vault-data",
+                "mountPath": "/data"
+              }
+            ],
+            "domains": [
+              {
+                "name": "public",
+                "scheme": "https",
+                "hostname": "hostname"
+              }
+            ],
+            "readiness": {
+              "path": "/alive"
+            },
+            "settings": [
+              {
+                "name": "DOMAIN",
+                "source": "domain-https-origin",
+                "domain": "public"
+              },
+              {
+                "name": "SIGNUPS_ALLOWED",
+                "source": "fixed",
+                "value": false
+              },
+              {
+                "name": "ADMIN_TOKEN",
+                "source": "local-random-argon2id-phc",
+                "generation": {
+                  "randomBytes": 32,
+                  "display": "once"
+                }
+              },
+              {
+                "name": "SMTP_HOST",
+                "source": "input",
+                "input": "smtp-host"
+              },
+              {
+                "name": "SMTP_FROM",
+                "source": "input",
+                "input": "smtp-from"
+              },
+              {
+                "name": "SMTP_SECURITY",
+                "source": "input",
+                "input": "smtp-security"
+              },
+              {
+                "name": "SMTP_PORT",
+                "source": "input",
+                "input": "smtp-port"
+              },
+              {
+                "name": "SMTP_USERNAME",
+                "source": "input",
+                "input": "smtp-username"
+              },
+              {
+                "name": "SMTP_PASSWORD",
+                "source": "input",
+                "input": "smtp-password"
+              }
+            ]
+          }
+        ]
+      },
+      "iconSvg": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 64 64\">\n  <title>Vaultwarden: a lock inside a shield</title>\n  <path fill=\"#204a87\" d=\"M32 3 57 13v17c0 14-10 24-25 31C17 54 7 44 7 30V13z\"/>\n  <path fill=\"none\" stroke=\"#fff\" stroke-width=\"4\" d=\"M25 29v-5a7 7 0 0 1 14 0v5\"/>\n  <rect x=\"20\" y=\"28\" width=\"24\" height=\"18\" rx=\"3\" fill=\"#fff\"/>\n  <circle cx=\"32\" cy=\"36\" r=\"3\" fill=\"#204a87\"/>\n</svg>\n",
+      "guideMarkdown": "# Getting started\n\nRead the upstream Vaultwarden documentation before deploying."
+    },
+    {
+      "definition": {
+        "schemaVersion": 1,
+        "slug": "workbench",
+        "revision": 1,
+        "applicationVersion": "1.0.0",
+        "name": "Workbench",
+        "category": "Development",
+        "description": "A test App with persistent storage.",
+        "icon": { "file": "icon.svg", "license": "MIT", "attribution": "Pantalan" },
+        "guide": "guide.md",
+        "upstream": {
+          "repository": "https://example.test/workbench",
+          "documentation": "https://example.test/workbench/docs"
+        },
+        "project": "project",
+        "inputs": [
+          { "name": "project", "type": "project", "required": true },
+          { "name": "app-node", "type": "app-node", "required": true },
+          { "name": "public-hostname", "type": "hostname", "required": true }
+        ],
+        "apps": [
+          {
+            "name": "workbench",
+            "image": "localhost:1/pantalan/workbench:1.0.0",
+            "node": "app-node",
+            "httpPort": 8080,
+            "domains": [{ "name": "web", "hostname": "public-hostname", "scheme": "https" }],
+            "readiness": { "path": "/health/ready" },
+            "volumes": [{ "name": "data", "mountPath": "/data" }]
+          }
+        ]
+      },
+      "iconSvg": "<svg xmlns=\"http://www.w3.org/2000/svg\"><path d=\"M0 0h3v3z\"/></svg>",
+      "guideMarkdown": "# Workbench guide\n\nWorkbench saves data in /data."
+    },
+    {
+      "definition": {
+        "schemaVersion": 1,
+        "slug": "build-room",
+        "revision": 1,
+        "applicationVersion": "1.0.0",
+        "name": "Build Room",
+        "category": "Development",
+        "description": "A build cache and its worker.",
+        "icon": { "file": "icon.svg", "license": "MIT", "attribution": "Pantalan" },
+        "guide": "guide.md",
+        "upstream": {
+          "repository": "https://example.test/build-room",
+          "documentation": "https://example.test/build-room/docs"
+        },
+        "project": "project",
+        "inputs": [
+          { "name": "project", "type": "project", "required": true },
+          { "name": "cache-node", "type": "app-node", "required": true },
+          { "name": "worker-node", "type": "app-node", "required": true }
+        ],
+        "apps": [
+          {
+            "name": "cache",
+            "image": "localhost:1/pantalan/cache:1.0.0",
+            "node": "cache-node",
+            "volumes": [{ "name": "data", "mountPath": "/data" }]
+          },
+          {
+            "name": "worker",
+            "image": "localhost:1/pantalan/worker:1.0.0",
+            "node": "worker-node"
+          }
+        ]
+      },
+      "iconSvg": "<svg xmlns=\"http://www.w3.org/2000/svg\"><path d=\"M0 0h3v3z\"/></svg>",
+      "guideMarkdown": "# Build Room guide"
+    },
+    {
+      "definition": {
+        "schemaVersion": 1,
+        "slug": "database-room",
+        "revision": 1,
+        "applicationVersion": "1.0.0",
+        "name": "Database Room",
+        "category": "Development",
+        "description": "A worker with a private PostgreSQL Database.",
+        "icon": { "file": "icon.svg", "license": "MIT", "attribution": "Pantalan" },
+        "guide": "guide.md",
+        "upstream": {
+          "repository": "https://example.test/database-room",
+          "documentation": "https://example.test/database-room/docs"
+        },
+        "project": "project",
+        "inputs": [
+          { "name": "project", "type": "project", "required": true },
+          { "name": "app-node", "type": "app-node", "required": true },
+          { "name": "database-node", "type": "app-node", "required": true },
+          { "name": "database-password", "type": "secret", "required": true },
+          { "name": "database-url", "type": "secret", "required": true }
+        ],
+        "apps": [
+          {
+            "name": "db-worker",
+            "image": "localhost:1/pantalan/db-worker:1.0.0",
+            "node": "app-node",
+            "settings": [{ "name": "DATABASE_URL", "source": "input", "input": "database-url" }]
+          }
+        ],
+        "databases": [
+          {
+            "name": "queue",
+            "engine": "postgresql",
+            "version": "17",
+            "node": "database-node",
+            "passwordInput": "database-password",
+            "username": "worker",
+            "databaseName": "jobs"
+          }
+        ]
+      },
+      "iconSvg": "<svg xmlns=\"http://www.w3.org/2000/svg\"><path d=\"M0 0h3v3z\"/></svg>",
+      "guideMarkdown": "# Database Room guide"
+    }
+  ]
+}

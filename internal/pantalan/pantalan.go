@@ -38,6 +38,7 @@ type Store interface {
 	service.UsageRepository
 	service.UpgradeSettings
 	service.CatalogStore
+	service.TemplateSetupStore
 	service.DashboardDomainSettings
 	service.CloudflareConnections
 	service.BackupDestinations
@@ -444,6 +445,8 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	})
 	r.spawn(func() { sshBans.Run(ctx, log) })
 	r.spawn(func() { serving.RunAppBans(ctx) })
+	catalog := service.NewCatalogService(store, e.CatalogReleases)
+	templateSetups := service.NewTemplateSetupService(store, catalog, r.Apps, databases, deployer, log)
 	deps := httpapi.Deps{
 		Apps:         r.Apps,
 		Projects:     service.NewProjectService(store, store, store, appNodes, adminTools),
@@ -484,7 +487,8 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		AdminTools:      adminTools,
 		AdminToolsPort:  e.AdminToolsPort,
 		Upgrades:        upgrades,
-		Catalog:         service.NewCatalogService(store, e.CatalogReleases),
+		Catalog:         catalog,
+		TemplateSetups:  templateSetups,
 		DashboardDomain: dashboardDomain,
 		Log:             log,
 	}
@@ -506,6 +510,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		func() { e.Sampler.Run(ctx, e.SampleTicks) },
 		func() { e.Events.Run(ctx, e.EventsBackoff) },
 		func() { e.Queue.Run(ctx, e.Workers, deployer.Run, log) },
+		func() { templateSetups.Run(ctx) },
 		func() { <-ctx.Done(); nodeSetup.Wait() },
 	} {
 		r.workers.Go(run)

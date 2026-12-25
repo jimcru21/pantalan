@@ -316,7 +316,7 @@ func TestAddedNodeSSHRecoveryWhileDisconnected(t *testing.T) {
 			timeout 15 sh -c 'until curl -ksf -o /dev/null https://127.0.0.1:8443/healthz; do sleep .1; done'`)
 		sh(t, n, "systemctl start pantalan-agent.service")
 		api.waitState(domain.SSHAvailable)
-		api.waitForRevert(pending.ID)
+		api.waitForRevert(n, pending.ID)
 		login(true)
 
 		pending = api.apply("disable")
@@ -332,7 +332,7 @@ func TestAddedNodeSSHRecoveryWhileDisconnected(t *testing.T) {
 		waitForSSH(t, "expiry retries a failed rollback", func() bool {
 			return freshLogin(n, 22, "root", signer) == nil
 		})
-		api.waitForRevert(pending.ID)
+		api.waitForRevert(n, pending.ID)
 
 		pending = api.apply("disable")
 		login(false)
@@ -373,7 +373,7 @@ func TestAddedNodeSSHRecoveryWhileDisconnected(t *testing.T) {
 		})
 		sh(t, n, "systemctl start pantalan-agent.service")
 		api.waitState(domain.SSHAvailable)
-		api.waitForRevert(pending.ID)
+		api.waitForRevert(n, pending.ID)
 
 		api.apply("disable")
 		login(false)
@@ -574,13 +574,15 @@ func (a sshRequests) waitState(state domain.SSHState) {
 	waitForSSH(a.t, "SSH status "+string(state), func() bool { return a.read().State == state })
 }
 
-func (a sshRequests) waitForRevert(id string) {
+func (a sshRequests) waitForRevert(n Node, id string) {
 	a.t.Helper()
 	// A fresh login can succeed before recovery saves the final state.
 	waitForSSH(a.t, "SSH change "+id+" to revert", func() bool {
 		change := a.read().Change
 		return change != nil && change.ID == id && change.State == domain.SSHChangeReverted
 	})
+	// Recovery publishes the reverted state before releasing the change lock.
+	sh(a.t, n, "flock -w 15 /var/lib/pantalan-ssh/lock true")
 }
 
 func waitForSSH(t *testing.T, what string, ok func() bool) {

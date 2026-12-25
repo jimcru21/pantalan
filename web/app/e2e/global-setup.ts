@@ -4,18 +4,31 @@
 // (server.ts). PANTALAN_BIN overrides the binary (default: make build's
 // bin/pantalan).
 import { execFile, spawn } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { request } from "@playwright/test";
 import { serverEnv } from "./server";
 
 const username = "alice";
+
+export async function readSmokeCatalog() {
+  const read = async (path: string) =>
+    JSON.parse(await readFile(new URL(path, import.meta.url), "utf8")) as {
+      schemaVersion: number;
+      templates: unknown[];
+    };
+  const catalog = await read("vaultwarden-catalog.json");
+  const shared = await read("../../../internal/httpapi/testdata/catalog-shared-placement.json");
+  catalog.templates.push(...shared.templates);
+  return Buffer.from(JSON.stringify(catalog));
+}
 
 export default async function globalSetup() {
   const bin =
@@ -48,6 +61,23 @@ export default async function globalSetup() {
   });
   const password = created.stdout.trim();
 
+  // Seed the accepted bytes before serving; the review smoke exercises the real API without GitHub.
+  // Vaultwarden is from pantalan-templates@349cafbf8d3562597bebc9079fde491871f86f0e; Workbench is an offline Setup fixture.
+  const catalog = await readSmokeCatalog();
+  const db = new DatabaseSync(join(dataDir, "pantalan.db"));
+  try {
+    db.prepare(
+      "INSERT INTO catalog(id, repository, tag, sha256, content) VALUES (1, ?, ?, ?, ?)",
+    ).run(
+      "jimcru21/pantalan-templates",
+      "catalog-v1.2.3",
+      createHash("sha256").update(catalog).digest("hex"),
+      catalog,
+    );
+  } finally {
+    db.close();
+  }
+
   let output = "";
   const serve = spawn(bin, ["serve"], { env, stdio: ["ignore", "pipe", "pipe"] });
   serve.stdout.on("data", (chunk) => (output += chunk));
@@ -72,7 +102,11 @@ export default async function globalSetup() {
   Object.assign(
     process.env,
     serverEnv({ url, username, password, adminToken: env.PANTALAN_ADMIN_TOKEN }),
-    { PANTALAN_SMOKE_PROXY_URL: `http://127.0.0.1:${proxyPort}` },
+    {
+      PANTALAN_SMOKE_PROXY_URL: `http://127.0.0.1:${proxyPort}`,
+      PANTALAN_SMOKE_PROXY_TLS_URL: `https://127.0.0.1:${proxyTLSPort}`,
+      PANTALAN_SMOKE_DATA_DIR: dataDir,
+    },
   );
   return stop;
 }

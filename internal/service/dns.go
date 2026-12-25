@@ -3,6 +3,8 @@ package service
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -149,17 +151,20 @@ func (s *DNSService) marked(ctx context.Context, hostname string) bool {
 // shortcut: the first attempt waits on Cloudflare, so adding a Domain
 // does too; move it to the background if that wait is ever felt.
 func (s *DNSService) Keep(ctx context.Context, hostname string) {
-	s.writing.Lock()
-	defer s.writing.Unlock()
-	s.keepAfter(ctx, hostname, 0, false)
+	s.keepRecord(ctx, hostname, nil)
 }
 
 // Replace is Keep, the Admin having confirmed that the records of
 // hostname in conflict are replaced: it deletes them first.
 func (s *DNSService) Replace(ctx context.Context, hostname string) {
+	var approval string
+	s.keepRecord(ctx, hostname, &approval)
+}
+
+func (s *DNSService) keepRecord(ctx context.Context, hostname string, approval *string) *domain.DNSRecord {
 	s.writing.Lock()
 	defer s.writing.Unlock()
-	s.keepAfter(ctx, hostname, 0, true)
+	return s.keepAfter(ctx, hostname, 0, approval)
 }
 
 // Conflict says what the records of Domain hostname, of app, that Keep
@@ -174,27 +179,30 @@ func (s *DNSService) Conflict(ctx context.Context, app domain.App, hostname stri
 	return describeConflict(p.conflicts)
 }
 
-// keepAfter is Keep, or Replace when replace, retrying a failure delay
-// after the one before, 0 for none; a retry points it at the App Node
-// serving it then. Call it with s.writing held.
-func (s *DNSService) keepAfter(ctx context.Context, hostname string, delay time.Duration, replace bool) {
-	r, node, held, err := s.keep(ctx, hostname, replace)
+// keepAfter retries provider failures, not conflicts. A retry may delete only
+// the set approved on the first attempt. Call it with s.writing held.
+func (s *DNSService) keepAfter(ctx context.Context, hostname string, delay time.Duration, approval *string) *domain.DNSRecord {
+	r, node, held, err := s.keep(ctx, hostname, approval)
 	if err != nil {
 		s.log.Warn("keep a Domain's DNS record", "hostname", hostname, "err", err)
+		if approval != nil && *approval == "" {
+			approval = nil // A failed read can't grant replacement consent on retry.
+		}
 		s.fail(hostname, delay, "can't keep its DNS record pointing at its Public IP", err, func(delay time.Duration) {
-			s.keepAfter(context.Background(), hostname, delay, replace)
+			s.keepAfter(context.Background(), hostname, delay, approval)
 		})
-		return
+		return nil
 	}
 	s.set(hostname, r)
 	if !held {
 		s.serving.dnsSettled(context.WithoutCancel(ctx), hostname, node)
 	}
+	return r
 }
 
 // keep returns the record's state, the Node it was synced to, and whether
 // a managed A record still points away from that Node due to a conflict.
-func (s *DNSService) keep(ctx context.Context, hostname string, replace bool) (_ *domain.DNSRecord, node string, held bool, err error) {
+func (s *DNSService) keep(ctx context.Context, hostname string, approval *string) (_ *domain.DNSRecord, node string, held bool, err error) {
 	app, dom, err := appWithDomain(ctx, s.apps, hostname)
 	if errors.Is(err, domain.ErrNotFound) || err == nil && dom.ManualDNSRecord {
 		return nil, "", false, nil
@@ -206,8 +214,16 @@ func (s *DNSService) keep(ctx context.Context, hostname string, replace bool) (_
 	if !ok || err != nil {
 		return nil, node, false, err
 	}
-	if len(p.conflicts) > 0 && !replace {
-		return &domain.DNSRecord{Status: domain.DNSRecordConflict, Conflict: describeConflict(p.conflicts)}, node, p.managedElsewhere, nil
+	if len(p.conflicts) > 0 {
+		if approval == nil {
+			return &domain.DNSRecord{Status: domain.DNSRecordConflict, Conflict: describeConflict(p.conflicts)}, node, p.managedElsewhere, nil
+		}
+		token := p.conflictToken(hostname)
+		if *approval == "" {
+			*approval = token // An ordinary Domain replacement runs synchronously.
+		} else if *approval != token {
+			return &domain.DNSRecord{Status: domain.DNSRecordConflict, Conflict: describeConflict(p.conflicts)}, node, p.managedElsewhere, nil
+		}
 	}
 	for _, r := range p.conflicts {
 		if err := s.cloudflare.DeleteRecord(ctx, p.conn.Token, p.zone.ID, r.ID); err != nil {
@@ -238,6 +254,13 @@ type dnsPlan struct {
 	// conflicts are the records only the Admin may have replaced: another
 	// A record, a CNAME or an AAAA one.
 	conflicts []CloudflareRecord
+	records   []CloudflareRecord
+}
+
+func (p dnsPlan) conflictToken(hostname string) string {
+	slices.SortFunc(p.records, func(a, b CloudflareRecord) int { return cmp.Compare(a.ID, b.ID) })
+	b, _ := json.Marshal(p.records) // Only strings and bools; always encodes.
+	return fmt.Sprintf("%x", sha256.Sum256(fmt.Appendf(b, "\x00%s\x00%s\x00%s", p.zone.ID, hostname, p.ip)))
 }
 
 // plan reads how the records of Domain hostname, served on App Node
@@ -258,6 +281,7 @@ func (s *DNSService) plan(ctx context.Context, node, hostname string) (dnsPlan, 
 	if err != nil {
 		return dnsPlan{}, true, err
 	}
+	p.records = records
 	for _, r := range records {
 		if r.Type != "A" || !r.Managed && r.Content != p.ip {
 			p.conflicts = append(p.conflicts, r)
@@ -308,7 +332,7 @@ func (s *DNSService) EditRecords(ctx context.Context, edit func() (unkept string
 			return err
 		}
 		if name != unkept {
-			s.keepAfter(ctx, name, 0, false)
+			s.keepAfter(ctx, name, 0, nil)
 			continue
 		}
 		if err := s.apps.SetManualDNSRecord(ctx, name, true); err != nil {
@@ -379,14 +403,14 @@ func (s *DNSService) Forget() {
 // Changed returns the change of the records of an App's Domains,
 // changed from before to after, that its caller runs once it lets go of
 // Serving's changing: a removed Domain's record is deleted, and one
-// added is kept, or, with replace, has the records in conflict replaced,
+// added is handled by addRecord,
 // unless the Admin keeps it; one switching to or from Cloudflare Origin
 // CA is kept proxied accordingly, and one added on it or switching to it
 // puts its zone on Full (strict) (see putZoneOnStrict). Call it with
 // Serving's changing held: each hostname's turn is taken then, so the
 // records of one change in the order of the changes, as when a hostname
 // is removed then added again.
-func (s *DNSService) Changed(before, after []domain.Domain, replace bool) (run func(context.Context)) {
+func (s *DNSService) Changed(before, after []domain.Domain, addRecord func(context.Context, string)) (run func(context.Context)) {
 	type job struct {
 		hostname string
 		do       func(context.Context, string)
@@ -405,10 +429,8 @@ func (s *DNSService) Changed(before, after []domain.Domain, replace bool) (run f
 		b, had := domain.FindDomain(before, a.Hostname)
 		switch {
 		case !had && a.ManualDNSRecord:
-		case !had && replace:
-			add(a.Hostname, s.Replace)
 		case !had:
-			add(a.Hostname, s.Keep)
+			add(a.Hostname, addRecord)
 		case isOriginCA(a) != isOriginCA(b) && s.manages(a.Hostname):
 			add(a.Hostname, s.Keep)
 		}

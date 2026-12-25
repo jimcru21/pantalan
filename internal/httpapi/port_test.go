@@ -55,6 +55,39 @@ func TestADeploymentOfAnAppWithNoPortDetectsIt(t *testing.T) {
 	}
 }
 
+func TestInvalidPORTDoesNotLeakInDeploymentStatusOrLog(t *testing.T) {
+	for _, port := range []int{0, 8080} {
+		t.Run(fmt.Sprint(port), func(t *testing.T) {
+			s := newSeam(t)
+			session := withSession(s.signedIn())
+			const secret = "invalid-port-credential"
+			created := s.do(http.MethodPost, "/api/v1/apps", fmt.Sprintf(
+				`{"project_id":%q,"name":"shop","repo_url":"https://example.test/acme/shop.git","port":%d}`, s.project(), port), session)
+			appID := field(t, created, "id").(string)
+			app := "/api/v1/apps/" + appID
+			if got := s.do(http.MethodPut, app+"/env", envBody(t, "PORT="+secret+"\n"), session); got.status != http.StatusOK {
+				t.Fatalf("save Env = %d", got.status)
+			}
+			dep := app + "/deployments/" + s.deploy(appID, "")
+			s.runQueued()
+			if got := s.get(dep, session); field(t, got, "status") != "failed" {
+				t.Fatalf("Deployment status = %d", got.status)
+			}
+			for _, auth := range []option{session, withToken(adminToken)} {
+				for _, path := range []string{app, app + "/deployments", dep, dep + "/log"} {
+					got := s.get(path, auth)
+					if got.status != http.StatusOK || strings.Contains(got.body, secret) {
+						t.Fatalf("%s returned %d or exposed PORT", path, got.status)
+					}
+					if (path == dep || path == dep+"/log") && !strings.Contains(got.body, "PORT env var") {
+						t.Fatalf("%s did not explain the invalid PORT", path)
+					}
+				}
+			}
+		})
+	}
+}
+
 func TestAnAppsOwnPortWinsOverDetection(t *testing.T) {
 	s := newSeam(t)
 	s.runtime.exposes(9999)

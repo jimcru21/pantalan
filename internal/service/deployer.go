@@ -79,6 +79,8 @@ type Deployer struct {
 	// locked while DeleteApp runs, so no Deployment starts on an App
 	// that is being deleted.
 	starting sync.RWMutex
+	// Initial Setup admissions gate a worker until its queued row exists.
+	initialAdmissions sync.Map
 	// volumes is held while an App's Volumes change, and while removed
 	// Volumes' files are deleted after a go-live.
 	volumes sync.Mutex
@@ -149,10 +151,11 @@ func (d *Deployer) Start(ctx context.Context, appID, ref string, noCache bool) (
 // enqueue records dep, given its App, ref and Source, as a new queued
 // Deployment and hands it to the scheduler.
 func (d *Deployer) enqueue(ctx context.Context, dep domain.Deployment) (domain.Deployment, error) {
-	if err := domain.ValidateRef(dep.Ref); err != nil {
+	var err error
+	dep, err = d.prepareDeployment(domain.NewID(), dep)
+	if err != nil {
 		return domain.Deployment{}, err
 	}
-	dep.ID, dep.Status, dep.CreatedAt = domain.NewID(), domain.DeploymentQueued, d.now().UTC()
 	if err := d.deps.Deployments.SaveDeployment(ctx, dep); err != nil {
 		return domain.Deployment{}, fmt.Errorf("save deployment: %w", err)
 	}
@@ -162,8 +165,75 @@ func (d *Deployer) enqueue(ctx context.Context, dep domain.Deployment) (domain.D
 	return dep, nil
 }
 
+func (d *Deployer) prepareDeployment(id string, dep domain.Deployment) (domain.Deployment, error) {
+	if err := domain.ValidateRef(dep.Ref); err != nil {
+		return domain.Deployment{}, err
+	}
+	dep.ID, dep.Status, dep.CreatedAt = id, domain.DeploymentQueued, d.now().UTC()
+	return dep, nil
+}
+
+func (d *Deployer) checkTemplateApp(ctx context.Context, plan TemplateSetupAppPlan) error {
+	accepted := plan.App
+	app, err := d.deps.Apps.GetApp(ctx, accepted.ID)
+	if errors.Is(err, domain.ErrNotFound) {
+		return domain.ConflictingField("name", fmt.Sprintf("%s was deleted. Abandon this Setup and start a fresh review.", accepted.Name))
+	}
+	if err != nil {
+		return err
+	}
+	if app.PendingNodeID != "" || app.ProjectID != accepted.ProjectID || app.NodeID != accepted.NodeID {
+		return domain.ConflictingField("node_id", fmt.Sprintf("%s's placement has changed. Restore it before resuming.", accepted.Name))
+	}
+	for _, volume := range plan.Volumes {
+		if v, ok := domain.FindVolume(app.Volumes, volume.ID); !ok || v.Removed || v.Path != volume.Path {
+			return domain.ConflictingField("path", fmt.Sprintf("The Setup's Volume at %s on %s is missing or changed. Restore it before resuming.", volume.Path, accepted.Name))
+		}
+	}
+	for _, planned := range plan.Domains {
+		if _, ok := domain.FindDomain(app.Domains, planned.Hostname); !ok {
+			return domain.ConflictingField("hostname", fmt.Sprintf("%s was removed from %s. Restore it before resuming.", planned.Hostname, accepted.Name))
+		}
+	}
+	return nil
+}
+
+// startTemplateDeployment reserves queue capacity before storing the row, so a
+// full queue leaves a blocked Setup, not a stranded queued Deployment. Once the
+// row exists, ordinary recovery can dispatch it even if Setup hasn't checkpointed.
+func (d *Deployer) startTemplateDeployment(ctx context.Context, plan TemplateSetupAppPlan) error {
+	d.starting.RLock()
+	defer d.starting.RUnlock()
+	if err := d.checkTemplateApp(ctx, plan); err != nil {
+		return err
+	}
+	dep, err := d.prepareDeployment(plan.DeploymentID, domain.Deployment{
+		AppID: plan.App.ID, Ref: plan.App.Image, BuildType: plan.App.BuildType,
+	})
+	if err != nil {
+		return err
+	}
+	admitted := make(chan struct{})
+	d.initialAdmissions.Store(dep.ID, admitted)
+	defer func() {
+		close(admitted)
+		d.initialAdmissions.Delete(dep.ID)
+	}()
+	if err := d.deps.Scheduler.Enqueue(dep.ID); err != nil {
+		return domain.ConflictingField("deployment", fmt.Sprintf("The queue didn't accept the first Deployment for %s. Resume to try again.", plan.App.Name))
+	}
+	return d.deps.Deployments.SaveDeployment(ctx, dep)
+}
+
 // Run executes a queued deployment end to end. It is the queue's job handler.
 func (d *Deployer) Run(ctx context.Context, deploymentID string) error {
+	if admitted, ok := d.initialAdmissions.Load(deploymentID); ok {
+		select {
+		case <-admitted.(chan struct{}):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
 	dep, err := d.deps.Deployments.GetDeployment(ctx, deploymentID)
 	if err != nil {
 		return err
@@ -223,6 +293,10 @@ func (d *Deployer) Run(ctx context.Context, deploymentID string) error {
 }
 
 func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployment, logs io.Writer) error {
+	configuredPort, err := configuredAppPort(app.Port, app.Env)
+	if err != nil {
+		return err
+	}
 	// Still queued while it waits, so the wait isn't part of the build.
 	node, docker, err := d.deps.AppNodes.awaitDocker(ctx, cmp.Or(dep.MoveNodeID, app.NodeID), logs)
 	if err != nil {
@@ -264,7 +338,9 @@ func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployme
 	if dep.MoveNodeID != "" && previous.Port != 0 {
 		// Existing private relays listen on the live port.
 		dep.Port = previous.Port
-	} else if dep.Port, err = d.port(ctx, rt, app, dep.Image); err != nil {
+	} else if configuredPort != 0 {
+		dep.Port = configuredPort
+	} else if dep.Port, err = imagePort(ctx, rt, dep.Image); err != nil {
 		return err
 	}
 	fmt.Fprintf(logs, "==> using port %d\n", dep.Port)
@@ -369,13 +445,12 @@ func (d *Deployer) start(ctx context.Context, rt Runtime, app domain.App, dep *d
 	return d.healthy(ctx, rt, app.ID, *dep, logs)
 }
 
-// takeUp reads dep again, as it may have been cancelled while it waited
-// for its App, and unless it was, lets c cancel it until it starts.
+// takeUp reads dep again after waiting for its App and only takes queued work.
 func (d *Deployer) takeUp(ctx context.Context, dep *domain.Deployment, c cancelRun) (bool, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	stored, err := d.deps.Deployments.GetDeployment(ctx, dep.ID)
-	if err != nil || stored.Status == domain.DeploymentCancelled {
+	if err != nil || stored.Status != domain.DeploymentQueued {
 		return false, err
 	}
 	*dep = stored
@@ -516,8 +591,8 @@ func (d *Deployer) runtimeOn(ctx context.Context, id string) (Runtime, error) {
 const settlePeriod = 5 * time.Second
 
 // healthy waits until dep's container is fit to go live. An App with a
-// serving Domain (on or off) must answer HTTP. One with none may never
-// answer HTTP, so its container need only keep running through
+// serving Domain (on or off) or a declared readiness path must answer
+// HTTP. Otherwise its container need only keep running through
 // settlePeriod. The Domains are read now, as they may have changed while
 // the Deployment built.
 func (d *Deployer) healthy(ctx context.Context, rt Runtime, appID string, dep domain.Deployment, logs io.Writer) error {
@@ -525,11 +600,12 @@ func (d *Deployer) healthy(ctx context.Context, rt Runtime, appID string, dep do
 	if err != nil {
 		return fmt.Errorf("read the app's domains: %w", err)
 	}
-	if slices.ContainsFunc(app.Domains, domain.Domain.Serves) {
-		fmt.Fprintf(logs, "==> waiting for %s to become healthy\n", dep.Upstream)
+	if app.HTTPHealthPath != "" || slices.ContainsFunc(app.Domains, domain.Domain.Serves) {
+		target := dep.Upstream + app.HTTPHealthPath
+		fmt.Fprintf(logs, "==> waiting for %s to become healthy\n", target)
 		node, err := d.deps.AppNodes.Reach(dep.NodeID)
 		if err == nil {
-			err = node.WaitHealthy(ctx, dep.Upstream)
+			err = node.WaitHealthy(ctx, target)
 		}
 		if err != nil {
 			return fmt.Errorf("health check on port %d: %w", dep.Port, err)
@@ -621,21 +697,21 @@ func (d *Deployer) fetch(ctx context.Context, repoURL, ref, dir string) (string,
 // defaultPort is the port an App listens on when nothing says otherwise.
 const defaultPort = 3000
 
-// port picks the port app's container listens on: the App's port, else
-// its PORT env var, else the one port its image exposes, else
-// defaultPort. An image exposing several is an error: Pantalan never
-// guesses between them.
-func (d *Deployer) port(ctx context.Context, rt Runtime, app domain.App, image string) (int, error) {
-	if app.Port != 0 {
-		return app.Port, nil
-	}
-	if v, ok := app.Env["PORT"]; ok {
+func configuredAppPort(port int, env map[string]string) (int, error) {
+	if v, ok := env["PORT"]; ok {
 		p, err := strconv.Atoi(v)
 		if err != nil || p < 1 || p > 65535 {
-			return 0, fmt.Errorf("the PORT env var %q is not a port: set the App's port", v)
+			return 0, errors.New("the PORT env var must be a port from 1 to 65535")
 		}
-		return p, nil
+		if port == 0 {
+			port = p
+		}
 	}
+	return port, nil
+}
+
+// Fall back to the image's only exposed port, or the default if none.
+func imagePort(ctx context.Context, rt Runtime, image string) (int, error) {
 	exposed, err := rt.ExposedPorts(ctx, image)
 	if err != nil {
 		return 0, fmt.Errorf("read the image's exposed ports: %w", err)

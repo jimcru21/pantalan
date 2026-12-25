@@ -66,6 +66,7 @@ export interface App {
    */
   registry_username: string;
   port: number /* int */; // port the app listens on inside its container; 0 detects it
+  http_health_path?: string; // empty uses the ordinary health policy
   /**
    * The Dockerfile build's settings, all optional: the Dockerfile's path
    * ("" is "Dockerfile"), the build context ("" is the Dockerfile's
@@ -1411,6 +1412,99 @@ export const SSHDisabled: SSHPolicy = "disabled";
 export const SSHKeyOnly: SSHPolicy = "key_only";
 export const SSHConditional: SSHPolicy = "conditional";
 export const SSHUnverified: SSHPolicy = "unverified";
+
+//////////
+// source: template_setup.go
+
+/**
+ * TemplateReviewIdentity identifies exactly the accepted Template being reviewed.
+ */
+export interface TemplateReviewIdentity {
+  repository: string;
+  tag: string;
+  sha256: string;
+  slug: string;
+  revision: number /* int64 */;
+}
+export const TemplateInputProject = "project";
+export const TemplateInputAppNode = "app-node";
+export const TemplateInputHostname = "hostname";
+export const TemplateInputEmail = "email";
+export const TemplateInputSecret = "secret";
+export const TemplateInputInteger = "integer";
+export const TemplateInputPort = "port";
+export const TemplateInputBoolean = "boolean";
+export const TemplateInputEnum = "enum";
+export const TemplateInputString = "string";
+export const TemplateGroupAdvanced = "advanced";
+export const TemplateSchemeHTTP = "http";
+export const TemplateSchemeHTTPS = "https";
+export const TemplateBooleanTrue = "true";
+export const TemplateBooleanFalse = "false";
+export const TemplateFieldAttempt = "id";
+export const TemplateFieldIdentity = "identity";
+export const TemplateFieldName = "name";
+export const TemplateFieldNode = "node_id";
+export const TemplateFieldInputs = "inputs.";
+export const TemplateFieldNames = "names.";
+export const TemplateFieldExtraEnv = "extra_env.";
+export const TemplateFieldAuthority = "certificate_authority.";
+export const TemplateFieldReplaceDNS = "replace_dns_record.";
+export type TemplateSetupStatus = string;
+export const TemplateSetupPending: TemplateSetupStatus = "pending";
+export const TemplateSetupBlocked: TemplateSetupStatus = "blocked";
+export const TemplateSetupComplete: TemplateSetupStatus = "complete";
+export const TemplateSetupAbandoned: TemplateSetupStatus = "abandoned";
+export interface TemplateDomainOptions {
+  certificate_authority?: CertificateAuthority;
+  replace_dns_record?: boolean;
+  dns_conflict_token?: string;
+}
+/**
+ * TemplateSetup reports accepted work and the identities of resources it created.
+ */
+export interface TemplateSetup {
+  id: string;
+  project_id: string;
+  identity: TemplateReviewIdentity;
+  template_name: string;
+  apps: TemplateSetupApp[];
+  databases?: TemplateSetupDatabase[];
+  status: TemplateSetupStatus;
+  blocker?: string;
+  created_at: string /* RFC 3339 */;
+}
+export interface TemplateSetupRecovery {
+  app: string;
+  name: string;
+  value: string;
+}
+/**
+ * TemplateEnvEntry is a list entry so duplicate names cannot be silently merged.
+ */
+export interface TemplateEnvEntry {
+  name: string;
+  value: string;
+}
+export interface TemplateSetupApp {
+  key: string;
+  name: string;
+  node_id: string;
+  id?: string;
+  volumes: TemplateSetupVolume[];
+  domain_hostnames?: string[];
+  deployment_id?: string;
+}
+export interface TemplateSetupDatabase {
+  key: string;
+  name: string;
+  node_id: string;
+  id?: string;
+}
+export interface TemplateSetupVolume {
+  path: string;
+  id?: string;
+}
 
 //////////
 // source: upgrade.go

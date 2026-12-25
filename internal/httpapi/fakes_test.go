@@ -363,7 +363,9 @@ type fakeRuntime struct {
 	streamCode                 int
 	streamStdout, streamStderr string
 	// onStop, when set, runs after each Stop, outside the lock.
-	onStop func()
+	onStop      func()
+	beforeStart func(context.Context) error
+	afterCreate func(context.Context) error
 	// onDie, when set, hears of each running container Stop, Remove or
 	// RemoveLabelled ends, with its attributes and exit code, as Docker's
 	// event stream reports its die; outside the lock.
@@ -507,6 +509,7 @@ type fakeContainer struct {
 	memory, shm        int64
 	args               []string
 	exited             bool // it stopped, on its own or by Stop
+	created            bool
 }
 
 func (r *fakeRuntime) addImage(image string) {
@@ -652,6 +655,16 @@ func (r *fakeRuntime) networkList() map[string]map[string]string {
 // Disconnect fails, as docker network disconnect does, when the
 // container isn't on the network.
 func (r *fakeRuntime) SetNetworkAlias(ctx context.Context, network, id, alias string) error {
+	r.mu.Lock()
+	found, ok := r.find(id)
+	extra := r.containers[found].alsoNetwork == network && r.containers[found].alias == alias
+	r.mu.Unlock()
+	if ok {
+		id = found
+		if extra {
+			return nil
+		}
+	}
 	if current, name := r.networkOf(id); current == network {
 		if name == alias {
 			return nil
@@ -688,7 +701,12 @@ func (r *fakeRuntime) Connect(_ context.Context, network, id, alias string) erro
 	case !ok || !exists:
 		return fmt.Errorf("no such container %s or network %s", id, network)
 	}
-	c.network, c.alias = network, alias
+	if network == c.network+"-databases" {
+		c.alsoNetwork = network
+	} else {
+		c.network = network
+	}
+	c.alias = alias
 	r.containers[id] = c
 	return nil
 }
@@ -709,8 +727,14 @@ func (r *fakeRuntime) networkOf(id string) (network, alias string) {
 
 func (r *fakeRuntime) Start(ctx context.Context, spec service.ContainerSpec) (service.Container, error) {
 	r.mu.Lock()
-	via := r.via
+	via, beforeStart, afterCreate := r.via, r.beforeStart, r.afterCreate
+	r.beforeStart, r.afterCreate = nil, nil
 	r.mu.Unlock()
+	if beforeStart != nil {
+		if err := beforeStart(ctx); err != nil {
+			return service.Container{}, err
+		}
+	}
 	if via != "" {
 		if err := throughLink(ctx, via, "run "+spec.Image+"\n"); err != nil {
 			return service.Container{}, fmt.Errorf("docker: error during connect: %w", err)
@@ -742,6 +766,19 @@ func (r *fakeRuntime) Start(ctx context.Context, spec service.ContainerSpec) (se
 		if _, ok := r.volumes[m.Volume]; !ok {
 			r.volumes[m.Volume] = ""
 		}
+	}
+	if afterCreate != nil {
+		c := r.containers[ctr.ID]
+		c.created, c.exited, c.alsoNetwork = true, true, ""
+		r.containers[ctr.ID] = c
+		r.mu.Unlock()
+		err := afterCreate(ctx)
+		r.mu.Lock()
+		if err != nil {
+			return service.Container{}, err
+		}
+		c.created, c.exited, c.alsoNetwork = false, false, spec.AlsoNetwork
+		r.containers[ctr.ID] = c
 	}
 	if r.crashes && r.crashOutput != "" {
 		r.mu.Unlock()
@@ -848,9 +885,25 @@ func (r *fakeRuntime) Running(_ context.Context, idOrName string) (bool, error) 
 	defer r.mu.Unlock()
 	id, ok := r.find(idOrName)
 	if !ok {
-		return false, fmt.Errorf("no such container: %s", idOrName)
+		return false, fmt.Errorf("%w: no such container: %s", domain.ErrNotFound, idOrName)
 	}
 	return !r.containers[id].exited, nil
+}
+
+func (r *fakeRuntime) ContainerStatus(_ context.Context, idOrName string) (string, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	id, ok := r.find(idOrName)
+	switch {
+	case !ok:
+		return "", domain.ErrNotFound
+	case r.containers[id].created:
+		return "created", nil
+	case r.containers[id].exited:
+		return "exited", nil
+	default:
+		return "running", nil
+	}
 }
 
 // holdExecs makes every Exec from now on wait until the test calls finish
@@ -1065,7 +1118,7 @@ func (r *fakeRuntime) Resume(_ context.Context, idOrName string) error {
 		return fmt.Errorf("no such container: %s", idOrName)
 	}
 	c := r.containers[id]
-	c.exited = false
+	c.created, c.exited = false, false
 	r.containers[id] = c
 	return nil
 }
@@ -1572,14 +1625,37 @@ func (f *fakeCertificates) requested(hostname string) bool {
 // fakeScheduler queues Deployments without running them; a test runs one
 // with seam.runQueued, so it controls when a Deployment moves on.
 type fakeScheduler struct {
-	mu     sync.Mutex
-	queued []string
+	mu            sync.Mutex
+	queued        []string
+	full          bool
+	nextAdmission func()
+}
+
+func (s *fakeScheduler) setFull(full bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.full = full
+}
+
+func (s *fakeScheduler) onNextAdmission(admit func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.nextAdmission = admit
 }
 
 func (s *fakeScheduler) Enqueue(id string) error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	if s.full {
+		s.mu.Unlock()
+		return errors.New("deploy queue is full")
+	}
 	s.queued = append(s.queued, id)
+	admit := s.nextAdmission
+	s.nextAdmission = nil
+	s.mu.Unlock()
+	if admit != nil {
+		admit()
+	}
 	return nil
 }
 

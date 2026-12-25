@@ -8,7 +8,6 @@ import {
   AuthorityNone,
   CertificateFailed,
   CertificatePending,
-  CloudflareSSLEdit,
   DNSRecordConflict,
   DNSRecordFailed,
   DNSRecordManaged,
@@ -30,7 +29,12 @@ import { useCloudflareConnection } from "@/api/cloudflare";
 import { CopyButton } from "@/components/copy-button";
 import { CertificateBadge, DNSRecordBadge } from "@/components/domain-badges";
 import { Pick } from "@/components/pick";
-import { Dialog, Modal } from "@/components/dialog";
+import { Dialog } from "@/components/dialog";
+import {
+  certificateAuthorities,
+  ConfirmDNSReplacement,
+  originCAUnavailable,
+} from "@/components/domain-options";
 import { Panel } from "@/components/panel";
 import { Spinner } from "@/components/spinner";
 import {
@@ -361,8 +365,8 @@ export function DomainsPanel({ app, port }: { app: App; port?: number }) {
           )}
         </div>
       </form>
-      <ConfirmReplacing
-        conflict={conflict}
+      <ConfirmDNSReplacement
+        conflict={conflict && { hostname: conflict.req.hostname, message: conflict.message }}
         onClose={() => setConflict(undefined)}
         onAnswer={(replace) =>
           conflict && addDomain({ ...conflict.req, replace_dns_record: replace })
@@ -472,65 +476,6 @@ function HostnameField({
         )
       }
     </Field>
-  );
-}
-
-/**
- * Asks, when adding a Domain whose hostname has DNS records in conflict,
- * whether Pantalan replaces them with its A record or the Admin keeps
- * them and sets the record by hand. Cancel adds nothing.
- */
-function ConfirmReplacing({
-  conflict,
-  onClose,
-  onAnswer,
-}: {
-  conflict?: { req: AddDomainRequest; message: string };
-  onClose: () => void;
-  onAnswer: (replace: boolean) => void;
-}) {
-  const cancel = useRef<HTMLButtonElement>(null);
-  return (
-    <Modal open={!!conflict} onClose={onClose} width="sm" described lazy initialFocus={cancel}>
-      {({ titleId, descriptionId, close }) => (
-        <div className="grid gap-4 p-5">
-          <h2 id={titleId} className="m-0 text-base font-semibold">
-            Replace the DNS record of{" "}
-            <span className="font-mono">{conflict?.req.hostname.trim().toLowerCase()}</span>?
-          </h2>
-          <p id={descriptionId} className="m-0 text-meta">
-            {conflict?.message} Pantalan can replace it with its own{" "}
-            <span className="font-mono">A</span> record at the Public IP of the App Node, or you
-            keep it and set the record by hand.
-          </p>
-          <div className="flex flex-wrap justify-end gap-2">
-            <button ref={cancel} type="button" onClick={close} className={buttonClass.secondary}>
-              Cancel
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                close();
-                onAnswer(false);
-              }}
-              className={buttonClass.secondary}
-            >
-              Keep it
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                close();
-                onAnswer(true);
-              }}
-              className={buttonClass.primary}
-            >
-              Replace it
-            </button>
-          </div>
-        </div>
-      )}
-    </Modal>
   );
 }
 
@@ -1069,29 +1014,12 @@ function Wires({
  * with originCA, the reason it is unavailable, when there is one.
  */
 function AuthorityOptions({ originCA }: { originCA: string }) {
-  return (
-    <>
-      <option value={AuthorityNone}>None</option>
-      <option value={AuthorityLetsEncrypt}>Let's Encrypt</option>
-      <option value={AuthorityLetsEncryptStaging}>Let's Encrypt staging</option>
-      <option value={AuthorityCloudflareOriginCA} disabled={!!originCA}>
-        {originCA ? `Cloudflare Origin CA: ${originCA}` : "Cloudflare Origin CA"}
+  return certificateAuthorities.map(({ value, label }) => {
+    const unavailable = value === AuthorityCloudflareOriginCA && originCA;
+    return (
+      <option key={value} value={value} disabled={!!unavailable}>
+        {unavailable ? `${label}: ${originCA}` : label}
       </option>
-    </>
-  );
-}
-
-/**
- * Why Cloudflare Origin CA can't sign for hostname through the Cloudflare
- * Connection (connection), or "" when it can.
- */
-function originCAUnavailable(
-  connection: { zones: { name: string }[]; missing_permissions: string[] } | null | undefined,
-  hostname: string,
-) {
-  if (!zoneOf(connection?.zones ?? [], hostname))
-    return "needs a Cloudflare Connection that sees its zone";
-  if (connection?.missing_permissions.includes(CloudflareSSLEdit))
-    return "the Cloudflare token lacks SSL and Certificates Edit";
-  return "";
+    );
+  });
 }

@@ -57,7 +57,8 @@ type App struct {
 	// response hands it out.
 	RegistryUsername string `json:"registry_username"`
 	RegistryPassword string `json:"-"`
-	Port             int    `json:"port"` // port the app listens on inside its container; 0 detects it
+	Port             int    `json:"port"`                       // port the app listens on inside its container; 0 detects it
+	HTTPHealthPath   string `json:"http_health_path,omitempty"` // empty uses the ordinary health policy
 	// The Dockerfile build's settings, all optional: the Dockerfile's path
 	// ("" is "Dockerfile"), the build context ("" is the Dockerfile's
 	// folder, "." the repo root), both relative to the checkout, and the

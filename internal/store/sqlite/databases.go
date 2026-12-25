@@ -10,7 +10,7 @@ import (
 	"github.com/pantalan/pantalan/internal/domain"
 )
 
-const databaseColumns = `id, project_id, name, engine, version, size, username, database_name, password, root_password, state, error, created_at, ran, restore_error, daily_backups, keep_backups, persistence, node_id`
+const databaseColumns = `id, project_id, name, engine, version, size, username, database_name, password, root_password, state, error, created_at, ran, restore_error, daily_backups, keep_backups, persistence, node_id, first_start_pending`
 
 // selectDatabases reads databaseColumns, out_of_memory_at and whether the last scheduled
 // Backup that ended failed.
@@ -19,19 +19,28 @@ const selectDatabases = `SELECT ` + databaseColumns + `, out_of_memory_at, COALE
 	ORDER BY b.created_at DESC, b.rowid DESC LIMIT 1), 0) FROM databases`
 
 func (s *Store) CreateDatabase(ctx context.Context, db domain.Database) error {
-	name := domain.InternalName(db.Name)
-	// A Node may have been removed while creation was checking its capacity.
-	res, err := s.db.ExecContext(ctx, `INSERT INTO databases (`+databaseColumns+`, internal_name)
-		SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?19, ?
-		WHERE EXISTS (SELECT 1 FROM nodes WHERE id = ?19)`,
-		db.ID, db.ProjectID, db.Name, string(db.Engine), db.Version, string(db.Size), db.Username, db.DatabaseName, db.Password, db.RootPassword,
-		string(db.State), db.Error, formatTime(db.CreatedAt), db.Ran, db.RestoreError, db.DailyBackups, db.KeepBackups, db.Persistence, db.NodeID, name)
+	return s.databaseCreateError(ctx, db, insertDatabase(ctx, s.db, db))
+}
+
+func (s *Store) databaseCreateError(ctx context.Context, db domain.Database, err error) error {
 	if isUniqueViolation(err) {
-		return s.internalNameTaken(ctx, db.ProjectID, name)
+		return s.internalNameTaken(ctx, db.ProjectID, domain.InternalName(db.Name))
 	}
 	if isForeignKeyViolation(err) {
 		return noSuchProject(db.ProjectID)
 	}
+	return err
+}
+
+func insertDatabase(ctx context.Context, tx interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}, db domain.Database) error {
+	// A Node may have been removed while creation was checking its capacity.
+	res, err := tx.ExecContext(ctx, `INSERT INTO databases (`+databaseColumns+`, internal_name)
+		SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?19, ?, ?
+		WHERE EXISTS (SELECT 1 FROM nodes WHERE id = ?19 AND role = 'app')`,
+		db.ID, db.ProjectID, db.Name, string(db.Engine), db.Version, string(db.Size), db.Username, db.DatabaseName, db.Password, db.RootPassword,
+		string(db.State), db.Error, formatTime(db.CreatedAt), db.Ran, db.RestoreError, db.DailyBackups, db.KeepBackups, db.Persistence, db.NodeID, db.FirstStartPending, domain.InternalName(db.Name))
 	if err != nil {
 		return err
 	}
@@ -44,7 +53,7 @@ func (s *Store) CreateDatabase(ctx context.Context, db domain.Database) error {
 }
 
 func (s *Store) SetDatabaseState(ctx context.Context, id string, state domain.DatabaseState, reason string) error {
-	res, err := s.db.ExecContext(ctx, `UPDATE databases SET state = ?1, error = ?2, ran = ran OR ?1 = 'running' WHERE id = ?3`, string(state), reason, id)
+	res, err := s.db.ExecContext(ctx, `UPDATE databases SET state = ?1, error = ?2, ran = ran OR ?1 = 'running', first_start_pending = 0 WHERE id = ?3`, string(state), reason, id)
 	if err != nil {
 		return err
 	}
@@ -140,7 +149,7 @@ func scanDatabase(row scanner) (domain.Database, error) {
 		engine, size, state, at string
 		outOfMemoryAt           string
 	)
-	if err := row.Scan(&db.ID, &db.ProjectID, &db.Name, &engine, &db.Version, &size, &db.Username, &db.DatabaseName, &db.Password, &db.RootPassword, &state, &db.Error, &at, &db.Ran, &db.RestoreError, &db.DailyBackups, &db.KeepBackups, &db.Persistence, &db.NodeID, &outOfMemoryAt, &db.ScheduledBackupFailed); err != nil {
+	if err := row.Scan(&db.ID, &db.ProjectID, &db.Name, &engine, &db.Version, &size, &db.Username, &db.DatabaseName, &db.Password, &db.RootPassword, &state, &db.Error, &at, &db.Ran, &db.RestoreError, &db.DailyBackups, &db.KeepBackups, &db.Persistence, &db.NodeID, &db.FirstStartPending, &outOfMemoryAt, &db.ScheduledBackupFailed); err != nil {
 		return domain.Database{}, err
 	}
 	db.Engine, db.Size, db.State = domain.Engine(engine), domain.Size(size), domain.DatabaseState(state)
@@ -163,11 +172,21 @@ func databaseNotFound(id string) error { return fmt.Errorf("database %s: %w", id
 // internalNameTaken is the conflict about name for an Internal name an
 // App or a Database of the Project has.
 func (s *Store) internalNameTaken(ctx context.Context, projectID, internalName string) error {
+	if err := s.checkInternalName(ctx, projectID, internalName); errors.Is(err, domain.ErrConflict) {
+		return err
+	}
+	return domain.ConflictingField("name", fmt.Sprintf("another App or Database in this Project has the Internal name %s", internalName))
+}
+
+func (s *Store) checkInternalName(ctx context.Context, projectID, internalName string) error {
 	var kind, holder string
 	err := s.db.QueryRowContext(ctx, `SELECT 'app', name FROM apps WHERE project_id = ?1 AND internal_name = ?2
 		UNION ALL SELECT 'database', name FROM databases WHERE project_id = ?1 AND internal_name = ?2`, projectID, internalName).Scan(&kind, &holder)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
 	if err != nil {
-		return domain.ConflictingField("name", fmt.Sprintf("another App or Database in this Project has the Internal name %s", internalName))
+		return err
 	}
 	return domain.ConflictingField("name", fmt.Sprintf("%s %s in this Project has the Internal name %s", kind, holder, internalName))
 }

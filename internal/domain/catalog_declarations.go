@@ -73,7 +73,7 @@ func validCatalogDefinition(definition catalogFields) bool {
 	for name, input := range inputs {
 		kind := input.text("type")
 		value, hasDefault := input["default"]
-		if (kind == "enum") != (input["choices"] != nil) ||
+		if (kind == TemplateInputEnum) != (input["choices"] != nil) ||
 			(hasDefault && (!validCatalogDefault(input, kind, value) || catalogURLHasCredentials(value))) {
 			return false
 		}
@@ -88,18 +88,17 @@ func validCatalogDefinition(definition catalogFields) bool {
 		input := inputs[name]
 		return input["type"] == kind && input["required"] == true
 	}
-	if !requiredInput(definition.text("project"), "project") {
+	if !requiredInput(definition.text("project"), TemplateInputProject) {
 		return false
 	}
 
-	workloads, placements, hostnames := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	workloads, hostnames := map[string]bool{}, map[string]bool{}
 	workload := func(item catalogFields) bool {
-		node := item.text("node")
-		return requiredInput(node, "app-node") && addCatalogName(placements, node) && addCatalogName(workloads, item.text("name"))
+		return requiredInput(item.text("node"), TemplateInputAppNode) && addCatalogName(workloads, item.text("name"))
 	}
 	for _, raw := range definition.list("apps") {
 		app := catalogFields(raw.(map[string]any))
-		if !workload(app) || (app["displayName"] != nil && !requiredInput(app.text("displayName"), "string")) {
+		if !workload(app) || (app["displayName"] != nil && !requiredInput(app.text("displayName"), TemplateInputString)) {
 			return false
 		}
 		volumes := app.list("volumes")
@@ -113,7 +112,7 @@ func validCatalogDefinition(definition catalogFields) bool {
 		}
 		for _, domain := range domains {
 			host := domain.text("hostname")
-			if !requiredInput(host, "hostname") || !addCatalogName(hostnames, host) {
+			if !requiredInput(host, TemplateInputHostname) || !addCatalogName(hostnames, host) {
 				return false
 			}
 		}
@@ -130,7 +129,7 @@ func validCatalogDefinition(definition catalogFields) bool {
 	}
 	for _, raw := range definition.list("databases") {
 		database := catalogFields(raw.(map[string]any))
-		if !workload(database) || !requiredInput(database.text("passwordInput"), "secret") {
+		if !workload(database) || !requiredInput(database.text("passwordInput"), TemplateInputSecret) {
 			return false
 		}
 	}
@@ -139,21 +138,21 @@ func validCatalogDefinition(definition catalogFields) bool {
 
 func validCatalogDefault(input catalogFields, kind string, value any) bool {
 	switch kind {
-	case "enum":
+	case TemplateInputEnum:
 		return slices.Contains(input.list("choices"), value)
-	case "string":
+	case TemplateInputString:
 		_, ok := value.(string)
 		return ok
-	case "boolean":
+	case TemplateInputBoolean:
 		_, ok := value.(bool)
 		return ok
-	case "integer", "port":
+	case TemplateInputInteger, TemplateInputPort:
 		number, ok := value.(json.Number)
 		if !ok {
 			return false
 		}
 		n, err := number.Float64() // The schema has already checked that the number is integral.
-		if kind == "port" {
+		if kind == TemplateInputPort {
 			return err == nil && n >= 1 && n <= 65535
 		}
 		const maxSafeInteger = 1<<53 - 1
@@ -178,9 +177,9 @@ func validCatalogSetting(name string, setting catalogFields, inputs, domains map
 		return !secret && !catalogURLHasCredentials(setting["value"])
 	case "input":
 		kind := inputs[setting.text("input")].text("type")
-		return kind != "" && kind != "project" && kind != "app-node" && (!secret || kind == "secret")
+		return kind != "" && kind != TemplateInputProject && kind != TemplateInputAppNode && (!secret || kind == TemplateInputSecret)
 	case "domain-https-origin":
-		return !secret && domains[setting.text("domain")]["scheme"] == "https"
+		return !secret && domains[setting.text("domain")]["scheme"] == TemplateSchemeHTTPS
 	case "local-random-argon2id-phc":
 		return credential && !connection
 	}

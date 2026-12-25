@@ -21,8 +21,9 @@ const maxBodyBytes = 1 << 20
 // the error is about one field of the request body (its JSON name, e.g.
 // "domain"), so a form can show Error beside that field.
 type ErrorResponse struct {
-	Error string `json:"error"`
-	Field string `json:"field,omitempty"`
+	Error            string `json:"error"`
+	Field            string `json:"field,omitempty"`
+	DNSConflictToken string `json:"dns_conflict_token,omitempty"`
 }
 
 func (h *handler) writeJSON(w http.ResponseWriter, status int, v any) {
@@ -77,11 +78,14 @@ func (h *handler) writeError(w http.ResponseWriter, err error) {
 		}
 	}
 	var fieldErr *domain.FieldError
+	var dnsConflict *service.TemplateDNSConflict
 	var later *service.RetryLaterError
 	switch {
 	case status == http.StatusInternalServerError:
 		h.deps.Log.Error("request failed", "err", err)
 		body.Error = "internal error" // don't leak internals (paths, command lines) to clients
+	case errors.As(err, &dnsConflict):
+		body = ErrorResponse{Error: dnsConflict.Msg, Field: dnsConflict.Field, DNSConflictToken: dnsConflict.Token}
 	case errors.As(err, &fieldErr):
 		// The message alone: it is shown beside the field it names.
 		body = ErrorResponse{Error: fieldErr.Msg, Field: fieldErr.Field}

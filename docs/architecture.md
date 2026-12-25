@@ -152,10 +152,11 @@ hour, while it lasts.
    set it, and each of the App's Volumes that isn't removed mounted (see
    below). Startup recovery looks the container up on the recorded port.
    Deleting the Project removes the network.
-4. Health-check the new container: over HTTP when the App has a serving
-   Domain, on or off; with none, wait a settle period of 5 s on the
-   Deployer's clock and ask the Runtime whether it is still running. On
-   failure, remove it. The old one keeps serving.
+4. Health-check the new container: an App with a declared readiness path
+   must answer HTTP with 2xx at that path. Otherwise, check HTTP when it
+   has a serving Domain, on or off; with none, wait 5 s and ask the Runtime
+   whether it is still running. These checks reach the container directly.
+   On failure, remove it. The old one keeps serving.
 5. **live**: route each of the App's serving Domains that's on, as they are now, to the new container (and each redirect that's on to its target),
    which leaves no route to the previous one, then mark the previous
    deployment **superseded** and remove its container. Last, delete the
@@ -220,6 +221,20 @@ the queue starts, so a restart never leaves a deployment stuck:
 Only then does `serve` ensure the TLS certificate, prune expired sessions
 and start the daily maintenance tick, and last start the Node sampler, the
 queue and the listeners.
+
+The Template Setup worker picks up pending Setups after Deployment recovery.
+Each Setup stores the resolved plan and reserves IDs for all Apps, Databases,
+Volumes and first Deployments before writing resources. Committed resources
+are found only by those IDs, never by name. All Apps and Databases are written
+in one transaction with the checkpoint and removal of credentials from the
+Setup plan. Every resource must be provisioned and every Database running
+before the first Deployment can be admitted.
+Checkpoints make the created resource links visible and distinguish a deleted
+resource from one not created yet. A full Deployment queue blocks the current
+admission without creating a queued row; earlier admissions stay intact.
+Admission holds its worker until the durable Deployment row exists. If Pantalan
+stops after that row commits, ordinary Deployment recovery takes the queued row
+and Setup records that App's admission without enqueueing it again.
 
 ## Dashboard listener
 
@@ -342,6 +357,60 @@ shadcn/ui components style it, and Recharts draws the sparklines.
   The streams' event names and `done` reasons are generated the same
   way (`internal/httpapi/stream_events.go`), so a rename on either side
   fails the SPA's type check.
+- **Template review.** Project → Add → Templates → Deploy opens a read-only
+  review. `POST /api/v1/projects/{id}/templates/{slug}/review` takes no body
+  and uses the same-origin session check. It returns the existing Project,
+  the accepted release identity (`repository`, `tag`, `sha256`), the Template
+  `slug` and `revision`, declared resources and inputs, and eligible App
+  Nodes. It does not write resources, generate credentials, or queue
+  Deployments. Refreshing the Catalog does not replace an open review.
+  A confirmation must compare `TemplateReviewIdentity` against the accepted
+  snapshot and read the full declaration with `CatalogSnapshot.TemplateDefinition`;
+  the `TemplateReview` projection is not a resource definition to apply.
+  `TemplateReviewDraft` in `web/app/src/projects/TemplateReview.tsx` holds
+  unsaved choices as strings keyed by declaration input name, including App
+  Node IDs; an empty string means unset. It discards the draft when the
+  Admin leaves the review.
+- **Template Setup.** Review offers confirmation only when Pantalan can apply
+  the whole declaration. This version supports Image Apps, their Volumes and
+  Domains, internal HTTP readiness, and Databases. App settings can use a
+  fixed value, a declared input, an HTTPS origin or a generated credential.
+  Apps and Databases can share an App Node input or use separate inputs.
+  A v1 connection URL is an explicit secret input: use the Database's
+  Internal name shown in the review, and update the URL if you correct its name.
+  `POST /api/v1/internal-name-preview` takes `name` and returns the
+  `internal_name` the ordinary workload rules derive from it.
+  `PUT /api/v1/projects/{id}/template-setups/{setup}` confirms the review,
+  taking its existing `identity`, the draft `inputs`, and optional `names`
+  keyed by declaration name for Databases and Apps without a declared name
+  input. For one App, `name` is also accepted instead of `names`. `setup` is a client-generated
+  UUID; repeating it in that Project with the same identity returns the
+  original Setup, including after a Catalog refresh. The Dashboard keeps the
+  unresolved UUID in the tab so a reload can reopen the accepted Setup without
+  saving the draft or recovering its one-time values. `extra_env` supplies a
+  list of additional Env vars and secrets per declared App; names must be
+  unique and cannot replace Template settings. The first accepted reply alone
+  includes generated recovery values. Save them immediately; Pantalan keeps
+  only the workload hashes. A stale new confirmation requires fresh review
+  and has no side effects. Pending work continues without the Dashboard.
+  `domain_options` is keyed by declared hostname input.
+  It accepts `certificate_authority` and `replace_dns_record`. To approve a
+  replacement, send `replace_dns_record: true` and the `dns_conflict_token` from
+  that hostname's latest conflict response. A changed record set requires new
+  approval. If it changes after acceptance, resolve the conflict in the App’s
+  Domains before resuming the Setup. Confirmation checks and reserves hostnames
+  before creating resources; the worker creates all Domains before it queues
+  any first Deployment.
+  If a Database fails to start, repair it through its ordinary Database page
+  and resume the Setup. Pending Setups recover after restart, and a Setup
+  blocked on a Database that is now running can resume at startup.
+  Public DNS and Certificates follow the normal Domain workflow and never
+  gate internal Deployment health. The Setup page shows both separately.
+  The Project’s **Template Setups** list and each Setup page show created
+  resources, blockers and each App’s first Deployment. A blocked Setup can be
+  resumed or abandoned without deleting resources. Setup completes when all
+  first Deployments are queued; each ordinary App owns its own Deployment
+  status, logs and retry.
 - **Development.** `make web-dev`, or the compose stack's `web` service,
   runs Vite with hot reload and proxies `/api` to Pantalan. Vite serves
   `index.html` for every path, so the page gate and the CSP don't apply

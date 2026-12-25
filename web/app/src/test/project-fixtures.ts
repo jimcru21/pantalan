@@ -38,6 +38,7 @@ export function projectPageApi(
 ): Api {
   return {
     [`GET /api/v1/projects/${project.id}`]: () => json<Project>(project),
+    [`GET /api/v1/projects/${project.id}/template-setups`]: () => json([]),
     "GET /api/v1/apps": () => json<AppListItem[]>(apps),
     "GET /api/v1/databases": () => json<Database[]>(databases),
     "GET /api/v1/nodes": () => json<NodeListItem[]>([anAppNode()]),

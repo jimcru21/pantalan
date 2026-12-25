@@ -482,8 +482,11 @@ type Runtime interface {
 	// (EXPOSE), sorted; none is an empty list.
 	ExposedPorts(ctx context.Context, image string) ([]int, error)
 	// Running answers whether the container is running now: false once
-	// it has exited.
+	// it has exited, ErrNotFound if it does not exist.
 	Running(ctx context.Context, containerID string) (bool, error)
+	// ContainerStatus distinguishes a created container from one that exited.
+	// ErrNotFound means there is no container with this name or ID.
+	ContainerStatus(ctx context.Context, containerID string) (string, error)
 	// Upstream returns the host:port the container's port is published on
 	// now. It changes when Docker restarts the container.
 	Upstream(ctx context.Context, containerID string, port int) (string, error)
@@ -567,7 +570,8 @@ type ContainerLogs interface {
 }
 
 type HealthChecker interface {
-	// Wait blocks until upstream is serving or gives up with an error.
+	// Wait blocks until the container is serving. Upstream is host:port,
+	// optionally with a declared HTTP readiness path.
 	Wait(ctx context.Context, upstream string) error
 }
 
@@ -726,10 +730,11 @@ type Cloudflare interface {
 
 // CloudflareRecord is a DNS record of a hostname in a Cloudflare zone.
 type CloudflareRecord struct {
-	ID      string
-	Type    string // A, AAAA or CNAME
-	Content string // the address or hostname it points at
-	Proxied bool
+	ID         string
+	Type       string // A, AAAA or CNAME
+	Content    string // the address or hostname it points at
+	Proxied    bool
+	ModifiedOn string // Cloudflare's revision timestamp for the record.
 	// Managed is true when it carries Pantalan's marker: Pantalan
 	// created or adopted it, and may change or delete it.
 	Managed bool
@@ -808,6 +813,21 @@ type CloudflareConnections interface {
 	SaveCloudflareConnection(ctx context.Context, c domain.CloudflareConnection) error
 	// DeleteCloudflareConnection removes the Connection, if there is one.
 	DeleteCloudflareConnection(ctx context.Context) error
+}
+
+type TemplateSetupStore interface {
+	CreateTemplateSetup(context.Context, TemplateSetupRecord) error
+	GetTemplateSetup(ctx context.Context, project, id string) (TemplateSetupRecord, error)
+	ListTemplateSetups(ctx context.Context, project string) ([]TemplateSetupRecord, error)
+	PendingTemplateSetups(context.Context) ([]TemplateSetupRecord, error)
+	UpdateTemplateSetup(context.Context, TemplateSetupRecord, domain.TemplateSetupStatus) error
+	CheckTemplateInternalName(ctx context.Context, project, name string) error
+	CheckTemplateHostname(ctx context.Context, hostname string) error
+	CreateTemplateDomain(ctx context.Context, project, setup, app string, d domain.Domain) error
+	// CreateTemplateWorkloads writes the Apps, Databases and checkpoint, clearing
+	// credentials from the accepted plan in the same transaction.
+	CreateTemplateWorkloads(context.Context, TemplateSetupRecord) error
+	ResumeFixedTemplateDatabases(context.Context) error
 }
 
 type CatalogStore interface {

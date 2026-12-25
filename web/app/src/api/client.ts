@@ -1,3 +1,5 @@
+import type { ErrorResponse } from "@/api/generated/httpapi";
+
 // The one way the SPA talks to /api/v1. Requests carry the session cookie
 // (fetch sends it to the same origin by default). Use `request` for every
 // call behind sign-in: a 401 from it means the session has ended, and the
@@ -15,13 +17,21 @@ export class ApiError extends Error {
   readonly retryAfter?: number;
   /** The JSON name of the body field the error is about, e.g. "domain". */
   readonly field?: string;
+  readonly dnsConflictToken?: string;
 
-  constructor(status: number, message: string, retryAfter?: number, field?: string) {
+  constructor(
+    status: number,
+    message: string,
+    retryAfter?: number,
+    field?: string,
+    dnsConflictToken?: string,
+  ) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.retryAfter = retryAfter;
     this.field = field;
+    this.dnsConflictToken = dnsConflictToken;
   }
 }
 
@@ -93,8 +103,8 @@ export async function requestPublic<T>(
     body: json === undefined ? undefined : JSON.stringify(json),
   });
   if (!res.ok) {
-    const { message, field } = await errorBody(res);
-    throw new ApiError(res.status, message, retryAfter(res), field);
+    const { message, field, dnsConflictToken } = await errorBody(res);
+    throw new ApiError(res.status, message, retryAfter(res), field, dnsConflictToken);
   }
   if (res.status === 204) return undefined as T;
   return (await res.json()) as T;
@@ -103,12 +113,18 @@ export async function requestPublic<T>(
 // The API's ErrorResponse body, {"error": "...", "field"?: "..."}, or the
 // status text when there's none (e.g. the plain-text 401 or the
 // cross-origin 403).
-async function errorBody(res: Response): Promise<{ message: string; field?: string }> {
+async function errorBody(res: Response): Promise<{
+  message: string;
+  field?: string;
+  dnsConflictToken?: string;
+}> {
   try {
-    const body = (await res.json()) as { error?: unknown; field?: unknown };
+    const body = (await res.json()) as Partial<Record<keyof ErrorResponse, unknown>>;
     if (typeof body.error === "string") {
       const field = typeof body.field === "string" && body.field !== "" ? body.field : undefined;
-      return { message: body.error, field };
+      const dnsConflictToken =
+        typeof body.dns_conflict_token === "string" ? body.dns_conflict_token : undefined;
+      return { message: body.error, field, dnsConflictToken };
     }
   } catch {
     // not JSON

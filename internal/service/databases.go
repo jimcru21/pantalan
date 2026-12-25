@@ -9,6 +9,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -70,8 +71,9 @@ type DatabaseDeps struct {
 // Database only through the runtime (ADR 0008): its health check runs
 // inside its container, and it publishes no port.
 type DatabaseService struct {
-	deps DatabaseDeps
-	runs *databaseRuns
+	deps           DatabaseDeps
+	runs           *databaseRuns
+	templateStarts sync.WaitGroup
 }
 
 // databaseRuns are the starts running in the background, by Database
@@ -106,6 +108,34 @@ func NewDatabaseService(deps DatabaseDeps) *DatabaseService {
 // starts in the background (pulling the image may take minutes), and its
 // state goes on to running, or failed with why.
 func (s *DatabaseService) Create(ctx context.Context, db domain.Database) (domain.Database, error) {
+	db, err := s.prepareNewDatabase(ctx, db)
+	if err != nil {
+		return domain.Database{}, err
+	}
+	node, d, err := s.deps.AppNodes.Docker(ctx, db.NodeID)
+	if err != nil {
+		return domain.Database{}, err
+	}
+	release, err := s.deps.Turns.DatabaseWork(node)
+	if err != nil {
+		return domain.Database{}, err
+	}
+	if err := s.prepareDatabaseStart(ctx, d.Runtime, db); err != nil {
+		release()
+		return domain.Database{}, err
+	}
+	if err := s.deps.Databases.CreateDatabase(ctx, db); err != nil {
+		release()
+		return domain.Database{}, fmt.Errorf("create database: %w", err)
+	}
+	s.deps.AdminTools.Changed(ctx, db.ProjectID, db.Engine)
+	s.runs.mu.Lock()
+	defer s.runs.mu.Unlock()
+	s.launch(context.WithoutCancel(ctx), db, release, func(ctx context.Context) { s.start(ctx, d.Runtime, db) })
+	return db, nil
+}
+
+func (s *DatabaseService) prepareNewDatabase(ctx context.Context, db domain.Database) (domain.Database, error) {
 	if db.Size == "" {
 		db.Size = domain.SizeSmall
 	}
@@ -121,37 +151,20 @@ func (s *DatabaseService) Create(ctx context.Context, db domain.Database) (domai
 	if err != nil {
 		return domain.Database{}, err
 	}
-	node, d, err := s.deps.AppNodes.Docker(ctx, id)
-	if err != nil {
-		return domain.Database{}, err
-	}
-	release, err := s.deps.Turns.DatabaseWork(node)
-	if err != nil {
-		return domain.Database{}, err
-	}
-	if err := s.fitsNode(ctx, d.Runtime, db.Size); err != nil {
-		release()
-		return domain.Database{}, err
-	}
-	if err := s.deps.Private.Prepare(ctx, node.ID, db.ProjectID); err != nil {
-		release()
-		return domain.Database{}, err
-	}
 	db.ID, db.CreatedAt, db.State = domain.NewID(), s.deps.Now().UTC(), domain.DatabaseStarting
-	db.NodeID = node.ID
+	db.NodeID = id
 	db.DailyBackups, db.KeepBackups = hasBackups(db), domain.DefaultKeepBackups
 	if engineOf(db.Engine).rootPassword {
 		db.RootPassword = generatePassword()
 	}
-	if err := s.deps.Databases.CreateDatabase(ctx, db); err != nil {
-		release()
-		return domain.Database{}, fmt.Errorf("create database: %w", err)
-	}
-	s.deps.AdminTools.Changed(ctx, db.ProjectID, db.Engine)
-	s.runs.mu.Lock()
-	defer s.runs.mu.Unlock()
-	s.launch(ctx, db, release, func(ctx context.Context) { s.start(ctx, d.Runtime, db) })
 	return db, nil
+}
+
+func (s *DatabaseService) prepareDatabaseStart(ctx context.Context, rt Runtime, db domain.Database) error {
+	if err := s.fitsNode(ctx, rt, db.Size); err != nil {
+		return err
+	}
+	return s.deps.Private.Prepare(ctx, db.NodeID, db.ProjectID)
 }
 
 // runtimeOf reaches the Database's assigned App Node. An offline Node
@@ -191,7 +204,11 @@ func (s *DatabaseService) Recover(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		s.launch(ctx, db, release, func(ctx context.Context) { s.watch(ctx, db) })
+		if db.FirstStartPending {
+			s.launchTemplateDatabase(ctx, db, release)
+		} else {
+			s.launch(context.WithoutCancel(ctx), db, release, func(ctx context.Context) { s.watch(ctx, db) })
+		}
 	}
 	return nil
 }
@@ -341,7 +358,7 @@ func (s *DatabaseService) relaunch(ctx context.Context, rt Runtime, db domain.Da
 		release()
 		return domain.Database{}, err
 	}
-	s.launch(ctx, db, release, func(ctx context.Context) { s.replace(ctx, rt, db, wipe) })
+	s.launch(context.WithoutCancel(ctx), db, release, func(ctx context.Context) { s.replace(ctx, rt, db, wipe) })
 	return db, nil
 }
 
@@ -383,7 +400,7 @@ func (s *DatabaseService) Delete(ctx context.Context, id string) error {
 // action halts it, then calls release, which gives back the start's turn
 // on its App Node. s.runs.mu must be held.
 func (s *DatabaseService) launch(ctx context.Context, db domain.Database, release func(), run func(context.Context)) {
-	ctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	ctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	s.runs.m[db.ID] = databaseRun{cancel: cancel, done: done}
 	go func() {
@@ -685,12 +702,19 @@ func DatabaseHealthCheck(db domain.Database) []string { return engineOf(db.Engin
 // databaseContainerName names a Database's container and its volume.
 func databaseContainerName(id string) string { return domain.DatabaseContainerPrefix + id }
 
-func (s *DatabaseService) start(ctx context.Context, rt Runtime, db domain.Database) {
-	for _, network := range []string{networkName(db.ProjectID), databasesNetworkName(db.ProjectID)} {
-		if err := rt.EnsureNetwork(ctx, network, map[string]string{domain.ProjectLabel: db.ProjectID}); err != nil {
-			s.setState(ctx, db, domain.DatabaseFailed, fmt.Sprintf("create the Project's network: %v", err))
-			return
+func ensureDatabaseNetworks(ctx context.Context, rt Runtime, project string) error {
+	for _, network := range []string{networkName(project), databasesNetworkName(project)} {
+		if err := rt.EnsureNetwork(ctx, network, map[string]string{domain.ProjectLabel: project}); err != nil {
+			return fmt.Errorf("create the Project's network: %w", err)
 		}
+	}
+	return nil
+}
+
+func (s *DatabaseService) start(ctx context.Context, rt Runtime, db domain.Database) {
+	if err := ensureDatabaseNetworks(ctx, rt, db.ProjectID); err != nil {
+		s.setState(ctx, db, domain.DatabaseFailed, err.Error())
+		return
 	}
 	if _, err := rt.Start(ctx, DatabaseContainer(db)); err != nil {
 		s.setState(ctx, db, domain.DatabaseFailed, fmt.Sprintf("start the container: %v", err))
@@ -752,6 +776,12 @@ func (s *DatabaseService) watch(ctx context.Context, db domain.Database) {
 func (s *DatabaseService) setState(ctx context.Context, db domain.Database, state domain.DatabaseState, reason string) {
 	if ctx.Err() != nil {
 		return
+	}
+	// A Docker error can include the command and a Database Log can echo credentials.
+	for _, secret := range []string{db.RootPassword, db.Password} {
+		if secret != "" {
+			reason = strings.ReplaceAll(reason, secret, "[redacted]")
+		}
 	}
 	if err := s.deps.Databases.SetDatabaseState(ctx, db.ID, state, reason); err != nil {
 		s.deps.Log.Error("record database state", "database", db.ID, "state", state, "err", err)

@@ -184,11 +184,23 @@ func exposedPorts(config string) ([]int, error) {
 
 // Running asks Docker whether the container is running now.
 func (r *Runtime) Running(ctx context.Context, containerID string) (bool, error) {
-	out, err := execx.Output(r.command(ctx, "container", "inspect", "--format", "{{.State.Running}}", containerID))
-	if err != nil {
-		return false, fmt.Errorf("inspect container: %w", err)
+	out, err := r.inspectState(ctx, containerID, "{{.State.Running}}")
+	return out == "true", err
+}
+
+func (r *Runtime) ContainerStatus(ctx context.Context, containerID string) (string, error) {
+	return r.inspectState(ctx, containerID, "{{.State.Status}}")
+}
+
+func (r *Runtime) inspectState(ctx context.Context, containerID, format string) (string, error) {
+	out, err := execx.Output(r.command(ctx, "container", "inspect", "--format", format, containerID))
+	if err != nil && (strings.Contains(err.Error(), "No such container") || strings.Contains(err.Error(), "No such object")) {
+		return "", fmt.Errorf("%w: %v", domain.ErrNotFound, err)
 	}
-	return strings.TrimSpace(out) == "true", nil
+	if err != nil {
+		return "", fmt.Errorf("inspect container: %w", err)
+	}
+	return strings.TrimSpace(out), nil
 }
 
 // Upstream asks Docker where the container's port is published now. Docker

@@ -1,6 +1,11 @@
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { request } from "@/api/client";
-import type { Catalog } from "@/api/generated/httpapi";
+import type {
+  Catalog,
+  InternalNamePreview,
+  InternalNamePreviewRequest,
+  TemplateReview,
+} from "@/api/generated/httpapi";
 
 const path = "/api/v1/catalog";
 const key = ["catalog"] as const;
@@ -13,6 +18,39 @@ export function useCatalog(open: boolean) {
     enabled: open,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
+    retry: false,
+  });
+}
+
+export function useTemplateReview(projectId: string, slug: string) {
+  return useQuery({
+    queryKey: ["template-review", projectId, slug],
+    queryFn: ({ signal }) =>
+      request<TemplateReview>(
+        `/api/v1/projects/${encodeURIComponent(projectId)}/templates/${encodeURIComponent(slug)}/review`,
+        { method: "POST", signal },
+      ),
+    gcTime: 0,
+    refetchOnMount: "always",
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    retry: false,
+  });
+}
+
+export function useInternalNamePreview(name: string) {
+  const json = { name } satisfies InternalNamePreviewRequest;
+  return useQuery({
+    queryKey: ["internal-name-preview", name],
+    queryFn: ({ signal }) =>
+      request<InternalNamePreview>("/api/v1/internal-name-preview", {
+        method: "POST",
+        json,
+        signal,
+      }),
+    enabled: !!name.trim(),
+    staleTime: Infinity,
+    gcTime: 0,
     retry: false,
   });
 }

@@ -107,11 +107,12 @@ func (c *Client) Records(ctx context.Context, token, zoneID, hostname string) ([
 	records := []service.CloudflareRecord{}
 	for page := 1; ; page++ {
 		var got []struct {
-			ID      string `json:"id"`
-			Type    string `json:"type"`
-			Content string `json:"content"`
-			Proxied bool   `json:"proxied"`
-			Comment string `json:"comment"`
+			ID         string `json:"id"`
+			Type       string `json:"type"`
+			Content    string `json:"content"`
+			Proxied    bool   `json:"proxied"`
+			Comment    string `json:"comment"`
+			ModifiedOn string `json:"modified_on"`
 		}
 		path := fmt.Sprintf("/zones/%s/dns_records?name=%s&per_page=%d&page=%d", url.PathEscape(zoneID), url.QueryEscape(hostname), perPage, page)
 		pages, err := c.call(ctx, http.MethodGet, path, token, nil, &got)
@@ -120,7 +121,7 @@ func (c *Client) Records(ctx context.Context, token, zoneID, hostname string) ([
 		}
 		for _, r := range got {
 			if r.Type == "A" || r.Type == "AAAA" || r.Type == "CNAME" {
-				records = append(records, service.CloudflareRecord{ID: r.ID, Type: r.Type, Content: r.Content, Proxied: r.Proxied, Managed: r.Comment == marker})
+				records = append(records, service.CloudflareRecord{ID: r.ID, Type: r.Type, Content: r.Content, Proxied: r.Proxied, Managed: r.Comment == marker, ModifiedOn: r.ModifiedOn})
 			}
 		}
 		if page >= pages {
