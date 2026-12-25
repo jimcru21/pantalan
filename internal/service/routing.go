@@ -31,6 +31,7 @@ func appWithDomain(ctx context.Context, apps AppRepository, hostname string) (do
 type liveRoute struct {
 	node, upstream, deploymentID, containerID string
 	port                                      int
+	update                                    upstreamUpdate
 }
 
 // liveAt is where an App is served with dep live; one that names no App

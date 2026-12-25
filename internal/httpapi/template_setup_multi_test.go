@@ -31,7 +31,7 @@ func testPartialSetupAdmission(t *testing.T, saveSecond bool) {
 	review := s.setupReview(project, session)
 	path := "/api/v1/projects/" + project + "/template-setups/6b920ad4-01de-4c52-90f2-2858a1b50c81"
 	body := setupConfirmation(t, review, "", domain.FirstNodeID)
-	exec := s.setupCheckpointSQL()
+	exec := s.execStoreSQL()
 	// The second Deployment's checkpoint also completes this Setup.
 	exec(`CREATE TRIGGER interrupt_admission_checkpoint BEFORE UPDATE ON template_setups
 		WHEN NEW.status = 'complete' BEGIN SELECT RAISE(ABORT, 'interrupted admission checkpoint'); END`)

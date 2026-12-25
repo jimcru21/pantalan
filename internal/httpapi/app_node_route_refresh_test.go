@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -56,6 +57,14 @@ func awaitRouteEvent(t *testing.T, done <-chan struct{}, what string) {
 	}
 }
 
+func reconnectAppRoutes(t *testing.T, agent *fakeNodeAgent, nextRoutes func() <-chan struct{}) {
+	t.Helper()
+	agent.cut()
+	done := nextRoutes()
+	agent.reconnect()
+	awaitRouteEvent(t, done, "reconnected proxy's routes")
+}
+
 func (rt *fakeRuntime) rebindPort(id, addr string) {
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
@@ -68,13 +77,6 @@ func TestReconnectKeepsTheRoutedDeploymentThroughRetirement(t *testing.T) {
 	s := newSeam(t)
 	node, agent, nextRoutes := s.observeAppRoutes("node-b")
 	rt := s.appNode(node)
-	reconnect := func() {
-		t.Helper()
-		agent.cut()
-		done := nextRoutes()
-		agent.reconnect()
-		awaitRouteEvent(t, done, "reconnected proxy's routes")
-	}
 	const host, otherHost = "web.example.test", "other.example.test"
 	deploy := func(name, host, revision string) (app, dep string) {
 		rt.listenAt(revisionBackend(t, revision))
@@ -111,7 +113,7 @@ func TestReconnectKeepsTheRoutedDeploymentThroughRetirement(t *testing.T) {
 	s.deploymentReads.beforeRetireSave.Store(&holdRetirement)
 	done := s.runQueuedInBackground()
 	build.started(t)
-	reconnect()
+	reconnectAppRoutes(t, agent, nextRoutes)
 	answers("reconnect before publication", "v1")
 	build.finish()
 	awaitRouteEvent(t, retiring, "publication before the previous Deployment's retirement")
@@ -122,7 +124,7 @@ func TestReconnectKeepsTheRoutedDeploymentThroughRetirement(t *testing.T) {
 	}
 
 	rt.rebindPort(old, movedOldPort)
-	reconnect()
+	reconnectAppRoutes(t, agent, nextRoutes)
 	answers("reconnect before retirement", "v2")
 
 	var current string
@@ -135,7 +137,7 @@ func TestReconnectKeepsTheRoutedDeploymentThroughRetirement(t *testing.T) {
 		t.Fatal("the routed replacement container is missing")
 	}
 	rt.rebindPort(current, revisionBackend(t, "v2 on its new port"))
-	reconnect()
+	reconnectAppRoutes(t, agent, nextRoutes)
 	answers("replacement port changed before retirement", "v2 on its new port")
 
 	direct := revisionBackend(t, "v2 after direct refresh")
@@ -169,12 +171,12 @@ func TestReconnectKeepsTheRoutedDeploymentThroughRetirement(t *testing.T) {
 		return nil
 	}
 	rt.mu.Unlock()
-	reconnect()
+	reconnectAppRoutes(t, agent, nextRoutes)
 	answers("failed lookup", "v2 after direct refresh")
 	rt.mu.Lock()
 	rt.upstreamLookup = nil
 	rt.mu.Unlock()
-	reconnect()
+	reconnectAppRoutes(t, agent, nextRoutes)
 	answers("recovered lookup", "v2 after Docker recovered")
 	if got := s.get(path+replacement, withToken(adminToken)); field(t, got, "status") != "live" || field(t, got, "upstream") != recovered {
 		t.Errorf("replacement after recovery = %s, want live at %s", got.body, recovered)
@@ -187,7 +189,7 @@ func TestReconnectKeepsTheRoutedDeploymentThroughRetirement(t *testing.T) {
 
 	s.restartWithReopenedStore()
 	rt.rebindPort(current, revisionBackend(t, "v2 after controller restart"))
-	reconnect()
+	reconnectAppRoutes(t, agent, nextRoutes)
 	answers("controller restart with a changed port", "v2 after controller restart")
 }
 
@@ -227,13 +229,6 @@ func testRetainedMoveSource(t *testing.T, restart bool) {
 			t.Errorf("%s: %s answered %d %q, want 200 %q", when, host, got.status, got.body, want)
 		}
 	}
-	reconnect := func(agent *fakeNodeAgent, nextRoutes func() <-chan struct{}) {
-		t.Helper()
-		agent.cut()
-		done := nextRoutes()
-		agent.reconnect()
-		awaitRouteEvent(t, done, "reconnected proxy's routes")
-	}
 	notServed := func(agent *fakeNodeAgent, names ...string) {
 		t.Helper()
 		for _, name := range names {
@@ -254,7 +249,7 @@ func testRetainedMoveSource(t *testing.T, restart bool) {
 	move()
 	s.builder.fail("")
 	oldRT.rebindPort(old, revisionBackend(t, "previous Deployment after failed move"))
-	reconnect(oldAgent, nextSourceRoutes)
+	reconnectAppRoutes(t, oldAgent, nextSourceRoutes)
 	answers("source reconnect after failed move", oldAgent, "previous Deployment after failed move")
 	notServed(newAgent, host)
 	appPath := "/api/v1/apps/" + app
@@ -291,10 +286,10 @@ func testRetainedMoveSource(t *testing.T, restart bool) {
 	oldRT.rebindPort(old, updated)
 	failLookup := func(_ string, _ int) error { return errors.New("Docker cannot read the published port") }
 	setLookup(failLookup)
-	reconnect(oldAgent, nextSourceRoutes)
+	reconnectAppRoutes(t, oldAgent, nextSourceRoutes)
 	answers("source reconnect with lookup failure", oldAgent, "previous Deployment after failed move")
 	setLookup(nil)
-	reconnect(oldAgent, nextSourceRoutes)
+	reconnectAppRoutes(t, oldAgent, nextSourceRoutes)
 	answers("source reconnect with recovered port", oldAgent, "previous Deployment at new port")
 	notServed(oldAgent, disabled, removed, manual)
 	answers("destination after source reconnect", newAgent, "replacement Deployment")
@@ -303,7 +298,7 @@ func testRetainedMoveSource(t *testing.T, restart bool) {
 	}
 
 	newRT.rebindPort(newRT.containersOf(app)[0], revisionBackend(t, "replacement Deployment at new port"))
-	reconnect(newAgent, nextDestRoutes)
+	reconnectAppRoutes(t, newAgent, nextDestRoutes)
 	answers("destination reconnect", newAgent, "replacement Deployment at new port")
 	answers("source after destination reconnect", oldAgent, "previous Deployment at new port")
 
@@ -341,7 +336,7 @@ func testRetainedMoveSource(t *testing.T, restart bool) {
 
 	retired := nextSourceRoutes()
 	s.cloudflare.fail("")
-	reconnect(newAgent, nextDestRoutes) // the destination retries its managed DNS
+	reconnectAppRoutes(t, newAgent, nextDestRoutes) // the destination retries its managed DNS
 	awaitRouteEvent(t, retired, "DNS settlement to publish the source table")
 	notServed(oldAgent, host, disabled, removed, manual)
 	// After a restart the retirement worker may still need to finish the
@@ -368,11 +363,138 @@ func testRetainedMoveSource(t *testing.T, restart bool) {
 		notServed(oldAgent, host)
 	}
 	setLookup(nil)
-	reconnect(oldAgent, nextSourceRoutes)
+	reconnectAppRoutes(t, oldAgent, nextSourceRoutes)
 	notServed(oldAgent, host, disabled, removed, manual)
 	answers("destination after source retirement", newAgent, "replacement Deployment at new port")
 	if got := s.get(appPath+"/deployments/"+previous, withToken(adminToken)); field(t, got, "status") != "superseded" || field(t, got, "upstream") != updated {
 		t.Errorf("retired Deployment after DNS settlement = %s, want superseded and its last known address", got.body)
+	}
+}
+
+func TestDirectRefreshWinsOverAnOlderReconnectLookup(t *testing.T) {
+	for _, tc := range []struct {
+		name                   string
+		directFirst, unchanged bool
+	}{
+		{name: "reconnect finishes first"},
+		{name: "direct refresh finishes first", directFirst: true},
+		{name: "direct refresh confirms the original address", directFirst: true, unchanged: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := newSeam(t)
+			node, agent, nextRoutes := s.observeAppRoutes("node-b")
+			rt := s.appNode(node)
+			const host = "web.example.test"
+			original := revisionBackend(t, "original address")
+			rt.listenAt(original)
+			app := s.createPrivateApp("web")
+			s.mustAddDomain(app, host)
+			dep := s.deployNow(app, "v1")
+			container := rt.containersOf(app)[0]
+			rt.rebindPort(container, revisionBackend(t, "reconnect address"))
+			wantBody := "restart address"
+			var newAddress string
+			if tc.unchanged {
+				newAddress, wantBody = original, "original address"
+			} else {
+				newAddress = revisionBackend(t, wantBody)
+			}
+
+			reconnectStarted, directStarted := make(chan struct{}), make(chan struct{})
+			reconnectRelease, directRelease := make(chan struct{}), make(chan struct{})
+			releaseReconnect := sync.OnceFunc(func() { close(reconnectRelease) })
+			releaseDirect := sync.OnceFunc(func() { close(directRelease) })
+			defer releaseReconnect()
+			defer releaseDirect()
+			var lookups atomic.Int32
+			rt.mu.Lock()
+			rt.upstreamLookup = func(id string, _ int) error {
+				if id == container {
+					switch lookups.Add(1) {
+					case 1:
+						close(reconnectStarted)
+						<-reconnectRelease
+					case 2:
+						close(directStarted)
+						<-directRelease
+					}
+				}
+				return nil
+			}
+			rt.mu.Unlock()
+			agent.cut()
+			agent.reconnect()
+			awaitRouteEvent(t, reconnectStarted, "reconnect to read Docker's address")
+			// The reconnect already read the old port; Docker now exposes the
+			// port that the direct refresh after Restart will read.
+			rt.rebindPort(container, newAddress)
+			restarted := make(chan struct{})
+			t.Cleanup(func() { <-restarted })
+			go func() {
+				defer close(restarted)
+				if got := s.do(http.MethodPost, "/api/v1/apps/"+app+"/restart", "", withToken(adminToken)); got.status != http.StatusOK {
+					t.Errorf("restart = %d %q, want 200", got.status, got.body)
+				}
+			}()
+			awaitRouteEvent(t, directStarted, "direct refresh to read Docker's new address")
+			finishReconnect := func() {
+				republished := nextRoutes()
+				releaseReconnect()
+				awaitRouteEvent(t, republished, "reconnect to publish routes")
+			}
+			finishDirect := func() {
+				releaseDirect()
+				awaitRouteEvent(t, restarted, "direct restart to finish")
+			}
+			if tc.directFirst {
+				finishDirect()
+				finishReconnect()
+			} else {
+				finishReconnect()
+				finishDirect()
+			}
+			if got := agent.request(host); got.status != http.StatusOK || got.body != wantBody {
+				t.Errorf("Domain answered %d %q, want 200 %q", got.status, got.body, wantBody)
+			}
+			if got := s.get("/api/v1/apps/"+app+"/deployments/"+dep, withToken(adminToken)); field(t, got, "upstream") != newAddress {
+				t.Errorf("live Deployment = %s, want the restart address %s", got.body, newAddress)
+			}
+		})
+	}
+}
+
+func TestDirectRefreshServesTheNewAddressWhenSQLiteCannotSaveIt(t *testing.T) {
+	s := newSeam(t)
+	node, agent, nextRoutes := s.observeAppRoutes("node-b")
+	rt := s.appNode(node)
+	const host = "web.example.test"
+	original := revisionBackend(t, "original address")
+	rt.listenAt(original)
+	app := s.createPrivateApp("web")
+	s.mustAddDomain(app, host)
+	dep := s.deployNow(app, "v1")
+	newAddress := revisionBackend(t, "restart address")
+	rt.rebindPort(rt.containersOf(app)[0], newAddress)
+
+	exec := s.execStoreSQL()
+	exec(`CREATE TRIGGER fail_upstream_save BEFORE UPDATE OF upstream ON deployments
+		BEGIN SELECT RAISE(FAIL, 'cannot save refreshed upstream'); END`)
+	s.appAction(app, "restart")
+	if !strings.Contains(s.notifyLog.String(), "save refreshed upstream") {
+		t.Error("the SQLite address write failure was not logged")
+	}
+	if got := agent.request(host); got.status != http.StatusOK || got.body != "restart address" {
+		t.Errorf("Domain with a failed save answered %d %q, want 200 and the restart address", got.status, got.body)
+	}
+	path := "/api/v1/apps/" + app + "/deployments/" + dep
+	if got := s.get(path, withToken(adminToken)); field(t, got, "status") != "live" || field(t, got, "upstream") != original {
+		t.Errorf("Deployment with a failed save = %s, want live at the original durable address", got.body)
+	}
+
+	exec(`DROP TRIGGER fail_upstream_save`)
+	reconnectAppRoutes(t, agent, nextRoutes)
+	if got := s.get(path, withToken(adminToken)); field(t, got, "status") != "live" || field(t, got, "upstream") != newAddress {
+		t.Errorf("Deployment after reconnect = %s, want live at the recovered address %s", got.body, newAddress)
 	}
 }
 

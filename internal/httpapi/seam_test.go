@@ -2,6 +2,7 @@ package httpapi_test
 
 import (
 	"context"
+	"database/sql"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -222,6 +223,25 @@ func withBuildNodeRegistry(registry, relay string) seamOption {
 // up the root runner's units.
 func withoutUpgradeUnit() seamOption {
 	return func(c *seamConfig) { c.noUpgradeUnit = true }
+}
+
+func (s *seam) execStoreSQL() func(string) {
+	s.t.Helper()
+	db, err := sql.Open("sqlite", filepath.Join(s.storeDir, sqlite.FileName))
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	s.t.Cleanup(func() {
+		if err := db.Close(); err != nil {
+			s.t.Error(err)
+		}
+	})
+	return func(statement string) {
+		s.t.Helper()
+		if _, err := db.ExecContext(s.t.Context(), statement); err != nil {
+			s.t.Fatal(err)
+		}
+	}
 }
 
 // nodeWebhookSecret is the Node's webhook secret unless a test sets another.

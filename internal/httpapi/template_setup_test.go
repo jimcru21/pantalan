@@ -75,7 +75,7 @@ func TestTemplateSetupReportsSavedProgressWithAnEmptyAppBesideAProvisionedApp(t 
 	const hostname = "workbench.example.test"
 	body := confirmSetupDomain(t, review, "", hostname, nil)
 
-	exec := s.setupCheckpointSQL()
+	exec := s.execStoreSQL()
 	// The second Volume is written, but its saved checkpoint is interrupted.
 	exec(`CREATE TRIGGER interrupt_second_volume BEFORE UPDATE ON template_setups
 		WHEN NEW.step = 3 BEGIN SELECT RAISE(ABORT, 'interrupted second Volume checkpoint'); END`)
@@ -157,7 +157,7 @@ func TestTemplateSetupReplayChecksEmptyAppsInDeclarationOrder(t *testing.T) {
 			project, session := s.project(), withSession(s.signedIn())
 			path := "/api/v1/projects/" + project + "/template-setups/6b920ad4-01de-4c52-90f2-2858a1b50c81"
 			body := confirmSetupDomain(t, s.setupReview(project, session), "", hostname, nil)
-			exec := s.setupCheckpointSQL()
+			exec := s.execStoreSQL()
 			exec(`CREATE TRIGGER interrupt_volume BEFORE UPDATE ON template_setups
 				WHEN NEW.step = 2 AND NEW.step > OLD.step
 				BEGIN SELECT RAISE(ABORT, 'interrupted Volume checkpoint'); END`)
@@ -197,25 +197,6 @@ func TestTemplateSetupReplayChecksEmptyAppsInDeclarationOrder(t *testing.T) {
 				t.Errorf("restart admitted a Deployment: %d %s", got.status, got.body)
 			}
 		})
-	}
-}
-
-func (s *seam) setupCheckpointSQL() func(string) {
-	s.t.Helper()
-	db, err := sql.Open("sqlite", filepath.Join(s.storeDir, sqlite.FileName))
-	if err != nil {
-		s.t.Fatal(err)
-	}
-	s.t.Cleanup(func() {
-		if err := db.Close(); err != nil {
-			s.t.Error(err)
-		}
-	})
-	return func(statement string) {
-		s.t.Helper()
-		if _, err := db.ExecContext(s.t.Context(), statement); err != nil {
-			s.t.Fatal(err)
-		}
 	}
 }
 
@@ -348,7 +329,7 @@ func TestTemplateSetupRecoversInterruptedCheckpointsWithOriginalResources(t *tes
 			body := setupWithEnv(setupConfirmation(t, review, "Old Workbench", domain.FirstNodeID), secret)
 
 			// Abort the checkpoint write to exercise recovery across the SQLite transaction.
-			exec := s.setupCheckpointSQL()
+			exec := s.execStoreSQL()
 			exec(fmt.Sprintf(`CREATE TRIGGER interrupt_setup BEFORE UPDATE ON template_setups
 				WHEN NEW.step = %d BEGIN SELECT RAISE(ABORT, 'interrupted checkpoint'); END`, step+1))
 			if got := s.do(http.MethodPut, path, body, session); got.status != http.StatusAccepted {
