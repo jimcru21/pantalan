@@ -55,7 +55,9 @@ export function Page({
           {crumbs && (
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
               <Breadcrumb crumbs={crumbs} current={title} />
-              {breadcrumbAction}
+              {breadcrumbAction && (
+                <div className="flex @max-[26rem]:basis-full">{breadcrumbAction}</div>
+              )}
             </div>
           )}
         </div>
@@ -101,7 +103,6 @@ const phoneHeights = {
   line: "",
   node: "max-sm:min-h-[2.8125rem]",
   database: "max-sm:min-h-[5.5rem]",
-  app: "max-sm:min-h-[5.8125rem]",
 };
 
 /**

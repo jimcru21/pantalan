@@ -48,6 +48,7 @@ import { Modal } from "@/components/dialog";
 import { buttonClass, focusRing } from "@/components/form";
 import { largePill, pillClass } from "@/components/status-pill";
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover";
+import { Skeleton } from "@/components/ui/skeleton";
 import { DeploymentsInProgress } from "@/apps/DeploymentsInProgress";
 import { OutOfMemoryNotice } from "@/components/out-of-memory";
 import { Panel, Table, Td } from "@/components/panel";
@@ -65,10 +66,38 @@ import { formatAge, formatRevision, formatTook, revisionLabel, startedAt } from 
 import { cn } from "@/lib/utils";
 import type { AppLogsTabContext } from "@/pages/AppLogsLayout";
 import { SettingsSection } from "@/settings/SettingsSection";
-import { ActionsReserve, MetaReserve, Page } from "@/shell/Page";
+import { Page } from "@/shell/Page";
 import { type Tab, TabLink, Tabs } from "@/shell/Tabs";
 
 const toList = { to: "/projects", label: "Projects" };
+const liveMetaClass =
+  "flex flex-wrap items-baseline gap-x-5 gap-y-1 text-meta text-muted-foreground";
+
+function AppMetaPending() {
+  return (
+    <div aria-hidden className={cn(liveMetaClass, "max-sm:min-h-29")}>
+      <div className="flex h-lh w-71 max-w-full items-center">
+        <Skeleton className="h-3 w-full" />
+      </div>
+      <div className="flex min-w-0 flex-wrap gap-x-5 gap-y-1">
+        <div className="flex h-lh w-43 max-w-full items-center">
+          <Skeleton className="h-3 w-full" />
+        </div>
+        <div className="flex h-lh w-26 items-center">
+          <Skeleton className="h-3 w-full" />
+        </div>
+      </div>
+      <div className="flex min-w-0 flex-wrap gap-x-5 gap-y-1 max-sm:flex-col">
+        <div className="flex h-lh w-50 max-w-full items-center">
+          <Skeleton className="h-3 w-full" />
+        </div>
+        <div className="flex h-lh w-17 items-center">
+          <Skeleton className="h-3 w-full" />
+        </div>
+      </div>
+    </div>
+  );
+}
 
 // offline: Pantalan can't be reached, so nothing it would act on can be asked for.
 export type AppTab = { app: App; offline: boolean };
@@ -95,8 +124,16 @@ export function AppPage() {
       <Page
         title="App"
         crumbs={[toList]}
-        actions={<ActionsReserve />}
-        meta={<MetaReserve phone="app" />}
+        breadcrumbAction={!app.error && <Skeleton className="h-[2.4rem] w-32.5 max-w-full" />}
+        actions={
+          !app.error && (
+            <>
+              <Skeleton className="h-[2.4rem] w-30 max-w-full" />
+              <Skeleton className="h-[2.4rem] w-46 max-w-full" />
+            </>
+          )
+        }
+        meta={!app.error && <AppMetaPending />}
         tabs={<Tabs label="App" tabs={appTabs(appId)} />}
       >
         {app.error ? (
@@ -160,7 +197,7 @@ export function AppPage() {
         deployments ? (
           <LiveDeployment app={app.data} deployment={deployments.live} />
         ) : (
-          <MetaReserve phone="app" />
+          !app.error && <AppMetaPending />
         )
       }
       actions={
@@ -376,10 +413,7 @@ function LiveDeployment({ app, deployment }: { app: App; deployment?: Deployment
   // Stopped, the live Deployment still holds the App's place but serves nothing.
   const stopped = app.state === AppStateStopped;
   return (
-    <section
-      aria-label="Live Deployment"
-      className="flex flex-wrap items-baseline gap-x-5 gap-y-1 text-meta text-muted-foreground"
-    >
+    <section aria-label="Live Deployment" className={liveMetaClass}>
       {deployment ? (
         <>
           <p className="m-0">
