@@ -17,10 +17,14 @@ function upgradeApi(upgrade: Upgrade): Api {
   };
 }
 
-// The pending route also has a banner; wait for the requested page.
-async function banner(title: string) {
-  await screen.findByRole("heading", { level: 1, name: title });
-  return within(screen.getByRole("main")).findByRole("status", { name: "Upgrade" });
+// The pending route has its own banner and timer; wait for the banner that stays mounted.
+function banner(title: string) {
+  return waitFor(() => {
+    const main = within(screen.getByRole("main"));
+    expect(main.getByRole("heading", { level: 1, name: title })).toBeVisible();
+    expect(main.queryByText("Reading this page…")).not.toBeInTheDocument();
+    return main.getByRole("status", { name: "Upgrade" });
+  });
 }
 
 const devel = anUpgrade({ running: "(devel)", can_upgrade: false, cant_upgrade_reason: "devel" });
