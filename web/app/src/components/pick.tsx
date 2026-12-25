@@ -17,6 +17,7 @@ export function Pick({
   onPick,
   listLabel,
   className,
+  disabled,
 }: {
   control: FieldControl;
   name: string;
@@ -26,6 +27,7 @@ export function Pick({
   /** The accessible name of its list of options, such as "Branches". */
   listLabel: string;
   className?: string;
+  disabled?: boolean;
 }) {
   const listId = useId();
   const list = useRef<HTMLUListElement>(null);
@@ -33,7 +35,7 @@ export function Pick({
   const [shown, setShown] = useState(value);
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(-1);
-  const listed = open && options.length > 0;
+  const listed = open && !disabled && options.length > 0;
   // Optional: jsdom has no Popover API.
   useEffect(() => {
     list.current?.togglePopover?.(listed);
@@ -52,6 +54,7 @@ export function Pick({
   const choose = (o: string) => {
     setQuery(o);
     setOpen(false);
+    setActive(-1);
     onPick(o);
   };
   const move = (by: number) => {
@@ -66,11 +69,12 @@ export function Pick({
       <input
         {...control}
         name={name}
+        disabled={disabled}
         role="combobox"
         aria-autocomplete="list"
-        aria-expanded={open}
+        aria-expanded={listed}
         aria-controls={listId}
-        aria-activedescendant={open && active >= 0 ? `${listId}-${active}` : undefined}
+        aria-activedescendant={listed && active >= 0 ? `${listId}-${active}` : undefined}
         className={cn(inputClass, className)}
         style={{ anchorName: anchor }}
         autoComplete="off"
@@ -89,9 +93,9 @@ export function Pick({
         onKeyDown={(e) => {
           if (e.key === "ArrowDown") move(1);
           else if (e.key === "ArrowUp") move(-1);
-          else if (e.key === "Enter" && open && matches[active] !== undefined)
-            choose(matches[active]);
-          else if (e.key === "Escape" && open) setOpen(false);
+          else if (e.key === "Enter" && open) {
+            if (matches[active] !== undefined) choose(matches[active]);
+          } else if (e.key === "Escape" && open) setOpen(false);
           else return;
           // Keeps Enter from submitting the form and Escape from closing the dialog.
           e.preventDefault();
