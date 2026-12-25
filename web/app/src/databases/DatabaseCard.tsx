@@ -82,7 +82,7 @@ export function DatabaseCard({
           </span>
         )}
       </p>
-      <p className="m-0 flex min-w-0 gap-2 border-t pt-3">
+      <p className="mx-0 mt-auto mb-0 flex min-w-0 gap-2 border-t pt-3">
         <span className="truncate text-muted-foreground">{engineLabel(db)}</span>
         <span className="ml-auto shrink-0">{sizeLabel(db.size)}</span>
       </p>

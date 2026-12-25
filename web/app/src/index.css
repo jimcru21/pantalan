@@ -84,6 +84,41 @@
   }
 }
 
+@utility deployment-banner-arrival {
+  animation: deployment-banner-arrival 360ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes deployment-banner-arrival {
+  from {
+    border-color: color-mix(in oklab, var(--progress) 85%, transparent);
+  }
+}
+
+@utility deployment-step-arrival {
+  position: relative;
+
+  &::after {
+    content: "";
+    position: absolute;
+    inset: -2px;
+    pointer-events: none;
+    border: 1px solid currentColor;
+    border-radius: inherit;
+    animation: deployment-step-arrival 360ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+}
+
+@keyframes deployment-step-arrival {
+  from {
+    opacity: 0.75;
+    transform: scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: scale(1.5);
+  }
+}
+
 :root {
   color-scheme: dark;
   --radius: 10px;
@@ -105,9 +140,9 @@
   --accent-foreground: #e3ebf0;
   /* Status tones: the soft background, then the text. */
   --destructive-soft: #3a1917;
-  --destructive: #ff9c94;
+  --destructive: var(--sidebar-destructive);
   --ok-soft: #12301f;
-  --ok: #5fd693;
+  --ok: var(--sidebar-ok);
   --progress-soft: #2a2148;
   --progress: #b9a6ff;
   --warn-soft: #3a2a0e;
@@ -136,9 +171,7 @@
   --sidebar-accent-foreground: #ffffff;
   --sidebar-border: rgb(255 255 255 / 0.1);
   --sidebar-ring: #6aa9f2;
-  /* The connection line at the sidebar's foot: the beacon blinks as each
-     read lands; flare red while Pantalan can't be reached. Both themes. */
-  --sidebar-beacon: #6aa9f2;
+  --sidebar-ok: #5fd693;
   --sidebar-destructive: #ff9c94;
 
   /* The App Log and the Deployment Log read like a terminal in both themes. */
@@ -239,14 +272,26 @@
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-ring: var(--sidebar-ring);
-  --color-sidebar-beacon: var(--sidebar-beacon);
-  --color-sidebar-destructive: var(--sidebar-destructive);
   --color-log: var(--log);
   --color-log-foreground: var(--log-foreground);
   --color-log-muted: var(--log-muted);
 }
 
 @layer base {
+  html:has(#dashboard-header) {
+    --shell-inset: 0.75rem;
+    --page-gutter: 1.5rem;
+    --top-bar-height: 3rem;
+    scroll-padding-top: calc(var(--shell-inset) + var(--top-bar-height));
+  }
+
+  @media (width < 40rem) {
+    html:has(#dashboard-header) {
+      --shell-inset: 0.25rem;
+      --page-gutter: 1rem;
+    }
+  }
+
   * {
     @apply border-border outline-ring/50;
   }

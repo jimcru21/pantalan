@@ -88,7 +88,7 @@ export function DatabasePage() {
   if (!db.data) {
     return (
       <Page
-        loading="the Database"
+        title="Database"
         crumbs={[toList]}
         actions={<ActionsReserve />}
         meta={<MetaReserve phone="database" />}
@@ -97,7 +97,7 @@ export function DatabasePage() {
         {db.error ? (
           <ReadError query={db} what="the Database" every="5 s" />
         ) : (
-          <Loading what="the Database" />
+          <Loading what="the Database" layout="panel" />
         )}
       </Page>
     );

@@ -153,6 +153,82 @@ test("saves and disables an App's public rate limit without deploying", async ({
   }
 });
 
+test("switches Apps from the breadcrumb row without bypassing Settings drafts", async ({
+  page,
+  admin,
+  api,
+}, testInfo) => {
+  const name = `Sample-${randomBytes(4).toString("hex")}`;
+  const project = await api.post("/api/v1/projects", { data: { name } });
+  expect(project.status()).toBe(201);
+  const { id } = (await project.json()) as Project;
+  const apps: App[] = [];
+
+  const createApp = async (appName: string) => {
+    const result = await api.post("/api/v1/apps", {
+      data: { project_id: id, name: appName, repo_url: "https://example.test/acme/web.git" },
+    });
+    expect(result.status()).toBe(201);
+    const app = (await result.json()) as App;
+    apps.push(app);
+    return app;
+  };
+
+  try {
+    const nginx = await createApp("sample-nginx");
+    const worker = await createApp("sample-worker");
+    await page.goto(`/apps/${nginx.id}/settings`);
+    await page.getByLabel("Username").fill(admin.username);
+    await page.getByLabel("Password").fill(admin.password);
+    await page.getByRole("button", { name: "Sign in" }).click();
+
+    const breadcrumb = page.getByRole("navigation", { name: "Breadcrumb" });
+    await expect(breadcrumb.getByRole("link", { name })).toHaveAttribute("href", `/projects/${id}`);
+
+    const switcher = page.getByRole("button", { name: "Switch App" });
+    const picker = page.getByRole("dialog", { name: "Apps in this Project" });
+    const next = picker.getByRole("link", { name: worker.name });
+    await switcher.press("Enter");
+    await expect(next).toBeVisible();
+    await page.screenshot({
+      path: testInfo.outputPath("desktop-navigation.png"),
+      animations: "disabled",
+    });
+    await page.keyboard.press("Escape");
+    await expect(picker).toBeHidden();
+    await expect(switcher).toBeFocused();
+
+    await page.setViewportSize({ width: 360, height: 800 });
+    await page.reload();
+    await expect(breadcrumb.getByRole("link", { name })).toBeVisible();
+    await expect(breadcrumb).toBeInViewport({ ratio: 1 });
+    await switcher.click();
+    await expect(next).toBeInViewport({ ratio: 1 });
+    await page.screenshot({
+      path: testInfo.outputPath("phone-navigation.png"),
+      animations: "disabled",
+    });
+    await page.keyboard.press("Escape");
+    const port = page.getByRole("textbox", { name: "Port", exact: true });
+    await port.fill("4000");
+    await switcher.click();
+    await next.click();
+    const guard = page.getByRole("dialog", { name: "Leave App Settings?" });
+    await guard.getByRole("button", { name: "Keep editing" }).click();
+    await expect(port).toHaveValue("4000");
+    await switcher.click();
+    await next.click();
+    await guard.getByRole("button", { name: "Discard and leave" }).click();
+    await expect(page).toHaveURL(`/apps/${worker.id}`);
+
+    await breadcrumb.getByRole("link", { name }).click();
+    await expect(page.getByRole("heading", { name, level: 1 })).toBeVisible();
+  } finally {
+    for (const app of apps) await api.delete(`/api/v1/apps/${app.id}`);
+    await api.delete(`/api/v1/projects/${id}`);
+  }
+});
+
 test("moves an App to another Project", async ({ page, admin, api }) => {
   const docker = await run("docker", ["version"]).then(
     () => true,

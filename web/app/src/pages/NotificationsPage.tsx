@@ -25,7 +25,7 @@ export function NotificationsPage() {
       title="Notifications"
       actions={data && <ClearAll notifications={data} disabled={clear.isPending} />}
     >
-      {!data && !error && <Loading what="Notifications" />}
+      {!data && !error && <Loading what="Notifications" layout="rows" />}
       <ReadError query={query} what="the Notifications" />
       {clear.error && <FormAlert>Couldn't clear the Notification: {clear.error.message}</FormAlert>}
       {data && data.length === 0 && <p className="m-0 text-muted-foreground">No Notifications.</p>}

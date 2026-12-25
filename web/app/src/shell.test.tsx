@@ -1,5 +1,5 @@
 import { focusManager } from "@tanstack/react-query";
-import { act, screen } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import type { Node, UnseenNotifications } from "@/api/generated/httpapi";
 import { json, status, type Api } from "@/test/network";
@@ -26,20 +26,30 @@ describe("the Dashboard shell", () => {
   it("moves between Overview and Projects without a reload, with back and forward", async () => {
     const { user } = renderApp("/", { api: shellApi });
     expect(await screen.findByRole("heading", { name: "Overview" })).toBeInTheDocument();
-    const shell = screen.getByRole("navigation", { name: "Dashboard" });
+    const shell = within(screen.getByRole("navigation", { name: "Dashboard" }));
+    const work = within(shell.getByRole("list", { name: "Work" }));
+    const infrastructure = within(shell.getByRole("list", { name: "Infrastructure" }));
+    expect(infrastructure.getByRole("link", { name: "Nodes" })).toHaveAttribute("href", "/nodes");
 
-    await user.click(screen.getByRole("link", { name: "Projects" }));
-    expect(await screen.findByRole("heading", { name: "Projects" })).toBeInTheDocument();
+    const bell = screen.getByRole("button", { name: "Notifications" });
+    await user.click(work.getByRole("link", { name: "Projects" }));
+    await screen.findByRole("button", { name: "New Project" });
+    expect(screen.getByRole("heading", { name: "Projects" })).toBeInTheDocument();
     expect(window.location.pathname).toBe("/projects");
     // The same sidebar element: the page swapped its content, not reloaded.
-    expect(screen.getByRole("navigation", { name: "Dashboard" })).toBe(shell);
+    expect(shell.getByRole("list", { name: "Work" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Notifications" })).toBe(bell);
+    expect(work.getByRole("link", { name: "Projects" })).toHaveAttribute("aria-current", "page");
 
     window.history.back();
-    expect(await screen.findByRole("heading", { name: "Overview" })).toBeInTheDocument();
+    await screen.findByRole("region", { name: "Node" });
+    expect(screen.getByRole("heading", { name: "Overview" })).toBeInTheDocument();
     expect(window.location.pathname).toBe("/");
 
     window.history.forward();
-    expect(await screen.findByRole("heading", { name: "Projects" })).toBeInTheDocument();
+    await screen.findByRole("button", { name: "New Project" });
+    expect(screen.getByRole("heading", { name: "Projects" })).toBeInTheDocument();
+    expect(window.location.pathname).toBe("/projects");
   });
 
   it("moves focus to the new page, so it is read from its start", async () => {
@@ -48,11 +58,11 @@ describe("the Dashboard shell", () => {
 
     await user.click(screen.getByRole("link", { name: "Projects" }));
 
-    expect(await screen.findByRole("heading", { name: "Projects" })).toBeInTheDocument();
-    expect(document.activeElement).toBe(screen.getByRole("main"));
+    await waitFor(() => expect(screen.getByRole("main")).toHaveFocus());
+    expect(screen.getByRole("heading", { name: "Projects" })).toBeInTheDocument();
   });
 
-  it("says at the sidebar's foot whether Pantalan can be reached, and since when it can't", async () => {
+  it("keeps the connection status in the sidebar as Pantalan goes offline and returns", async () => {
     let down = false;
     // Pantalan gone: every read gets no answer.
     const api: Api = Object.fromEntries(
@@ -70,7 +80,10 @@ describe("the Dashboard shell", () => {
       ]),
     );
     renderApp("/", { api });
-    expect(await screen.findByText("Live")).toBeInTheDocument();
+    await screen.findByRole("heading", { name: "Overview" });
+    const sidebar = within(screen.getByRole("complementary"));
+    const live = await sidebar.findByRole("button", { name: "Live" });
+    expect(screen.getByRole("button", { name: "Live" })).toBe(live);
 
     down = true;
     act(() => focusManager.setFocused(true)); // refetch now, as the next poll would
@@ -80,6 +93,7 @@ describe("the Dashboard shell", () => {
         selector: "[aria-live] *, [aria-live]",
       }),
     ).toBeInTheDocument();
+    expect(sidebar.getByRole("button", { name: "Can't reach Pantalan" })).toBeInTheDocument();
 
     down = false;
     act(() => focusManager.setFocused(true));
@@ -143,6 +157,7 @@ describe("the Dashboard shell", () => {
     // Each link keeps its accessible name and shows it as a tooltip on focus.
     focusFromTop();
     await user.tab(); // the skip link
+    await user.tab(); // expand sidebar
     await user.tab();
     const focused = document.activeElement;
     expect(focused).toHaveAccessibleName("Overview");
@@ -154,10 +169,11 @@ describe("the Dashboard shell", () => {
     await user.click(await screen.findByRole("button", { name: "Collapse sidebar" }));
     focusFromTop();
     await user.tab(); // the skip link
+    await user.tab(); // expand sidebar
     await user.tab();
     await screen.findByRole("tooltip");
     await user.click(screen.getByRole("link", { name: "Projects" }));
-    await screen.findByRole("heading", { name: "Projects" });
+    await screen.findByRole("button", { name: "New Project" });
 
     expect(document.querySelectorAll("style")).toHaveLength(0);
   });

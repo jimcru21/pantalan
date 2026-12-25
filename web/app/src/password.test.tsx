@@ -27,17 +27,12 @@ const changes = (calls: ApiCall[]) =>
   calls.filter((c) => c.method === "PUT" && c.path === "/api/v1/sessions/current/password");
 
 async function openPanel(api: Api = {}) {
-  const rendered = renderApp("/settings", { api: { ...settingsApi, ...api } });
+  const rendered = renderApp("/settings/account", { api: { ...settingsApi, ...api } });
   const panel = await screen.findByRole("region", { name: "Password" });
   return { ...rendered, panel };
 }
 
 describe("the Password panel", () => {
-  it("is last on the Settings page", async () => {
-    await openPanel();
-    expect(screen.getAllByRole("region").at(-1)).toHaveAccessibleName("Password");
-  });
-
   it("changes the password, then clears its fields and says every other session was signed out", async () => {
     const { user, panel, calls } = await openPanel({
       "PUT /api/v1/sessions/current/password": () => status(204),

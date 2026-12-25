@@ -54,11 +54,11 @@ export function NodePage() {
   }
   if (!node.data) {
     return (
-      <Page loading="the Node" crumbs={[toList]} meta={<MetaReserve phone="node" />}>
+      <Page title="Node" crumbs={[toList]} meta={<MetaReserve phone="node" />}>
         {node.error ? (
           <ReadError query={node} what="the Node" every="5 s" />
         ) : (
-          <Loading what="the Node" />
+          <Loading what="the Node" layout="panel" />
         )}
       </Page>
     );

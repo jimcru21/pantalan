@@ -444,10 +444,10 @@ another.
 
 ## Upgrades
 
-The Dashboard shows the **Release** Pantalan runs at the foot of the
-sidebar, linking to Settings, whose Upgrades panel shows it too; the API
-answers it at `GET /api/v1/upgrade`. A development build shows
-`(devel)` and can't be Upgraded.
+**Settings → Upgrades** shows the **Release** Pantalan runs. When a newer
+Release is available, **Update available** in the sidebar links to that
+panel. The API reports the running Release at `GET /api/v1/upgrade`.
+A development build shows `(devel)` and can't be Upgraded.
 
 When a newer Release exists, the Upgrades panel offers **Upgrade to
 vX.Y.Z**. It asks you to confirm first and links that Release's changelog:

@@ -60,7 +60,7 @@ export function ProjectsPage() {
         />
       }
     >
-      {!data && !error && <Loading what="Projects" />}
+      {!data && !error && <Loading what="Projects" layout="rows" />}
       {error ? (
         <ReadError query={projects} what="the Projects" />
       ) : (
@@ -88,6 +88,7 @@ export function ProjectsPage() {
           <Table
             label="Projects"
             head={["Name", "Apps", "Latest Deployments", "Created"]}
+            stack={matching.length === 0}
             empty={
               data.length === 0
                 ? "No Projects yet. Create one with New Project, then add Apps to it."

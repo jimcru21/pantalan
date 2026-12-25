@@ -178,10 +178,11 @@ function AutomaticUpgrades({ automatic }: { automatic: boolean }) {
   const save = useSetAutomaticUpgrades();
   return (
     <div className="grid gap-2 border-t px-4 py-3 text-meta">
-      <label className="flex cursor-pointer items-center gap-2">
+      <label className="flex cursor-pointer items-center gap-2 max-sm:min-h-11">
         <input
           type="checkbox"
           role="switch"
+          aria-describedby="automatic-upgrades-details"
           checked={automatic}
           disabled={save.isPending}
           onChange={(e) => save.mutate({ automatic: e.target.checked })}
@@ -189,9 +190,19 @@ function AutomaticUpgrades({ automatic }: { automatic: boolean }) {
         />
         Automatic Upgrades
       </label>
-      <p className="m-0 text-muted-foreground">
-        Once a day, Upgrade to the newest Release found. A failed one makes a Notification.
+      <p id="automatic-upgrades-details" className="m-0 text-muted-foreground">
+        Once a day, Upgrade to the newest Release found. An Upgrade restarts the Dashboard. If it
+        fails, Pantalan sends a Notification but does not roll back.
       </p>
+      {(save.isPending || save.isSuccess) && (
+        <p role="status" className="m-0 text-muted-foreground">
+          {save.isPending
+            ? "Saving…"
+            : automatic
+              ? "Automatic Upgrades on."
+              : "Automatic Upgrades off."}
+        </p>
+      )}
       {save.error && <FormAlert>Couldn't save: {save.error.message}</FormAlert>}
     </div>
   );

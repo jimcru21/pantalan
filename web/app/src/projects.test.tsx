@@ -519,19 +519,28 @@ describe("a Project's page", () => {
     }
   });
 
-  it("says it is loading the Project, not a bare title, while it first loads", async () => {
-    const { promise, resolve } = Promise.withResolvers<Response>();
+  it("announces each loading state without showing an empty Project before its Apps arrive", async () => {
+    const project = Promise.withResolvers<Response>();
+    const apps = Promise.withResolvers<Response>();
     renderApp("/projects/p1", {
       api: {
-        ...projectPageApi(shop, []),
-        "GET /api/v1/projects/p1": () => promise,
+        ...projectPageApi(shop),
+        "GET /api/v1/projects/p1": () => project.promise,
+        "GET /api/v1/apps": () => apps.promise,
       },
     });
 
-    expect(await screen.findByText("Reading the Project…")).toHaveAttribute("role", "status");
-    resolve(json<Project>(shop));
+    await vi.waitFor(() => expect(screen.getByText("Reading the Project…")).toBeInTheDocument());
+    expect(screen.getByRole("heading", { level: 1, name: "Project" })).toBeVisible();
+    project.resolve(json<Project>(shop));
     expect(await screen.findByRole("heading", { level: 1, name: "Shop" })).toBeInTheDocument();
     expect(screen.queryByText("Reading the Project…")).not.toBeInTheDocument();
+    expect(screen.getByText("Reading Apps and Databases…")).toBeInTheDocument();
+    expect(screen.queryByText("No Apps in this Project yet.")).not.toBeInTheDocument();
+
+    apps.resolve(json([anAppListItem({ project_id: shop.id, name: "Storefront" })]));
+    expect(await screen.findByRole("link", { name: "Storefront" })).toBeVisible();
+    expect(screen.queryByText("Reading Apps and Databases…")).not.toBeInTheDocument();
   });
 
   it("offers Add in its empty state when it has no Apps", async () => {
@@ -734,9 +743,9 @@ describe("a Project's page", () => {
     const dialog = screen.getByRole("dialog", { name: "Delete Shop?" });
     await user.click(within(dialog).getByRole("button", { name: "Delete Project" }));
 
-    expect(await screen.findByRole("heading", { level: 1, name: "Projects" })).toBeInTheDocument();
-    expect(window.location.pathname).toBe("/projects");
     const table = await screen.findByRole("table", { name: "Projects" });
+    expect(screen.getByRole("heading", { level: 1, name: "Projects" })).toBeInTheDocument();
+    expect(window.location.pathname).toBe("/projects");
     expect(within(table).queryByText("Shop")).not.toBeInTheDocument();
     expect(calls.filter((c) => c.method === "DELETE").map((c) => c.path)).toEqual([
       "/api/v1/projects/p1",

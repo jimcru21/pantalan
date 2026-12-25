@@ -323,8 +323,9 @@ describe("the Security page", () => {
     });
     await user.click(await screen.findByRole("link", { name: "Security" }));
 
-    expect(await screen.findByRole("heading", { level: 1, name: "Security" })).toBeVisible();
-    expect(rowsOf(await screen.findByRole("table", { name: "Firewall rules" }))).toEqual([
+    const rules = await screen.findByRole("table", { name: "Firewall rules" });
+    expect(screen.getByRole("heading", { level: 1, name: "Security" })).toBeVisible();
+    expect(rowsOf(rules)).toEqual([
       ["80Required port", "TCP", "Anyone", "pantalan", "Edit"],
       ["22SSH", "TCP", "Anyone", "pantalan-ssh", "EditClose"],
       ["6000:6010", "TCP and UDP", "10.0.0.0/8", "", "EditClose"],

@@ -36,7 +36,7 @@ export function AppList() {
     <section
       aria-label="Apps"
       className={cn(
-        "min-w-0 overflow-hidden rounded-md border bg-card shadow-card",
+        "@container min-w-0 overflow-hidden rounded-md border bg-card shadow-card",
         // Old states lose their colour: a signal colour means the state now.
         since && "[&_tbody]:grayscale",
       )}
@@ -47,11 +47,11 @@ export function AppList() {
           <p className="m-0 text-meta text-muted-foreground">Across all Projects</p>
         </div>
         {all.length > 0 && (
-          <label className="flex min-w-0 gap-2 text-meta max-sm:w-full max-sm:flex-col sm:items-center">
+          <label className="flex min-w-0 gap-2 text-meta @max-[28rem]:w-full @max-[28rem]:flex-col @min-[28rem]:items-center">
             Find App by name
             <input
               type="search"
-              className={cn(inputClass, "min-w-0 sm:w-44")}
+              className={cn(inputClass, "min-w-0 @min-[28rem]:w-44")}
               value={search}
               onChange={(event) => {
                 setSearch(event.currentTarget.value);
@@ -65,14 +65,14 @@ export function AppList() {
         role="region"
         aria-label="App results"
         tabIndex={apps.length > 0 ? 0 : undefined}
-        className="overflow-x-auto focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+        className="overflow-x-auto focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring [&_th]:align-bottom [&_th]:whitespace-normal"
       >
         <Table
           bare
-          stack={apps.length === 0}
+          stack="container"
           head={[
-            "Status",
             "App",
+            "Status",
             "Project",
             "Latest Deployment attempt revision",
             { label: "Latest attempt time", num: true },
@@ -102,10 +102,7 @@ export function AppList() {
             const d = app.latest_deployment;
             return (
               <tr key={app.id} className="relative hover:bg-secondary/50">
-                <Td>
-                  <AppStatus state={app.state} newest={d} />
-                </Td>
-                <Td>
+                <Td className="wrap-anywhere whitespace-normal">
                   <Link
                     to={`/apps/${encodeURIComponent(app.id)}`}
                     className="font-semibold outline-none after:absolute after:inset-0 focus-visible:after:ring-3 focus-visible:after:ring-ring focus-visible:after:ring-inset"
@@ -117,15 +114,40 @@ export function AppList() {
                     <DomainLink app={app} />
                   </div>
                 </Td>
-                <Td>{projectName(app.project_id)}</Td>
-                <Td mono>
+                <Td>
+                  <AppStatus state={app.state} newest={d} />
+                </Td>
+                <Td className="wrap-anywhere whitespace-normal @min-[36rem]:min-w-24">
+                  <span
+                    aria-hidden
+                    className="hidden text-label text-muted-foreground @max-[36rem]:block"
+                  >
+                    Project
+                  </span>
+                  {projectName(app.project_id)}
+                </Td>
+                <Td className="wrap-anywhere whitespace-normal">
+                  <span
+                    aria-hidden
+                    className="hidden text-label text-muted-foreground @max-[36rem]:block"
+                  >
+                    Latest Deployment attempt revision
+                  </span>
                   {d ? (
-                    [d.ref, d.commit && formatRevision(d.commit)].filter(Boolean).join(" @ ")
+                    <span className="font-mono text-code">
+                      {[d.ref, d.commit && formatRevision(d.commit)].filter(Boolean).join(" @ ")}
+                    </span>
                   ) : (
                     <span className="text-muted-foreground">–</span>
                   )}
                 </Td>
                 <Td num muted>
+                  <span
+                    aria-hidden
+                    className="hidden text-label text-muted-foreground @max-[36rem]:block"
+                  >
+                    Latest attempt time
+                  </span>
                   {d ? formatAge(d.finished_at ?? d.created_at) : "–"}
                 </Td>
               </tr>

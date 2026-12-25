@@ -2,7 +2,7 @@ import { focusManager } from "@tanstack/react-query";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { App, AppListItem } from "@/api/generated/httpapi";
-import { anAppListItem, appPageApi, unknownAppApi } from "@/test/app-fixtures";
+import { anAppListItem, appPageApi, appsListApi, unknownAppApi } from "@/test/app-fixtures";
 import { aDeployment, anApp, aProject, appWithDeployments } from "@/test/fixtures";
 import { json, status } from "@/test/network";
 import { projectPageApi, projectsListApi } from "@/test/project-fixtures";
@@ -54,24 +54,19 @@ describe("an App's page while Pantalan can't be reached", () => {
         },
       },
     });
-    const first = await screen.findByRole("region", { name: "Before the first Deployment" });
-    expect(within(first).getByRole("button", { name: "Deploy" })).toBeEnabled();
+    const deploy = await screen.findByRole("button", { name: "Deploy" });
+    expect(deploy).toBeEnabled();
 
     down = true;
     act(() => focusManager.setFocused(true)); // refetch now, as the next poll would
     act(() => focusManager.setFocused(undefined));
 
-    await waitFor(() =>
-      expect(within(first).getByRole("button", { name: "Deploy" })).toBeDisabled(),
-    );
-    for (const deploy of screen.getAllByRole("button", { name: "Deploy" })) {
-      expect(deploy).toBeDisabled();
-    }
+    await waitFor(() => expect(deploy).toBeDisabled());
   });
 });
 
 describe("a page still loading", () => {
-  it("names no App in its heading while the App loads", async () => {
+  it("keeps an App heading separate from its loading status", async () => {
     const app = anApp();
     renderApp(`/apps/${app.id}`, {
       api: {
@@ -80,9 +75,8 @@ describe("a page still loading", () => {
       },
     });
 
-    expect(
-      await screen.findByRole("heading", { level: 1, name: "Reading the App" }),
-    ).toBeInTheDocument();
+    expect(await screen.findByText("Reading the App…")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "App" })).toBeVisible();
   });
 
   it("shows a Project's Apps while its Databases still load", async () => {
@@ -102,8 +96,8 @@ describe("the old Apps address", () => {
   it("sends /apps to the Projects page", async () => {
     renderApp("/apps", { api: projectsListApi([aProject()]) });
 
-    expect(await screen.findByRole("heading", { level: 1, name: "Projects" })).toBeInTheDocument();
-    expect(window.location.pathname).toBe("/projects");
+    await waitFor(() => expect(window.location.pathname).toBe("/projects"));
+    expect(screen.getByRole("heading", { level: 1, name: "Projects" })).toBeInTheDocument();
   });
 });
 
@@ -460,15 +454,15 @@ describe("an App's page", () => {
     expect(first).toHaveTextContent("None: only Apps in its Project will reach it");
     expect(
       within(first)
-        .getAllByRole("link", { name: "Change" })
-        .map((l) => l.getAttribute("href")),
+        .getAllByRole("link", { name: /^Change / })
+        .map((l) => [l.textContent, l.getAttribute("href")]),
     ).toEqual([
-      "/apps/app7/settings#source",
-      "/apps/app7/settings#port",
-      "/apps/app7/env",
-      "/apps/app7/domains",
+      ["Change Source", "/apps/app7/settings#source"],
+      ["Change Port", "/apps/app7/settings#port"],
+      ["Change Env vars", "/apps/app7/env"],
+      ["Change Domains", "/apps/app7/domains"],
     ]);
-    expect(within(first).getByRole("button", { name: "Deploy" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Deploy" })).toBeEnabled();
   });
 
   it("before its first Deployment, lands Change next to Port on the Port panel, its field focused", async () => {
@@ -477,7 +471,7 @@ describe("an App's page", () => {
     });
 
     const first = await screen.findByRole("region", { name: "Before the first Deployment" });
-    await user.click(within(first).getAllByRole("link", { name: "Change" })[1]!);
+    await user.click(within(first).getByRole("link", { name: "Change Port" }));
 
     const port = await screen.findByRole("region", { name: "Port" });
     await waitFor(() => expect(within(port).getByRole("textbox", { name: "Port" })).toHaveFocus());
@@ -489,7 +483,7 @@ describe("an App's page", () => {
     });
 
     const first = await screen.findByRole("region", { name: "Before the first Deployment" });
-    await user.click(within(first).getAllByRole("link", { name: "Change" })[0]!);
+    await user.click(within(first).getByRole("link", { name: "Change Source" }));
 
     const source = await screen.findByRole("region", { name: "Source" });
     await waitFor(() => expect(within(source).getByLabelText("Repository")).toHaveFocus());
@@ -530,6 +524,44 @@ describe("an App's page", () => {
     expect(crumbs.getByRole("link", { name: "Projects" })).toHaveAttribute("href", "/projects");
     expect(crumbs.getAllByRole("link")).toHaveLength(2);
     expect(crumbs.getByText(app.name)).toHaveAttribute("aria-current", "page");
+  });
+
+  it("switches directly to another App in the same Project", async () => {
+    const sibling = anApp({ id: "worker", name: "Worker" });
+    const outside = anApp({ id: "outside", name: "Outside", project_id: "other" });
+    const { user } = renderApp("/apps/app7", {
+      api: {
+        ...appPageApi(app, [live]),
+        ...appPageApi(sibling),
+        ...appsListApi([app, sibling, outside].map((item) => anAppListItem(item))),
+      },
+    });
+
+    await user.click(await screen.findByRole("button", { name: "Switch App" }));
+    const picker = within(await screen.findByRole("dialog", { name: "Apps in this Project" }));
+    const worker = await picker.findByRole("link", { name: "Worker" });
+    expect(picker.queryByRole("link", { name: "Outside" })).not.toBeInTheDocument();
+    expect(picker.queryByRole("link", { name: app.name })).not.toBeInTheDocument();
+    await user.click(worker);
+    expect(await screen.findByRole("heading", { name: "Worker", level: 1 })).toBeVisible();
+    expect(window.location.pathname).toBe("/apps/worker");
+  });
+
+  it("explains when there are no other Apps and retries a failed list on reopen", async () => {
+    const list = vi
+      .fn()
+      .mockImplementationOnce(() => status(503))
+      .mockImplementation(() => json([anAppListItem(app)]));
+    const { user } = renderApp("/apps/app7", {
+      api: { ...appPageApi(app, [live]), "GET /api/v1/apps": list },
+    });
+
+    const switcher = await screen.findByRole("button", { name: "Switch App" });
+    await user.click(switcher);
+    await screen.findByText("Couldn't load Apps. Close and reopen to retry.");
+    await user.keyboard("{Escape}");
+    await user.click(switcher);
+    expect(await screen.findByText("No other Apps in this Project.")).toBeVisible();
   });
 
   it("is reached from its Project's page and left with back and forward", async () => {

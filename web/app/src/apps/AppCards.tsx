@@ -19,6 +19,7 @@ import { explainDeployError } from "@/lib/explain";
 import { formatAge, formatRevision } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { AddMenu } from "@/projects/AddMenu";
+import { canvasCardClass, canvasClass, canvasGridClass } from "@/projects/ProjectPending";
 
 /**
  * Apps as cards, each with its Source's icon, name and Domain (or, for a
@@ -29,10 +30,9 @@ import { AddMenu } from "@/projects/AddMenu";
  * means (the raw error only when it isn't a known one; the Deployment Log
  * has the detail) and opens its Deployment Log. The
  * name's link stretches over the whole card; the Domain's sits above it.
- * From the small breakpoint up, the cards sit on a canvas in columns (see
- * columnsOf), with a dashed arrow for each Link and a caption saying what
- * one is; below it they stack. Either
- * way the list stays in creation order. The Project's Databases follow
+ * When the canvas has room, the cards sit in columns (see columnsOf), with
+ * a dashed arrow for each Link and a caption saying what one is. In a narrow
+ * canvas they stack. The list stays in creation order; the Project's Databases follow
  * the Apps, as cards of their own (see DatabaseCard).
  * With no Apps and no Databases, it offers Add in the Project.
  */
@@ -74,109 +74,110 @@ export function AppCards({
   columns.forEach((ids, col) => ids.forEach((id, row) => place.set(id, [col, row])));
   const linked = apps.some((a) => a.links.some((id) => names.has(id) && id !== a.id));
   return (
-    <div className="sm:overflow-x-auto sm:rounded-md sm:border sm:bg-[radial-gradient(var(--color-border)_1px,transparent_1px)] sm:bg-size-[16px_16px]">
-      <div className="relative sm:w-max">
-        <ul
-          aria-label="Apps"
-          style={{ "--cols": columns.length } as CSSProperties}
-          className="m-0 grid list-none grid-cols-1 gap-3 p-0 sm:grid-cols-[repeat(var(--cols),18rem)] sm:gap-x-20 sm:gap-y-10 sm:p-10"
-        >
-          {apps.map((app) => {
-            const latest = app.latest_deployment;
-            const { Icon, source, refLabel, refValue } =
-              app.build_type === BuildImage
-                ? { Icon: Container, source: "Image", refLabel: "Image", refValue: app.image }
-                : {
-                    Icon: GitBranch,
-                    source: "Git repository",
-                    refLabel: "Branch",
-                    refValue: app.branch,
-                  };
-            return (
-              <li
-                key={app.id}
-                ref={cardRef(app.id)}
-                style={cardStyle(app.id)}
-                className={cn(
-                  cardClass,
-                  latest?.status === DeploymentFailed && "border-destructive/40",
-                )}
-              >
-                <div className="flex min-w-0 items-center gap-3">
-                  <span className="grid size-9 shrink-0 place-items-center rounded-full bg-secondary text-muted-foreground">
-                    <Icon role="img" aria-label={source} className="size-4.5" />
-                  </span>
-                  <div className="grid min-w-0">
-                    <Link
-                      to={`/apps/${encodeURIComponent(app.id)}`}
-                      className="min-w-0 truncate font-semibold outline-none after:absolute after:inset-0"
-                    >
-                      {app.name}
-                    </Link>
-                    <span className="flex min-w-0 font-mono text-code">
-                      {app.domains.length === 0 ? (
-                        <span className="truncate text-muted-foreground">
-                          Private: {app.internal_name}
-                        </span>
-                      ) : (
-                        <DomainLink app={app} className="relative z-10" />
-                      )}
-                    </span>
-                  </div>
-                </div>
-                <p className="m-0 flex items-center gap-2">
-                  <AppStatus state={app.state} newest={latest} />
-                  {/* shortcut: the age redraws only when the list's data changes; add a ticking clock if it reads stale. */}
-                  {latest && (
-                    <span className="text-muted-foreground">{formatAge(latest.created_at)}</span>
+    <div className={canvasClass}>
+      <div className="@min-[43rem]/canvas:overflow-x-auto">
+        <div className="relative @min-[43rem]/canvas:w-max">
+          <ul
+            aria-label="Apps"
+            style={{ "--cols": columns.length } as CSSProperties}
+            className={cn(canvasGridClass, "list-none")}
+          >
+            {apps.map((app) => {
+              const latest = app.latest_deployment;
+              const { Icon, source, refLabel, refValue } =
+                app.build_type === BuildImage
+                  ? { Icon: Container, source: "Image", refLabel: "Image", refValue: app.image }
+                  : {
+                      Icon: GitBranch,
+                      source: "Git repository",
+                      refLabel: "Branch",
+                      refValue: app.branch,
+                    };
+              return (
+                <li
+                  key={app.id}
+                  ref={cardRef(app.id)}
+                  style={cardStyle(app.id)}
+                  className={cn(
+                    cardClass,
+                    latest?.status === DeploymentFailed && "border-destructive/40",
                   )}
-                </p>
-                {latest?.status === DeploymentFailed && (
-                  <div className="grid justify-items-start gap-1">
-                    {latest.error && (
-                      <p className="m-0 [overflow-wrap:anywhere] text-destructive">
-                        {explainDeployError(latest.error)?.says ?? latest.error}
-                      </p>
-                    )}
-                    {/* Above the name's link, which stretches over the card. */}
-                    <div className="relative z-10">
-                      <DeploymentLink deployment={latest} label="View Deployment Log" />
+                >
+                  <div className="flex min-w-0 items-center gap-3">
+                    <span className="grid size-9 shrink-0 place-items-center rounded-full bg-secondary text-muted-foreground">
+                      <Icon role="img" aria-label={source} className="size-4.5" />
+                    </span>
+                    <div className="grid min-w-0">
+                      <Link
+                        to={`/apps/${encodeURIComponent(app.id)}`}
+                        className="min-w-0 truncate font-semibold outline-none after:absolute after:inset-0"
+                      >
+                        {app.name}
+                      </Link>
+                      <span className="flex min-w-0 font-mono text-code">
+                        {app.domains.length === 0 ? (
+                          <span className="truncate text-muted-foreground">
+                            Private: {app.internal_name}
+                          </span>
+                        ) : (
+                          <DomainLink app={app} className="relative z-10" />
+                        )}
+                      </span>
                     </div>
                   </div>
-                )}
-                {app.links.length > 0 && (
-                  <p className="m-0 text-muted-foreground">
-                    Links to {app.links.map((id) => names.get(id) ?? id).join(", ")}
+                  <p className="m-0 flex items-center gap-2">
+                    <AppStatus state={app.state} newest={latest} />
+                    {/* shortcut: the age redraws only when the list's data changes; add a ticking clock if it reads stale. */}
+                    {latest && (
+                      <span className="text-muted-foreground">{formatAge(latest.created_at)}</span>
+                    )}
                   </p>
-                )}
-                <p className="m-0 flex min-w-0 gap-2 border-t pt-3">
-                  <span className="text-muted-foreground">{refLabel}</span>
-                  <span className="truncate font-mono text-code">{refValue}</span>
-                  {latest?.commit && (
-                    <span className="ml-auto shrink-0 font-mono text-code text-muted-foreground">
-                      {formatRevision(latest.commit)}
-                    </span>
+                  {latest?.status === DeploymentFailed && (
+                    <div className="grid justify-items-start gap-1">
+                      {latest.error && (
+                        <p className="m-0 [overflow-wrap:anywhere] text-destructive">
+                          {explainDeployError(latest.error)?.says ?? latest.error}
+                        </p>
+                      )}
+                      {/* Above the name's link, which stretches over the card. */}
+                      <div className="relative z-10">
+                        <DeploymentLink deployment={latest} label="View Deployment Log" />
+                      </div>
+                    </div>
                   )}
-                </p>
-              </li>
-            );
-          })}
-          {databases.map((db) => (
-            <DatabaseCard
-              key={db.id}
-              db={db}
-              className={cardClass}
-              style={cardStyle(db.id)}
-              cardRef={cardRef(db.id)}
-            />
-          ))}
-        </ul>
-        {/* After the list, so its cards are in the lookup when the arrows measure them. */}
-        <LinkArrows apps={apps} place={place} cards={cards} />
+                  {app.links.length > 0 && (
+                    <p className="m-0 text-muted-foreground wrap-anywhere">
+                      Links to {app.links.map((id) => names.get(id) ?? id).join(", ")}
+                    </p>
+                  )}
+                  <p className="mx-0 mt-auto mb-0 flex min-w-0 gap-2 border-t pt-3">
+                    <span className="text-muted-foreground">{refLabel}</span>
+                    <span className="truncate font-mono text-code">{refValue}</span>
+                    {latest?.commit && (
+                      <span className="ml-auto shrink-0 font-mono text-code text-muted-foreground">
+                        {formatRevision(latest.commit)}
+                      </span>
+                    )}
+                  </p>
+                </li>
+              );
+            })}
+            {databases.map((db) => (
+              <DatabaseCard
+                key={db.id}
+                db={db}
+                className={cardClass}
+                style={cardStyle(db.id)}
+                cardRef={cardRef(db.id)}
+              />
+            ))}
+          </ul>
+          {/* After the list, so its cards are in the lookup when the arrows measure them. */}
+          {linked && <LinkArrows apps={apps} place={place} cards={cards} />}
+        </div>
       </div>
-      {/* Only where the arrows are drawn: inside the canvas, under its cards. */}
       {linked && (
-        <p className="m-0 px-10 pb-6 text-meta text-muted-foreground max-sm:hidden">
+        <p className="m-0 hidden px-6 pb-6 text-meta text-muted-foreground @min-[43rem]/canvas:block @min-[60rem]/canvas:px-10">
           A dashed arrow is a Link: the App at its tail addresses the other by Internal name in its
           env vars.
         </p>
@@ -185,8 +186,10 @@ export function AppCards({
   );
 }
 
-const cardClass =
-  "relative grid min-w-0 content-start gap-3 sm:col-start-(--col) sm:row-start-(--row) rounded-md border bg-card p-4 text-meta shadow-card hover:border-primary has-[a:focus-visible]:ring-3 has-[a:focus-visible]:ring-ring";
+const cardClass = cn(
+  canvasCardClass,
+  "relative hover:border-primary has-[a:focus-visible]:ring-3 has-[a:focus-visible]:ring-ring @min-[43rem]/canvas:col-start-(--col) @min-[43rem]/canvas:row-start-(--row)",
+);
 
 /** Where each App's (or Database's) card sits on the canvas, by ID. */
 type Place = Map<string, [col: number, row: number]>;
@@ -211,8 +214,10 @@ function LinkArrows({
   const [paths, setPaths] = useState<string[]>([]);
 
   useLayoutEffect(() => {
+    const box = cards.current;
+    const grid = box.values().next().value?.parentElement;
+    if (!grid) return;
     const measure = () => {
-      const box = cards.current;
       const left: number[] = [];
       const right: number[] = [];
       for (const [id, [col]] of place) {
@@ -220,8 +225,6 @@ function LinkArrows({
         left[col] = Math.min(left[col] ?? Infinity, li.offsetLeft);
         right[col] = Math.max(right[col] ?? -Infinity, li.offsetLeft + li.offsetWidth);
       }
-      const grid = box.values().next().value?.parentElement;
-      if (!grid) return;
       const { columnGap, rowGap } = getComputedStyle(grid);
       const last = left.length - 1;
       // The middle of gap g, left of column g; gap last + 1 is right of the last column.
@@ -268,14 +271,16 @@ function LinkArrows({
       setPaths((prev) => (prev.join() === next.join() ? prev : next));
     };
     measure();
-    window.addEventListener("resize", measure);
-    return () => window.removeEventListener("resize", measure);
+    if (typeof ResizeObserver === "undefined") return;
+    const resize = new ResizeObserver(measure);
+    resize.observe(grid);
+    return () => resize.disconnect();
   });
 
   return (
     <svg
       aria-hidden
-      className="pointer-events-none absolute inset-0 hidden size-full fill-none sm:block"
+      className="pointer-events-none absolute inset-0 hidden size-full fill-none @min-[43rem]/canvas:block"
     >
       <defs>
         <marker

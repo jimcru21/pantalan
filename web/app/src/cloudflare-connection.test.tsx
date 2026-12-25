@@ -34,7 +34,7 @@ const sent = (calls: ApiCall[], method: string, path: string) =>
 
 describe("the Cloudflare Connection panel", () => {
   it("shows the saved Connection's account, zones and missing permissions", async () => {
-    renderApp("/settings", {
+    renderApp("/settings/network", {
       api: {
         ...settingsApi,
         "GET /api/v1/cloudflare-connection": () =>
@@ -53,7 +53,7 @@ describe("the Cloudflare Connection panel", () => {
   });
 
   it("lists each zone, opening to the Domains in it", async () => {
-    const { user } = renderApp("/settings", {
+    const { user } = renderApp("/settings/network", {
       api: {
         ...settingsApi,
         "GET /api/v1/cloudflare-connection": () =>
@@ -76,7 +76,7 @@ describe("the Cloudflare Connection panel", () => {
   });
 
   it("says how to make a token, and what it needs, when none is set up", async () => {
-    renderApp("/settings", {
+    renderApp("/settings/network", {
       api: {
         ...settingsApi,
         "GET /api/v1/cloudflare-connection": () =>
@@ -95,7 +95,7 @@ describe("the Cloudflare Connection panel", () => {
 
   it("checks a pasted token, shows what it sees, and saves it", async () => {
     let saved: Checked | null = null;
-    const { user, calls } = renderApp("/settings", {
+    const { user, calls } = renderApp("/settings/network", {
       api: {
         ...settingsApi,
         "GET /api/v1/cloudflare-connection": () =>
@@ -136,7 +136,7 @@ describe("the Cloudflare Connection panel", () => {
 
   it("shows a refused token beside its field", async () => {
     const refusal = "The token lacks DNS Edit: give it Zone, DNS, Edit in Cloudflare.";
-    const { user } = renderApp("/settings", {
+    const { user } = renderApp("/settings/network", {
       api: {
         ...settingsApi,
         "GET /api/v1/cloudflare-connection": () =>
@@ -158,7 +158,7 @@ describe("the Cloudflare Connection panel", () => {
 
   it("keeps the zone list on a failed refresh and updates it on retry", async () => {
     let unavailable = true;
-    const { user, calls } = renderApp("/settings", {
+    const { user, calls } = renderApp("/settings/network", {
       api: {
         ...settingsApi,
         "GET /api/v1/cloudflare-connection": () =>
@@ -190,7 +190,7 @@ describe("the Cloudflare Connection panel", () => {
   });
 
   it("replaces the token", async () => {
-    const { user, calls } = renderApp("/settings", {
+    const { user, calls } = renderApp("/settings/network", {
       api: {
         ...settingsApi,
         "GET /api/v1/cloudflare-connection": () =>
@@ -219,7 +219,7 @@ describe("the Cloudflare Connection panel", () => {
 
   it("asks before removing the Connection", async () => {
     let connection: Checked | null = aliceToken();
-    const { user, calls } = renderApp("/settings", {
+    const { user, calls } = renderApp("/settings/network", {
       api: {
         ...settingsApi,
         "GET /api/v1/cloudflare-connection": () =>
@@ -246,7 +246,7 @@ describe("the Cloudflare Connection panel", () => {
   });
 
   it("lists the Domains that depend on the Connection when asked to remove it", async () => {
-    const { user } = renderApp("/settings", {
+    const { user } = renderApp("/settings/network", {
       api: {
         ...settingsApi,
         "GET /api/v1/cloudflare-connection": () =>

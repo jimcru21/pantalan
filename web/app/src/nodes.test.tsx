@@ -555,7 +555,8 @@ describe("the Nodes page", () => {
 
     await user.click(screen.getByRole("link", { name: "Nodes" }));
 
-    expect(await screen.findByRole("heading", { level: 1, name: "Nodes" })).toBeVisible();
+    await screen.findByRole("table", { name: "Nodes" });
+    expect(screen.getByRole("heading", { level: 1, name: "Nodes" })).toBeVisible();
     expect(window.location.pathname).toBe("/nodes");
     expect(screen.getByRole("link", { name: "Nodes" })).toHaveAttribute("aria-current", "page");
   });

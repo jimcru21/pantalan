@@ -22,6 +22,7 @@ import {
   errorsFor,
   Field,
   focusFieldOf,
+  focusRing,
   FormAlert,
   inputClass,
 } from "@/components/form";
@@ -29,6 +30,7 @@ import { Facts } from "@/components/panel";
 import { Spinner } from "@/components/spinner";
 import { docs } from "@/lib/docs";
 import { cn } from "@/lib/utils";
+import { useSettingsDraft } from "@/settings/SettingsDraftGuard";
 import { Reading, SettingsSection } from "@/settings/SettingsSection";
 
 // What a token needs, each with what it lets Pantalan do.
@@ -87,20 +89,25 @@ export function CloudflareConnectionPanel() {
           <div>
             {zones.map((z) => (
               <details key={z.name} className="group border-t border-hairline first:border-t-0">
-                <summary className="flex cursor-pointer list-none items-baseline gap-2.5 px-4 py-2.5 [&::-webkit-details-marker]:hidden">
+                <summary
+                  className={cn(
+                    focusRing,
+                    "grid cursor-pointer list-none grid-cols-[auto_minmax(0,1fr)_auto] items-baseline gap-x-2.5 px-4 py-2.5 hover:bg-secondary focus-visible:-outline-offset-2 [&::-webkit-details-marker]:hidden",
+                  )}
+                >
                   <ChevronRight
                     aria-hidden
                     className="size-3.5 shrink-0 self-center text-muted-foreground transition-transform duration-(--duration-hover) group-open:rotate-90 motion-reduce:transition-none"
                   />
-                  <span className="font-mono text-code">{z.name}</span>
-                  <span className="text-meta text-muted-foreground">
+                  <span className="min-w-0 font-mono text-code wrap-anywhere">{z.name}</span>
+                  <span className="text-meta text-muted-foreground tabular-nums">
                     {z.domains.length === 1 ? "1 Domain" : `${z.domains.length} Domains`}
                   </span>
                 </summary>
                 <ul className="m-0 grid list-none gap-1 pt-0 pr-4 pb-3 pl-10">
                   {z.domains.length ? (
                     z.domains.map((d) => (
-                      <li key={d} className="font-mono text-code">
+                      <li key={d} className="font-mono text-code [overflow-wrap:anywhere]">
                         {d}
                       </li>
                     ))
@@ -116,7 +123,7 @@ export function CloudflareConnectionPanel() {
               </p>
             )}
           </div>
-          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 border-t px-4 py-3">
+          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 border-t px-4 py-3 wrap-anywhere">
             <span className="text-meta font-semibold">Token</span>
             <span className="text-meta">{conn.account_name}</span>
             {conn.missing_permissions.length > 0 && (
@@ -217,7 +224,7 @@ function TokenFacts({ token, domains }: { token: CloudflareConnection; domains?:
         [
           "Zones",
           token.zones.length ? (
-            <ul className="m-0 list-none p-0 font-mono text-code">
+            <ul className="m-0 list-none p-0 font-mono text-code [overflow-wrap:anywhere]">
               {token.zones.map((z) => (
                 <li key={z.id}>{z.name}</li>
               ))}
@@ -231,7 +238,7 @@ function TokenFacts({ token, domains }: { token: CloudflareConnection; domains?:
               [
                 "Domains",
                 domains.length ? (
-                  <ul className="m-0 list-none p-0 font-mono text-code">
+                  <ul className="m-0 list-none p-0 font-mono text-code [overflow-wrap:anywhere]">
                     {domains.map((d) => (
                       <li key={d}>{d}</li>
                     ))}
@@ -272,6 +279,7 @@ function TokenForm({
   const [token, setToken] = useState("");
   const form = useRef<HTMLFormElement>(null);
   const { byField, other } = errorsFor(save.error ?? check.error, ["token"]);
+  useSettingsDraft("cloudflare", token !== "");
 
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -391,7 +399,7 @@ function RemoveButton({
                 These Domains depend on it, for their DNS records or their Cloudflare Origin CA
                 Certificates:
               </p>
-              <ul className="my-1 pl-5 font-mono text-code">
+              <ul className="my-1 pl-5 font-mono text-code [overflow-wrap:anywhere]">
                 {domains.map((d) => (
                   <li key={d}>{d}</li>
                 ))}

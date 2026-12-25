@@ -5,6 +5,7 @@ import {
   matchRoutes,
   Navigate,
   replace,
+  useLocation,
   type RouteObject,
 } from "react-router";
 import { RouterProvider } from "react-router/dom";
@@ -15,6 +16,7 @@ import { buttonClass } from "@/components/form";
 import { nodeInventoryPath } from "@/lib/node-inventory";
 import { loginPath } from "@/lib/return-to";
 import { SignInPage } from "@/pages/SignInPage";
+import { ProjectPending } from "@/projects/ProjectPending";
 import { NotFoundPage, Page, PagePending } from "@/shell/Page";
 import { Shell } from "@/shell/Shell";
 import { applyTheme, savedTheme } from "@/theme";
@@ -27,55 +29,92 @@ const loadApp = () => import("@/pages/AppPage");
 const loadDatabase = () => import("@/pages/DatabasePage");
 const loadNodeSetup = () => import("@/pages/AddBuildNodePage");
 
-const dashboardPages: RouteObject[] = [
+type DashboardRoute = RouteObject & {
+  handle: {
+    title: string;
+    tabbed?: true;
+    Pending?: ComponentType<{ mainId?: string; title: string }>;
+  };
+};
+
+const dashboardPages: DashboardRoute[] = [
   {
     index: true,
+    handle: { title: "Overview" },
     loader: ({ request }) => {
       const { search, searchParams, hash } = new URL(request.url);
       return searchParams.has("tab") ? replace(`${nodeInventoryPath}${search}${hash}`) : null;
     },
     lazy: loadPage(() => import("@/pages/OverviewPage"), "OverviewPage"),
   },
-  { path: "nodes", lazy: loadPage(() => import("@/pages/NodesPage"), "NodesPage") },
+  {
+    path: "nodes",
+    handle: { title: "Nodes" },
+    lazy: loadPage(() => import("@/pages/NodesPage"), "NodesPage"),
+  },
   {
     path: nodeInventoryPath.slice(1),
+    handle: { title: "Node inventory" },
     lazy: loadPage(() => import("@/pages/NodeInventoryPage"), "NodeInventoryPage"),
   },
   {
     path: "nodes/:nodeId",
-    handle: "tabbed-page",
+    handle: { title: "Node", tabbed: true },
     lazy: loadPage(() => import("@/pages/NodePage"), "NodePage"),
     children: [{ path: "bans", element: null }],
   },
   {
     path: "nodes/:nodeId/images",
+    handle: { title: "Images" },
     lazy: loadPage(() => import("@/pages/NodeImagesPage"), "NodeImagesPage"),
   },
-  { path: "nodes/:nodeId/setup", lazy: loadPage(loadNodeSetup, "NodeSetupPage") },
-  { path: "nodes/:nodeId/setup-again", lazy: loadPage(loadNodeSetup, "SetUpAgainPage") },
+  {
+    path: "nodes/:nodeId/setup",
+    handle: { title: "Node setup" },
+    lazy: loadPage(loadNodeSetup, "NodeSetupPage"),
+  },
+  {
+    path: "nodes/:nodeId/setup-again",
+    handle: { title: "Set up again" },
+    lazy: loadPage(loadNodeSetup, "SetUpAgainPage"),
+  },
   {
     path: "security",
-    handle: "tabbed-page",
+    handle: { title: "Security", tabbed: true },
     lazy: loadPage(() => import("@/pages/SecurityPage"), "SecurityPage"),
     children: [
       { path: "ssh", element: null },
       { path: "bans", element: null },
     ],
   },
-  { path: "ssh-keys", lazy: loadPage(() => import("@/pages/SSHKeysPage"), "SSHKeysPage") },
-  { path: "dns", lazy: loadPage(() => import("@/pages/DNSPage"), "DNSPage") },
-  { path: "projects", lazy: loadPage(() => import("@/pages/ProjectsPage"), "ProjectsPage") },
+  {
+    path: "ssh-keys",
+    handle: { title: "SSH keys" },
+    lazy: loadPage(() => import("@/pages/SSHKeysPage"), "SSHKeysPage"),
+  },
+  {
+    path: "dns",
+    handle: { title: "DNS" },
+    lazy: loadPage(() => import("@/pages/DNSPage"), "DNSPage"),
+  },
+  {
+    path: "projects",
+    handle: { title: "Projects" },
+    lazy: loadPage(() => import("@/pages/ProjectsPage"), "ProjectsPage"),
+  },
   {
     path: "projects/:projectId",
+    handle: { title: "Project", Pending: ProjectPending },
     lazy: loadPage(() => import("@/pages/ProjectPage"), "ProjectPage"),
   },
   {
     path: "projects/:projectId/template-setups/:setupId",
+    handle: { title: "Template Setup" },
     lazy: loadPage(() => import("@/pages/TemplateSetupPage"), "TemplateSetupPage"),
   },
   {
     path: "apps/:appId",
-    handle: "tabbed-page",
+    handle: { title: "App", tabbed: true },
     lazy: loadPage(loadApp, "AppPage"),
     children: [
       { index: true, lazy: loadPage(loadApp, "AppOverviewTab") },
@@ -95,16 +134,20 @@ const dashboardPages: RouteObject[] = [
       { path: "usage", lazy: loadPage(() => import("@/pages/AppUsageTab"), "AppUsageTab") },
       { path: "domains", lazy: loadPage(loadApp, "AppDomainsTab") },
       { path: "volumes", lazy: loadPage(loadApp, "AppVolumesTab") },
-      { path: "settings", lazy: loadPage(loadApp, "AppSettingsTab") },
+      {
+        path: "settings",
+        lazy: loadPage(() => import("@/pages/AppSettingsTab"), "AppSettingsTab"),
+      },
     ],
   },
   {
     path: "apps/:appId/deployments/:deploymentId",
+    handle: { title: "Deployment" },
     lazy: loadPage(() => import("@/pages/DeploymentPage"), "DeploymentPage"),
   },
   {
     path: "databases/:databaseId",
-    handle: "tabbed-page",
+    handle: { title: "Database", tabbed: true },
     lazy: loadPage(loadDatabase, "DatabasePage"),
     children: [
       { index: true, lazy: loadPage(loadDatabase, "DatabaseOverviewTab") },
@@ -118,23 +161,35 @@ const dashboardPages: RouteObject[] = [
     ],
   },
   // Apps are listed, and new ones started, on their Project's page.
-  { path: "apps", element: <Navigate to="/projects" replace /> },
-  { path: "apps/new", element: <Navigate to="/projects" replace /> },
+  { path: "apps", handle: { title: "Projects" }, element: <Navigate to="/projects" replace /> },
+  { path: "apps/new", handle: { title: "Projects" }, element: <Navigate to="/projects" replace /> },
   {
     path: "github-connections",
+    handle: { title: "GitHub" },
     lazy: loadPage(() => import("@/pages/GitHubConnectionsPage"), "GitHubConnectionsPage"),
   },
   {
     path: "github-connections/created",
+    handle: { title: "Connect GitHub" },
     lazy: loadPage(() => import("@/pages/GitHubConnectedPage"), "GitHubConnectedPage"),
   },
   {
     path: "notifications",
+    handle: { title: "Notifications" },
     lazy: loadPage(() => import("@/pages/NotificationsPage"), "NotificationsPage"),
   },
-  { path: "settings", lazy: loadPage(() => import("@/pages/SettingsPage"), "SettingsPage") },
+  {
+    path: "settings",
+    handle: { title: "Settings", tabbed: true },
+    lazy: loadPage(() => import("@/pages/SettingsPage"), "SettingsPage"),
+    children: [
+      { path: "network", element: null },
+      { path: "account", element: null },
+    ],
+  },
   {
     path: "*",
+    handle: { title: "Page not found" },
     element: (
       <NotFoundPage title="Page not found" back={{ to: "/", label: "Back to the Overview" }}>
         No Dashboard page has this address.
@@ -143,19 +198,29 @@ const dashboardPages: RouteObject[] = [
   },
 ];
 
-function pageKey(pathname: string) {
+function pageFor(pathname: string) {
   const matches = matchRoutes(dashboardPages, pathname);
-  const page = matches?.find(({ route }) => route.handle === "tabbed-page") ?? matches?.at(-1);
-  return `${page?.route.path ?? ""}:${(page?.pathname ?? pathname).replace(/\/+$/, "")}`;
+  const page = matches?.find(({ route }) => route.handle?.tabbed) ?? matches?.at(-1);
+  return {
+    key: `${page?.route.path ?? ""}:${(page?.pathname ?? pathname).replace(/\/+$/, "")}`,
+    title: page?.route.handle.title ?? "Dashboard",
+    Pending: page?.route.handle.Pending ?? PagePending,
+  };
+}
+
+function InitialPagePending() {
+  const { pathname } = useLocation();
+  const { Pending, title } = pageFor(pathname);
+  return <Pending title={title} />;
 }
 
 const routes: RouteObject[] = [
   { path: "login", element: <SignInPage /> },
   {
-    element: <Shell pageKey={pageKey} />,
+    element: <Shell pageFor={pageFor} />,
     children: [
       {
-        HydrateFallback: PagePending,
+        HydrateFallback: InitialPagePending,
         ErrorBoundary: PageLoadError,
         children: dashboardPages,
       },

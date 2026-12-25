@@ -108,7 +108,7 @@ export function DNSPage() {
           </Link>
         </p>
       )}
-      {!query.data && !query.error && <Loading what="the Domains" />}
+      {!query.data && !query.error && <Loading what="the Domains" layout="rows" />}
       <ReadError query={query} what="the Domains" />
       <ReadError query={cfQuery} what="the Cloudflare Connection" />
       {query.data && (

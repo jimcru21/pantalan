@@ -582,7 +582,7 @@ describe("removing an added Node", () => {
 
     await user.click(within(dialog).getByRole("button", { name: "Remove Node" }));
 
-    expect(await screen.findByRole("heading", { level: 1, name: "Nodes" })).toBeVisible();
+    expect(await screen.findByRole("table", { name: "Nodes" })).toBeVisible();
     expect(window.location.pathname).toBe("/nodes");
     expect(calls.filter((c) => c.method === "DELETE").map((c) => c.path)).toEqual([
       "/api/v1/nodes/b1",

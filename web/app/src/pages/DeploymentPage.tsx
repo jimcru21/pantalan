@@ -48,7 +48,7 @@ export function DeploymentPage() {
         {deployment.error ? (
           <ReadError query={deployment} what="the Deployment" />
         ) : (
-          <Loading what="the Deployment" />
+          <Loading what="the Deployment" layout="panel" />
         )}
       </Page>
     );
