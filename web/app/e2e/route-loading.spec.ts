@@ -148,6 +148,8 @@ test("keeps the Projects header controls reachable in the rail layout", async ({
   page,
   admin,
 }, testInfo) => {
+  // Verify the empty layout independently of Projects left by earlier smoke tests.
+  await page.route("**/api/v1/projects", (route) => route.fulfill({ json: [] }));
   await page.goto("/projects");
   await submitSignIn(page, admin);
   const title = page.getByRole("heading", { name: "Projects", level: 1 });
