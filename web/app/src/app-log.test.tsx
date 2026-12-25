@@ -13,6 +13,7 @@ import { deploymentsServer } from "@/test/deployment-fixtures";
 import { aDeployment, anApp, appWithDeployments } from "@/test/fixtures";
 import { scrollLog } from "@/test/log-scroll";
 import { json, type Api, type FakeEventSource } from "@/test/network";
+import { projectPageApi } from "@/test/project-fixtures";
 import { renderApp } from "@/test/render";
 
 const app = anApp({ id: "app7", name: "shop" });
@@ -263,7 +264,7 @@ describe("the App Log", () => {
     const other = anApp({ id: "app8", name: "worker", project_id: app.project_id });
     const { user, log, stream, eventSources } = await openAppLog([live], "/apps/app7", {
       ...appPageApi(other, [aDeployment({ id: "dep-2", app_id: "app8" })]),
-      ...appsListApi([anAppListItem(app), anAppListItem(other)]),
+      ...projectPageApi(undefined, [anAppListItem(app), anAppListItem(other)]),
     });
     act(() => stream.emit("Overview output\n", { id: "dep-1@1794230239000000042" }));
     expect(log).toHaveTextContent("Overview output");
@@ -300,9 +301,7 @@ describe("the App Log", () => {
   });
 
   it("closes the stream when the Admin leaves the App's page", async () => {
-    const { user, stream, api } = await openAppLog();
-    api["GET /api/v1/databases"] = () => json([]);
-    api["GET /api/v1/nodes"] = () => json([]);
+    const { user, stream } = await openAppLog([live], "/apps/app7", projectPageApi());
 
     await user.click(await screen.findByRole("link", { name: "Shop" })); // its Project
     await screen.findByRole("heading", { level: 1, name: "Shop" });

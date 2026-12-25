@@ -4,6 +4,7 @@ import type { AppListItem, ErrorResponse } from "@/api/generated/httpapi";
 import { anAppListItem, appPageApi } from "@/test/app-fixtures";
 import { aDeployment, aDomain, anApp } from "@/test/fixtures";
 import { json, status, type Api } from "@/test/network";
+import { projectPageApi } from "@/test/project-fixtures";
 import { renderApp } from "@/test/render";
 
 const app = anApp({
@@ -22,6 +23,7 @@ const other = anAppListItem({
 function deletableApi(): Api {
   let deleted = false;
   return {
+    ...projectPageApi(),
     ...appPageApi(app, [aDeployment({ app_id: app.id })]),
     [`DELETE /api/v1/apps/${app.id}`]: () => {
       deleted = true;

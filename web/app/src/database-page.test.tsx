@@ -6,7 +6,6 @@ import {
   DatabaseStarting,
   DatabaseStopped,
   type NodeCapacity,
-  type Project,
 } from "@/api/generated/domain";
 import {
   type AppListItem,
@@ -28,6 +27,7 @@ import { aDatabase, aProject, aRedisDatabase } from "@/test/fixtures";
 import { scrollLog } from "@/test/log-scroll";
 import { json, status, type Api, type FakeEventSource } from "@/test/network";
 import { anAppNode } from "@/test/node-fixtures";
+import { projectPageApi } from "@/test/project-fixtures";
 import { renderApp } from "@/test/render";
 
 const db = aDatabase({ id: "db1", name: "main-db", internal_name: "main-db", version: "17" });
@@ -44,15 +44,13 @@ function databasePageApi(
 ) {
   let current: Database = { ...db, ...fields };
   const api: Api = {
+    ...projectPageApi(aProject(), apps),
     "GET /api/v1/databases/db1": () => json<Database>(current),
     "GET /api/v1/databases/db1/backups": () => json<Backup[]>(backups),
     "GET /api/v1/databases/db1/storage": () => json<DatabaseStorage>({ used: 412 * 2 ** 20 }),
     "GET /api/v1/databases/db1/stats": () =>
       json<ContainerStats>({ memory_used: 100 * 2 ** 20, memory_limit: 256 * 2 ** 20, cpu: 0.125 }),
     "GET /api/v1/databases/db1/connection": () => json<DatabaseConnection>({ password, url }),
-    "GET /api/v1/projects/p1": () => json<Project>(aProject()),
-    "GET /api/v1/nodes": () => json<NodeListItem[]>([anAppNode()]),
-    "GET /api/v1/apps": () => json<AppListItem[]>(apps),
     [`GET /api/v1/nodes/${current.node_id}/capacity`]: () =>
       json<NodeCapacity>({ cpus: 8, memory: 16 * 2 ** 30, committed_memory: 256 * 2 ** 20 }),
   };
