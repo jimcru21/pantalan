@@ -219,40 +219,55 @@ func (s *Serving) wentLive(ctx context.Context, app domain.App, dep domain.Deplo
 	return hostnames, app, moved
 }
 
+type routeRefresh struct {
+	liveRoute
+	retained bool
+}
+
 // refreshLiveRoute refreshes the Deployment actually answering for appID.
 func (s *Serving) refreshLiveRoute(ctx context.Context, appID string) {
 	if live, ok := s.route(appID); ok {
-		s.refreshUpstream(ctx, appID, live, true)
+		s.refreshUpstream(ctx, appID, routeRefresh{liveRoute: live}, true)
 	}
 }
 
-func (s *Serving) refreshUpstream(ctx context.Context, appID string, live liveRoute, publish bool) {
-	_, docker, err := s.deps.AppNodes.Docker(ctx, live.node)
+func (s *Serving) refreshUpstream(ctx context.Context, appID string, route routeRefresh, publish bool) {
+	_, docker, err := s.deps.AppNodes.Docker(ctx, route.node)
 	var upstream string
 	if err == nil {
-		upstream, err = docker.Runtime.Upstream(ctx, live.containerID, live.port)
+		upstream, err = docker.Runtime.Upstream(ctx, route.containerID, route.port)
 	}
 	if err != nil {
-		s.deps.Log.Warn("look up upstream, keeping the previous address", "deployment", live.deploymentID, "err", err)
+		s.deps.Log.Warn("look up upstream, keeping the previous address", "deployment", route.deploymentID, "err", err)
 		return
 	}
-	if upstream == live.upstream {
+	if upstream == route.upstream {
 		return
 	}
 
 	s.changing.Lock()
 	defer s.changing.Unlock()
-	if current, ok := s.route(appID); !ok || current != live {
+	var retirement *moveRetirement
+	if route.retained {
+		retirement = s.retiring[appID]
+		if retirement == nil || len(retirement.hosts) == 0 || liveAt(retirement.previous) != route.liveRoute {
+			return // the source route changed or no longer serves any Domain
+		}
+	} else if current, ok := s.route(appID); !ok || current != route.liveRoute {
 		return // the lookup raced a route change
 	}
-	if err := s.deps.Deployments.SetDeploymentUpstream(ctx, live.deploymentID, upstream); err != nil {
-		s.deps.Log.Warn("save refreshed upstream", "deployment", live.deploymentID, "err", err)
+	if err := s.deps.Deployments.SetDeploymentUpstream(ctx, route.deploymentID, upstream); err != nil {
+		s.deps.Log.Warn("save refreshed upstream", "deployment", route.deploymentID, "err", err)
 		return
 	}
-	live.upstream = upstream
-	s.set(appID, live)
+	if retirement != nil {
+		retirement.previous.Upstream = upstream
+	} else {
+		route.upstream = upstream
+		s.set(appID, route.liveRoute)
+	}
 	if publish {
-		s.handOver(ctx, live.node)
+		s.handOver(ctx, route.node)
 	}
 }
 
@@ -349,8 +364,8 @@ func (s *Serving) Restore(app domain.App, dep domain.Deployment) {
 // Reached refreshes and republishes the Node's routes, even if the
 // addresses haven't changed: the Node agent may have lost its table.
 func (s *Serving) Reached(ctx context.Context, node string) {
-	for appID, live := range s.liveOn(node) {
-		s.refreshUpstream(ctx, appID, live, false)
+	for appID, route := range s.routesOn(node) {
+		s.refreshUpstream(ctx, appID, route, false)
 	}
 	s.changing.Lock()
 	defer s.changing.Unlock()
@@ -377,14 +392,21 @@ func (s *Serving) set(appID string, r liveRoute) {
 	}
 }
 
-// liveOn snapshots the routes on node so Docker lookups don't hold locks.
-func (s *Serving) liveOn(node string) map[string]liveRoute {
+// routesOn snapshots primary and retained routes so Docker lookups don't hold locks.
+func (s *Serving) routesOn(node string) map[string]routeRefresh {
+	s.changing.Lock()
+	defer s.changing.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	routes := make(map[string]liveRoute)
+	routes := make(map[string]routeRefresh)
 	for id, live := range s.live {
 		if live.node == node {
-			routes[id] = live
+			routes[id] = routeRefresh{liveRoute: live}
+		}
+	}
+	for id, r := range s.retiring {
+		if previous := liveAt(r.previous); previous.node == node && len(r.hosts) != 0 {
+			routes[id] = routeRefresh{liveRoute: previous, retained: true}
 		}
 	}
 	return routes

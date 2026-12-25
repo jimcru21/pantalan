@@ -26,9 +26,9 @@ func (r observedAppRoutes) SetAppRoutes(table []service.NodeDomain) {
 	}
 }
 
-func (s *seam) observeAppRoutes() (node string, agent *fakeNodeAgent, next func() <-chan struct{}) {
+func (s *seam) observeAppRoutes(name string) (node string, agent *fakeNodeAgent, next func() <-chan struct{}) {
 	var routes atomic.Pointer[chan struct{}]
-	node, _, agent = s.readyAppNode("node-b", func(a *nodelink.Agent) {
+	node, _, agent = s.readyAppNode(name, func(a *nodelink.Agent) {
 		a.Proxy = observedAppRoutes{a.Proxy, &routes}
 	})
 	s.onNode(node)
@@ -66,7 +66,7 @@ func (rt *fakeRuntime) rebindPort(id, addr string) {
 
 func TestReconnectKeepsTheRoutedDeploymentThroughRetirement(t *testing.T) {
 	s := newSeam(t)
-	node, agent, nextRoutes := s.observeAppRoutes()
+	node, agent, nextRoutes := s.observeAppRoutes("node-b")
 	rt := s.appNode(node)
 	reconnect := func() {
 		t.Helper()
@@ -191,11 +191,196 @@ func TestReconnectKeepsTheRoutedDeploymentThroughRetirement(t *testing.T) {
 	answers("controller restart with a changed port", "v2 after controller restart")
 }
 
+func TestReconnectRefreshesTheRetainedMoveSource(t *testing.T) {
+	t.Run("with a late lookup", func(t *testing.T) { testRetainedMoveSource(t, false) })
+	t.Run("after controller restart", func(t *testing.T) { testRetainedMoveSource(t, true) })
+}
+
+func testRetainedMoveSource(t *testing.T, restart bool) {
+	const host, destIP = "web.example.com", "198.51.100.30"
+	const disabled, removed, manual = "disabled.example.com", "removed.example.com", "manual.example.com"
+	s := withCloudflare(t)
+	source, oldAgent, nextSourceRoutes := s.observeAppRoutes("node-b")
+	oldAgent.publicIP.set(nodeBIP)
+	oldRT := s.appNode(source)
+	oldRT.listenAt(revisionBackend(t, "previous Deployment"))
+	app := s.createPrivateApp("web")
+	for _, name := range []string{host, disabled, removed} {
+		s.mustAddDomain(app, name)
+	}
+	s.cloudflare.record(fakeRecord{Zone: "z1", ID: "external", Type: "A", Name: manual, Content: publicIP})
+	if got := s.addDomainAnswering(app, manual, "false"); got.status != http.StatusCreated || dnsRecordOf(t, got, manual) != "manual" {
+		t.Fatalf("add manual Domain = %d %q, want 201 and manual DNS", got.status, got.body)
+	}
+	previous := s.deployNow(app, "v1")
+	old := oldRT.containersOf(app)[0]
+	s.waitPointing(map[string]string{host: nodeBIP, disabled: nodeBIP, removed: nodeBIP})
+
+	dest, newAgent, nextDestRoutes := s.observeAppRoutes("node-c")
+	newAgent.publicIP.set(destIP)
+	newRT := s.appNode(dest)
+	newRT.listenAt(revisionBackend(t, "replacement Deployment"))
+
+	answers := func(when string, agent *fakeNodeAgent, want string) {
+		t.Helper()
+		if got := agent.request(host); got.status != http.StatusOK || got.body != want {
+			t.Errorf("%s: %s answered %d %q, want 200 %q", when, host, got.status, got.body, want)
+		}
+	}
+	reconnect := func(agent *fakeNodeAgent, nextRoutes func() <-chan struct{}) {
+		t.Helper()
+		agent.cut()
+		done := nextRoutes()
+		agent.reconnect()
+		awaitRouteEvent(t, done, "reconnected proxy's routes")
+	}
+	notServed := func(agent *fakeNodeAgent, names ...string) {
+		t.Helper()
+		for _, name := range names {
+			if got := agent.request(name); got.status != http.StatusNotFound {
+				t.Errorf("%s answered %d %q, want 404", name, got.status, got.body)
+			}
+		}
+	}
+	move := func() {
+		t.Helper()
+		if got := s.moveNode(app, dest); got.status != http.StatusAccepted {
+			t.Fatalf("move = %d %q, want 202", got.status, got.body)
+		}
+		s.runQueued()
+	}
+
+	s.builder.fail("cannot build on the destination")
+	move()
+	s.builder.fail("")
+	oldRT.rebindPort(old, revisionBackend(t, "previous Deployment after failed move"))
+	reconnect(oldAgent, nextSourceRoutes)
+	answers("source reconnect after failed move", oldAgent, "previous Deployment after failed move")
+	notServed(newAgent, host)
+	appPath := "/api/v1/apps/" + app
+	if got := s.get(appPath, withToken(adminToken)); field(t, got, "node_id") != source || field(t, got, "pending_node_id") != nil {
+		t.Fatalf("App after failed move = %s, want only the original assignment", got.body)
+	}
+
+	s.cloudflare.fail("503 Service Unavailable")
+	move()
+	s.clock.waitForTimer(t)
+	// Cutover installs the destination and records source retention under
+	// Serving's change lock. A reconnect sees a coherent snapshot, not an
+	// in-between state. Delayed DNS keeps the source routed after cutover.
+	answers("source during DNS outage", oldAgent, "previous Deployment after failed move")
+	answers("destination during DNS outage", newAgent, "replacement Deployment")
+	for _, name := range []string{disabled, removed} {
+		if got := oldAgent.request(name); got.status != http.StatusOK || got.body != "previous Deployment after failed move" {
+			t.Errorf("%s before its edit = %d %q, want the retained Deployment", name, got.status, got.body)
+		}
+	}
+	if got := s.setEnabled(app, disabled, false); got.status != http.StatusOK {
+		t.Fatalf("disable %s = %d %q, want 200", disabled, got.status, got.body)
+	}
+	if got := s.removeDomain(app, removed); got.status != http.StatusOK {
+		t.Fatalf("remove %s = %d %q, want 200", removed, got.status, got.body)
+	}
+
+	setLookup := func(lookup func(string, int) error) {
+		oldRT.mu.Lock()
+		defer oldRT.mu.Unlock()
+		oldRT.upstreamLookup = lookup
+	}
+	updated := revisionBackend(t, "previous Deployment at new port")
+	oldRT.rebindPort(old, updated)
+	failLookup := func(_ string, _ int) error { return errors.New("Docker cannot read the published port") }
+	setLookup(failLookup)
+	reconnect(oldAgent, nextSourceRoutes)
+	answers("source reconnect with lookup failure", oldAgent, "previous Deployment after failed move")
+	setLookup(nil)
+	reconnect(oldAgent, nextSourceRoutes)
+	answers("source reconnect with recovered port", oldAgent, "previous Deployment at new port")
+	notServed(oldAgent, disabled, removed, manual)
+	answers("destination after source reconnect", newAgent, "replacement Deployment")
+	if got := newAgent.request(manual); got.status != http.StatusOK || got.body != "replacement Deployment" {
+		t.Errorf("manual Domain on destination = %d %q, want the replacement Deployment", got.status, got.body)
+	}
+
+	newRT.rebindPort(newRT.containersOf(app)[0], revisionBackend(t, "replacement Deployment at new port"))
+	reconnect(newAgent, nextDestRoutes)
+	answers("destination reconnect", newAgent, "replacement Deployment at new port")
+	answers("source after destination reconnect", oldAgent, "previous Deployment at new port")
+
+	var releaseLookup func()
+	if restart {
+		s.restartWithReopenedStore()
+		// With Docker temporarily unable to answer, an empty source proxy
+		// must be rebuilt from the last address saved before the restart.
+		setLookup(failLookup)
+		sourceRoutes, destRoutes := nextSourceRoutes(), nextDestRoutes()
+		oldAgent.restartProcess()
+		newAgent.restartProcess()
+		awaitRouteEvent(t, sourceRoutes, "restored source routes")
+		awaitRouteEvent(t, destRoutes, "restored destination routes")
+		answers("restored source", oldAgent, "previous Deployment at new port")
+		answers("restored destination", newAgent, "replacement Deployment at new port")
+		notServed(oldAgent, disabled, removed, manual)
+		setLookup(nil)
+	} else {
+		lookupStarted, lookupRelease := make(chan struct{}), make(chan struct{})
+		releaseLookup = sync.OnceFunc(func() { close(lookupRelease) })
+		defer releaseLookup()
+		oldRT.rebindPort(old, revisionBackend(t, "stale source lookup"))
+		setLookup(func(id string, _ int) error {
+			if id == old {
+				close(lookupStarted)
+				<-lookupRelease
+			}
+			return nil
+		})
+		oldAgent.cut()
+		oldAgent.reconnect()
+		awaitRouteEvent(t, lookupStarted, "retained source's address lookup")
+	}
+
+	retired := nextSourceRoutes()
+	s.cloudflare.fail("")
+	reconnect(newAgent, nextDestRoutes) // the destination retries its managed DNS
+	awaitRouteEvent(t, retired, "DNS settlement to publish the source table")
+	notServed(oldAgent, host, disabled, removed, manual)
+	// After a restart the retirement worker may still need to finish the
+	// destination's private alias before it can remove the source container.
+	deadline := time.After(10 * time.Second)
+	for {
+		oldRT.mu.Lock()
+		_, exists := oldRT.find(old)
+		containerChanged := oldRT.output.changes
+		oldRT.mu.Unlock()
+		if !exists {
+			break
+		}
+		select {
+		case <-containerChanged:
+		case <-deadline:
+			t.Fatal("source container still exists after DNS settlement")
+		}
+	}
+	if releaseLookup != nil {
+		republished := nextSourceRoutes()
+		releaseLookup()
+		awaitRouteEvent(t, republished, "reconnect with a stale source lookup")
+		notServed(oldAgent, host)
+	}
+	setLookup(nil)
+	reconnect(oldAgent, nextSourceRoutes)
+	notServed(oldAgent, host, disabled, removed, manual)
+	answers("destination after source retirement", newAgent, "replacement Deployment at new port")
+	if got := s.get(appPath+"/deployments/"+previous, withToken(adminToken)); field(t, got, "status") != "superseded" || field(t, got, "upstream") != updated {
+		t.Errorf("retired Deployment after DNS settlement = %s, want superseded and its last known address", got.body)
+	}
+}
+
 func TestReconnectDiscardsTheAddressOfARouteChangedDuringLookup(t *testing.T) {
 	for _, change := range []string{"replace", "delete"} {
 		t.Run(change, func(t *testing.T) {
 			s := newSeam(t)
-			node, agent, nextRoutes := s.observeAppRoutes()
+			node, agent, nextRoutes := s.observeAppRoutes("node-b")
 			rt := s.appNode(node)
 			const host = "web.example.test"
 			originalAddress := revisionBackend(t, "v1")
