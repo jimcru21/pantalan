@@ -7,6 +7,22 @@ a minor release may break the API.
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-25
+
+### Added
+
+- In a Template Setup, choose a Cloudflare Zone and enter a subdomain
+  or `@` for the Zone root when filling in an App Domain. You can still
+  enter a full hostname, and review shows the full hostname before Setup.
+
+### Changed
+
+- The Dashboard groups Admin navigation and shows loading states that
+  match the destination page. Settings is organized into **System**,
+  **Network**, and **Account**, and warns before leaving unsaved changes.
+- The App Overview keeps the header in place as data loads and makes
+  active Deployment progress easier to see.
+
 ## [0.20.0] - 2026-12-25
 
 ### Added
@@ -1000,7 +1016,8 @@ Admin account and HTTPS Dashboard, Apps built from git and deployed with
 zero downtime through the API, push to deploy from GitHub, and the Node's
 health in the Dashboard.
 
-[Unreleased]: https://github.com/jimcru21/pantalan/compare/v0.20.0...HEAD
+[Unreleased]: https://github.com/jimcru21/pantalan/compare/v0.21.0...HEAD
+[0.21.0]: https://github.com/jimcru21/pantalan/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/jimcru21/pantalan/compare/v0.19.1...v0.20.0
 [0.19.1]: https://github.com/jimcru21/pantalan/compare/v0.19.0...v0.19.1
 [0.19.0]: https://github.com/jimcru21/pantalan/compare/v0.18.0...v0.19.0
