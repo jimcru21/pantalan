@@ -27,13 +27,6 @@ declare global {
 // UI SDK's development warnings fail the test.
 globalThis.__UI_SDK_STRICT__ = true;
 
-// jsdom does not measure layout; browser checks cover resize-driven geometry.
-globalThis.ResizeObserver ??= class {
-  observe() {}
-  unobserve() {}
-  disconnect() {}
-};
-
 // UI SDK's popups use the Popover API and wait on animations, neither of
 // which jsdom has (the UI SDK testing guide's stubs).
 HTMLElement.prototype.showPopover = function () {};

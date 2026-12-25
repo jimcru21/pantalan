@@ -271,6 +271,7 @@ function LinkArrows({
       setPaths((prev) => (prev.join() === next.join() ? prev : next));
     };
     measure();
+    if (typeof ResizeObserver === "undefined") return;
     const resize = new ResizeObserver(measure);
     resize.observe(grid);
     return () => resize.disconnect();

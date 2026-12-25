@@ -96,7 +96,7 @@ describe("the bell", () => {
     const bell = await screen.findByRole("button", { name: "Notifications, 2 unseen" });
     expect(screen.getByRole("complementary")).not.toContainElement(bell);
     expect(screen.getByRole("main")).not.toContainElement(bell);
-    expect(screen.getByRole("banner")).toContainElement(bell);
+    expect(bell.closest("header")).toHaveAttribute("id", "dashboard-header");
     expect(bell).toHaveTextContent(/^2$/);
   });
 
@@ -343,9 +343,7 @@ describe("the Notifications panel", () => {
     expect(footer).toHaveAttribute("href", "/notifications");
     await user.click(footer);
 
-    expect(
-      await screen.findByRole("heading", { name: "Notifications", level: 1 }),
-    ).toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "Notification Webhook" })).toBeVisible();
     expect(screen.queryByRole("dialog", { name: "Notifications" })).not.toBeInTheDocument();
   });
 

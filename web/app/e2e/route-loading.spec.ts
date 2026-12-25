@@ -153,7 +153,7 @@ test("keeps the Projects header controls reachable in the rail layout", async ({
   const title = page.getByRole("heading", { name: "Projects", level: 1 });
   const action = page.getByRole("button", { name: "New Project" });
   const connection = page.getByRole("complementary").getByRole("button", { name: /Live|Reading…/ });
-  const bell = page.getByRole("button", { name: "Notifications", exact: true });
+  const bell = page.getByRole("button", { name: /^Notifications(?:, \d+ unseen)?$/ });
   const sidebar = page.getByRole("navigation", { name: "Dashboard" });
   const table = page.getByRole("table", { name: "Projects" });
   const aligned = () =>
