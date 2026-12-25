@@ -5,7 +5,7 @@ import { Loading } from "@/components/spinner";
 /**
  * One setting on the Settings page: its title and what it does on the left,
  * a card with what is set now and how to change it on the right. They stack
- * below lg. `id` makes it an anchor, e.g. /settings#upgrades. `learn`
+ * when the settings column is narrow. `id` makes it an anchor, e.g. /settings#upgrades. `learn`
  * links where it is explained; `api` names its path in the API, for
  * scripts with the Admin Token.
  */
@@ -28,9 +28,9 @@ export function SettingsSection({
     <section
       id={id}
       aria-labelledby={`${id}-title`}
-      className="grid scroll-mt-6 gap-x-10 gap-y-3 py-6 first:pt-0 last:pb-0 lg:grid-cols-[minmax(0,16rem)_minmax(0,42rem)]"
+      className="grid scroll-mt-6 grid-cols-[minmax(0,1fr)] gap-y-3 py-6 first:pt-0 last:pb-0 @min-[44rem]/settings:grid-cols-[minmax(0,1fr)_minmax(0,2.5fr)] @min-[44rem]/settings:gap-x-6"
     >
-      <div className="grid content-start gap-1.5">
+      <div className="grid max-w-prose content-start gap-1.5 wrap-anywhere">
         <h2 id={`${id}-title`} className="m-0 text-sm font-semibold">
           {title}
         </h2>
@@ -50,7 +50,7 @@ export function SettingsSection({
           )}
         </div>
       </div>
-      <div className="min-w-0 self-start rounded-md border bg-card shadow-card">{children}</div>
+      <div className="@container min-w-0 self-start rounded-md border bg-card">{children}</div>
     </section>
   );
 }
@@ -67,7 +67,7 @@ export function Reading({
   what: string;
 }) {
   return (
-    <div className="p-3">
+    <div className="px-4 py-3">
       {query.error ? <ReadError query={query} what={what} /> : <Loading what={what} />}
     </div>
   );

@@ -1,4 +1,4 @@
-import { act, screen } from "@testing-library/react";
+import { act, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { Firewall, Node, SSHKey } from "@/api/generated/domain";
 import type { AddNode, NewBuildNode, NodeDetail, NodeUsage } from "@/api/generated/httpapi";
@@ -56,9 +56,9 @@ describe("setting a Node up again", () => {
 
     await user.click(await screen.findByRole("link", { name: "Set up again" }));
 
-    expect(await screen.findByRole("heading", { level: 1, name: "Set up again" })).toBeVisible();
-    expect(window.location.pathname).toBe("/nodes/b1/setup-again");
     expect(await screen.findByLabelText("Host")).toHaveValue("10.0.0.5");
+    expect(screen.getByRole("heading", { level: 1, name: "Set up again" })).toBeVisible();
+    expect(window.location.pathname).toBe("/nodes/b1/setup-again");
     expect(screen.getByLabelText("SSH port")).toHaveValue("2222");
     expect(screen.getByLabelText("SSH user")).toHaveValue("alice");
     const address = screen.getByLabelText("Address the Node agent connects to");
@@ -73,8 +73,10 @@ describe("setting a Node up again", () => {
     await user.type(address, "10.0.0.1:8443");
     await user.click(screen.getByRole("button", { name: "Set up again" }));
 
-    expect(await screen.findByRole("heading", { level: 1, name: "Node setup" })).toBeVisible();
-    expect(window.location.pathname).toBe("/nodes/b1/setup");
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { level: 1, name: "Node setup" })).toBeVisible();
+      expect(window.location.pathname).toBe("/nodes/b1/setup");
+    });
     const post = calls.find((c) => c.method === "POST");
     expect(post?.request.url).toMatch(/\/api\/v1\/nodes\/b1\/setup$/);
     expect(await post?.request.json()).toEqual({

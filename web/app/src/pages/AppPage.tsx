@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { Link, Outlet, useOutletContext, useParams } from "react-router";
+import { ChevronDown } from "lucide-react";
 import {
   type AppDeployments,
   AppStateRunning,
@@ -18,6 +19,7 @@ import {
   isEarlier,
   isNotFound,
   useApp,
+  useApps,
   useAppStats,
   useDeployments,
 } from "@/api/apps";
@@ -36,15 +38,16 @@ import { LimitsPanel } from "@/apps/LimitsPanel";
 import { BuildPanel } from "@/apps/BuildPanel";
 import { PortPanel } from "@/apps/PortPanel";
 import { RateLimitPanel } from "@/apps/RateLimitPanel";
-import { SettingsDraftGuard } from "@/apps/SettingsPanel";
 import { SourcePanel } from "@/apps/SourcePanel";
+import { SettingsDraftGuard } from "@/settings/SettingsDraftGuard";
 import { EnvVars } from "@/apps/EnvVars";
 import { appLooks, AppStatus, DeploymentStatus } from "@/apps/DeploymentStatus";
 import { DeploymentLink } from "@/apps/DeploymentLog";
 import { RedeployButton } from "@/apps/RedeployButton";
 import { Modal } from "@/components/dialog";
-import { buttonClass } from "@/components/form";
+import { buttonClass, focusRing } from "@/components/form";
 import { largePill, pillClass } from "@/components/status-pill";
+import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover";
 import { DeploymentsInProgress } from "@/apps/DeploymentsInProgress";
 import { OutOfMemoryNotice } from "@/components/out-of-memory";
 import { Panel, Table, Td } from "@/components/panel";
@@ -90,7 +93,7 @@ export function AppPage() {
   if (!app.data) {
     return (
       <Page
-        loading="the App"
+        title="App"
         crumbs={[toList]}
         actions={<ActionsReserve />}
         meta={<MetaReserve phone="app" />}
@@ -99,7 +102,7 @@ export function AppPage() {
         {app.error ? (
           <ReadError query={app} what="the App" every={every} />
         ) : (
-          <Loading what="the App" />
+          <Loading what="the App" layout="panel" />
         )}
       </Page>
     );
@@ -124,9 +127,10 @@ export function AppPage() {
         toList,
         {
           to: `/projects/${encodeURIComponent(app.data.project_id)}`,
-          label: project.data?.name ?? "…",
+          label: project.data?.name ?? "Project",
         },
       ]}
+      breadcrumbAction={<AppSwitcher key={appId} app={app.data} />}
       badge={
         // A status region, so a change of state is read out as it happens.
         <span role="status" className="inline-flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -175,6 +179,62 @@ export function AppPage() {
         <Outlet context={{ app: app.data, offline: off } satisfies AppTab} />
       </Arrive>
     </Page>
+  );
+}
+
+function AppSwitcher({ app }: { app: App }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger className={buttonClass.secondary}>
+        Switch App
+        <ChevronDown aria-hidden className="size-4" />
+      </PopoverTrigger>
+      <PopoverContent align="start" className="max-w-[calc(100vw-2rem)] gap-1">
+        <PopoverTitle className="px-2.5 py-1 text-muted-foreground">
+          Apps in this Project
+        </PopoverTitle>
+        {open && <AppSwitchLinks app={app} close={() => setOpen(false)} />}
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+function AppSwitchLinks({ app, close }: { app: App; close: () => void }) {
+  const apps = useApps({ poll: false });
+  const siblings = apps.data?.filter(
+    (item) => item.project_id === app.project_id && item.id !== app.id,
+  );
+
+  if (!siblings?.length) {
+    return (
+      <p role="status" className="m-0 px-2.5 pb-2 text-meta">
+        {apps.isPending
+          ? "Loading Apps…"
+          : apps.error
+            ? "Couldn't load Apps. Close and reopen to retry."
+            : "No other Apps in this Project."}
+      </p>
+    );
+  }
+
+  return (
+    <ul className="m-0 max-h-[min(16rem,40dvh)] list-none overflow-y-auto p-0">
+      {siblings.map((item) => (
+        <li key={item.id}>
+          <Link
+            to={`/apps/${encodeURIComponent(item.id)}`}
+            onClick={close}
+            className={cn(
+              focusRing,
+              "flex min-h-9 items-center rounded-sm px-2.5 py-2 text-sm wrap-anywhere no-underline hover:bg-secondary focus-visible:-outline-offset-2",
+            )}
+          >
+            {item.name}
+          </Link>
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -613,7 +673,7 @@ export function AppSettingsTab() {
   useFocusAnchor();
   const live = app.deployment_summary?.live;
   return (
-    <SettingsDraftGuard key={app.id}>
+    <SettingsDraftGuard key={app.id} title="App Settings">
       <div className="grid max-w-[60.5rem] gap-6">
         <div className="grid divide-y">
           <GeneralPanel app={app} offline={offline} />

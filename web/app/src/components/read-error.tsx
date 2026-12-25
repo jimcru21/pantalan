@@ -76,7 +76,7 @@ export function ReadError({
         // the page doesn't move as it comes and goes; the page's padding
         // makes room for it (Page).
         floating &&
-          "fixed right-6 bottom-4 left-[calc(var(--sidebar-width)+1.5rem)] z-20 border shadow-dialog max-sm:right-4 max-sm:left-[calc(var(--sidebar-width)+1rem)]",
+          "fixed right-(--page-gutter) bottom-4 left-[calc(var(--sidebar-width)+var(--page-gutter))] z-20 border shadow-dialog",
       )}
     >
       <div className="grid max-w-[70ch] gap-1">

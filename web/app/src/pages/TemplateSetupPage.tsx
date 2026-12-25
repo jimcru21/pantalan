@@ -47,8 +47,7 @@ export function TemplateSetupPage() {
   }
   return (
     <Page
-      title={setup ? `Set up ${templateSetupLabel(setup)}` : undefined}
-      loading="the Template Setup"
+      title={setup ? `Set up ${templateSetupLabel(setup)}` : "Template Setup"}
       crumbs={[
         { to: "/projects", label: "Projects" },
         { to: projectPath, label: project.data?.name ?? "Project" },
@@ -72,7 +71,7 @@ export function TemplateSetupPage() {
       {setup ? (
         <SetupProgress key={setup.id} setup={setup} />
       ) : (
-        !query.error && <Loading what="the Template Setup" />
+        !query.error && <Loading what="the Template Setup" layout="rows" />
       )}
     </Page>
   );

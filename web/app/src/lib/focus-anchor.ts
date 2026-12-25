@@ -13,7 +13,9 @@ export function useFocusAnchor(ready = true) {
     if (!panel) return;
     panel.scrollIntoView?.({ block: "start" });
     const focusFirst = () => {
-      const field = panel.querySelector<HTMLElement>("input, select, textarea");
+      const field = panel.querySelector<HTMLElement>(
+        ":is(input, select, textarea):not([hidden], [type=hidden], :disabled)",
+      );
       field?.focus({ preventScroll: true });
       return !!field;
     };

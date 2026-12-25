@@ -35,61 +35,36 @@ const failed = () =>
       "github: GET /repos/jimcru21/pantalan/releases/latest: 403 API rate limit exceeded",
   });
 
-describe("the running Release in the sidebar", () => {
-  it("shows at the sidebar's foot, linking to Settings", async () => {
-    renderApp("/", { api: upgradeApi(anUpgrade({ running: "v1.2.0" })) });
+describe("the sidebar update notice", () => {
+  it("links to the full running Release in Settings from the collapsed rail", async () => {
+    const running = "v1.2.0-0.20261225005000-123456789abc";
+    const { user } = renderApp("/", { api: upgradeApi({ ...newer(), running }) });
+    const sidebar = within(screen.getByRole("complementary"));
 
-    const version = await screen.findByRole("link", { name: "Pantalan v1.2.0" });
-    expect(version).toHaveTextContent("v1.2.0");
-    expect(version).toHaveAttribute("href", "/settings#upgrades");
-  });
+    const notice = await sidebar.findByRole("link", { name: "Update available" });
+    expect(notice).toHaveAttribute("href", "/settings#upgrades");
+    expect(screen.getByRole("complementary")).not.toHaveTextContent(running);
 
-  it("stays reachable on the collapsed sidebar", async () => {
-    const { user } = renderApp("/", { api: upgradeApi(anUpgrade({ running: "v1.2.0" })) });
-    await user.click(await screen.findByRole("button", { name: "Collapse sidebar" }));
-
-    expect(screen.getByRole("link", { name: "Pantalan v1.2.0" })).toHaveAttribute(
-      "href",
-      "/settings#upgrades",
-    );
-  });
-
-  it("shows (devel) for a development build", async () => {
-    renderApp("/", { api: upgradeApi(devel) });
-
-    expect(await screen.findByRole("link", { name: "Pantalan (devel)" })).toHaveTextContent(
-      "(devel)",
-    );
-  });
-});
-
-describe("a newer Release in the sidebar", () => {
-  it("shows vX.Y.Z available", async () => {
-    renderApp("/", { api: upgradeApi(newer()) });
-
-    const version = await screen.findByRole("link", { name: "Pantalan v1.2.0, v1.3.0 available" });
-    expect(version).toHaveTextContent("v1.3.0 available");
-    expect(version).toHaveAttribute("href", "/settings#upgrades");
-  });
-
-  it("shows a dot when collapsed", async () => {
-    const { user } = renderApp("/", { api: upgradeApi(newer()) });
-    await user.click(await screen.findByRole("button", { name: "Collapse sidebar" }));
-
-    const version = screen.getByRole("link", { name: "Pantalan v1.2.0, v1.3.0 available" });
-    expect(version.querySelector(".newer-release-dot")).not.toBeNull();
+    await user.click(sidebar.getByRole("button", { name: "Collapse sidebar" }));
+    await user.click(sidebar.getByRole("link", { name: "Update available" }));
+    const panel = await screen.findByRole("region", { name: "Upgrades" });
+    expect(await within(panel).findByText(running)).toBeInTheDocument();
   });
 
   it.each([
     ["up to date", () => anUpgrade({ latest: "v1.2.0", checked_at: twoHoursAgo() })],
+    ["not checked yet", () => anUpgrade()],
     ["the check failed", failed],
-  ])("shows no mark when %s", async (_, upgrade) => {
-    const { user } = renderApp("/", { api: upgradeApi(upgrade()) });
-    await user.click(await screen.findByRole("button", { name: "Collapse sidebar" }));
+    ["a development build", () => devel],
+  ])("shows neither a notice nor a version in the sidebar when %s", async (_, upgrade) => {
+    const release = upgrade();
+    renderApp("/settings", { api: upgradeApi(release) });
 
-    const version = screen.getByRole("link", { name: "Pantalan v1.2.0" });
-    expect(version).not.toHaveTextContent("available");
-    expect(version.querySelector(".newer-release-dot")).toBeNull();
+    const panel = await screen.findByRole("region", { name: "Upgrades" });
+    await within(panel).findAllByText(release.running);
+    const sidebar = screen.getByRole("complementary");
+    expect(within(sidebar).queryByRole("link", { name: "Update available" })).toBeNull();
+    expect(sidebar).not.toHaveTextContent(release.running);
   });
 });
 
@@ -151,9 +126,7 @@ describe("the Upgrades panel", () => {
       "Checked just now: v1.3.0 is available.",
     );
     expect(panel).toHaveTextContent("Newestv1.3.0 available");
-    expect(
-      await screen.findByRole("link", { name: "Pantalan v1.2.0, v1.3.0 available" }),
-    ).toBeInTheDocument();
+    expect(await screen.findByRole("link", { name: "Update available" })).toBeInTheDocument();
   });
 
   it("is on Settings, showing the running Release", async () => {
@@ -196,11 +169,14 @@ describe("automatic Upgrades", () => {
     const panel = await screen.findByRole("region", { name: "Upgrades" });
     const toggle = await within(panel).findByRole("switch", { name: "Automatic Upgrades" });
     expect(toggle).not.toBeChecked();
+    expect(toggle).toHaveAccessibleDescription(/restarts the Dashboard.*does not roll back/);
 
     await user.click(toggle);
-    await waitFor(() => expect(toggle).toBeChecked());
+    expect(await within(panel).findByText("Automatic Upgrades on.")).toBeVisible();
+    expect(toggle).toBeChecked();
     await user.click(toggle);
-    await waitFor(() => expect(toggle).not.toBeChecked());
+    expect(await within(panel).findByText("Automatic Upgrades off.")).toBeVisible();
+    expect(toggle).not.toBeChecked();
     expect(sent).toEqual([{ automatic: true }, { automatic: false }]);
   });
 
@@ -265,9 +241,7 @@ describe("Upgrading from the Upgrades panel", () => {
     expect(panel).toHaveTextContent("Newestv1.3.0 available");
     expect(within(panel).getByRole("button", { name: "Check now" })).toBeEnabled();
     expect(within(panel).queryByRole("button", { name: /Upgrade/ })).not.toBeInTheDocument();
-    expect(
-      screen.getByRole("link", { name: "Pantalan v1.2.0, v1.3.0 available" }),
-    ).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Update available" })).toBeInTheDocument();
   });
 
   it("offers neither the button nor the command on a development build", async () => {

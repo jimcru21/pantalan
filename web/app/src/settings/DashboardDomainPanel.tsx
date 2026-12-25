@@ -6,7 +6,7 @@ import {
   useRetryDashboardCertificate,
   useSetDashboardDomain,
 } from "@/api/dashboard-domain";
-import { CertificateFailed, CertificatePending } from "@/api/generated/domain";
+import { CertificateFailed, CertificateIssued, CertificatePending } from "@/api/generated/domain";
 import type { DashboardDomain } from "@/api/generated/httpapi";
 import { Modal } from "@/components/dialog";
 import { CertificateBadge } from "@/components/domain-badges";
@@ -23,6 +23,7 @@ import { Time } from "@/components/time";
 import { docs } from "@/lib/docs";
 import { explainCertificateError } from "@/lib/explain";
 import { cn } from "@/lib/utils";
+import { useSettingsDraft } from "@/settings/SettingsDraftGuard";
 import { Reading, SettingsSection } from "@/settings/SettingsSection";
 
 /**
@@ -44,6 +45,7 @@ export function DashboardDomainPanel() {
   const form = useRef<HTMLFormElement>(null);
   const { byField, other } = errorsFor(save.error, ["hostname"]);
   const set = !!current?.hostname;
+  useSettingsDraft("dashboard-domain", hostname !== "");
 
   function apply(next: string | null) {
     if (next === null) remove.mutate();
@@ -102,7 +104,7 @@ export function DashboardDomainPanel() {
             {current.stranded_connections.length > 0 && <Stranded d={current} />}
             {(save.isSuccess || remove.isSuccess) && !editing && (
               <p role="status" className="m-0 text-muted-foreground">
-                {remove.isSuccess ? "Dashboard Domain removed." : "Dashboard Domain set."}
+                {remove.isSuccess ? "Dashboard Domain removed." : "Dashboard hostname saved."}
               </p>
             )}
             {remove.error && (
@@ -205,10 +207,16 @@ function CurrentDomain({ d }: { d: DashboardDomain }) {
   const error = d.certificate.error;
   return (
     <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-foreground">
-      <a href={`https://${d.hostname}`} className="link font-mono">
-        {d.hostname}
-      </a>
-      <CertificateBadge certificate={d.certificate} staging={false} />
+      {d.certificate.status === CertificateIssued ? (
+        <a href={`https://${d.hostname}`} className="link font-mono [overflow-wrap:anywhere]">
+          {d.hostname}
+        </a>
+      ) : (
+        <span className="font-mono [overflow-wrap:anywhere]">{d.hostname}</span>
+      )}
+      <span role="status">
+        <CertificateBadge certificate={d.certificate} staging={false} />
+      </span>
       {d.certificate.status === CertificatePending && (
         <span className="basis-full text-muted-foreground">
           Usually under a minute. Plain HTTP there is already sent to HTTPS.
@@ -289,10 +297,12 @@ function ConfirmChange({
   const cancel = useRef<HTMLButtonElement>(null);
   const address = d.public_ip
     ? `https://${d.public_ip.includes(":") ? `[${d.public_ip}]` : d.public_ip}:${d.dashboard_port}`
-    : `this Node's address on port ${d.dashboard_port}`;
-  const moved = next ? `https://${next.trim().toLowerCase()}` : undefined;
+    : null;
+  const moved = next?.trim().toLowerCase();
   const browsingOnIt = window.location.hostname === d.hostname;
-  const mono = (s: string) => <span className="font-mono text-code">{s}</span>;
+  const mono = (s: string) => (
+    <span className="font-mono text-code [overflow-wrap:anywhere]">{s}</span>
+  );
   return (
     <Modal
       open={next !== undefined}
@@ -304,22 +314,40 @@ function ConfirmChange({
     >
       {({ titleId, descriptionId, close }) => (
         <div className="grid gap-4 p-5">
-          <h2 id={titleId} className="m-0 text-base font-semibold">
+          <h2 id={titleId} className="m-0 text-base font-semibold [overflow-wrap:anywhere]">
             {next === null ? `Remove ${d.hostname}?` : `Move the Dashboard off ${d.hostname}?`}
           </h2>
           <div id={descriptionId} className="grid gap-2 text-meta">
             <p className="m-0">
-              {browsingOnIt
-                ? "You're using the Dashboard at "
-                : "The Dashboard stops answering at "}
-              {mono(d.hostname)}
-              {browsingOnIt
-                ? ", which stops answering at once. Open the Dashboard at "
-                : " at once. It stays at "}
-              {mono(address)}
-              {moved && <> or {mono(moved)}</>}
-              {browsingOnIt ? " afterwards." : "."}
+              {browsingOnIt && "You're using this address now. "}
+              The Dashboard stops answering at {mono(d.hostname)} at once.
             </p>
+            {address ? (
+              <p className="m-0">
+                Before you continue, open the Dashboard on this Node in a new tab:{" "}
+                <a
+                  href={address}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="link font-mono text-code [overflow-wrap:anywhere]"
+                >
+                  {address}
+                </a>
+                . If your browser warns about the Certificate, compare its fingerprint with the one
+                printed by the installer.
+              </p>
+            ) : (
+              <p className="m-0">
+                Pantalan doesn’t know this Node’s Public IP. Before you continue, find the Node’s
+                address and make sure you can open the Dashboard over HTTPS on port{" "}
+                {mono(d.dashboard_port)}.
+              </p>
+            )}
+            {moved && (
+              <p className="m-0">
+                Keep using the Node address until the Certificate for {mono(moved)} is ready.
+              </p>
+            )}
             <p className="m-0">
               GitHub Connections that send their pushes to {mono(d.hostname)} get none until moved.
             </p>

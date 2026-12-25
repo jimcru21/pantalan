@@ -53,7 +53,7 @@ function NodeImages({ nodeId }: { nodeId: string }) {
     >
       <ReadError query={images} what="Local images" inline />
       {!confirm && remove.error && <FormAlert>{remove.error.message}</FormAlert>}
-      {!inventory && !images.error && <Loading what="Local images" />}
+      {!inventory && !images.error && <Loading what="Local images" layout="rows" />}
       {inventory && !images.error && (
         <Table
           label="Local images"

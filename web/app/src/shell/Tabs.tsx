@@ -50,7 +50,7 @@ export function Tabs({ label, tabs }: { label: string; tabs: Tab[] }) {
       ref={strip}
       aria-label={label}
       data-more={more || undefined}
-      className="-mx-2 flex gap-1 overflow-x-auto max-sm:scroll-pe-8 max-sm:data-more:not-focus-within:[mask-image:linear-gradient(to_right,#000_calc(100%-2rem),transparent)] max-sm:rtl:data-more:not-focus-within:[mask-image:linear-gradient(to_left,#000_calc(100%-2rem),transparent)]"
+      className="flex gap-1 overflow-x-auto max-sm:scroll-pe-8 max-sm:data-more:not-focus-within:[mask-image:linear-gradient(to_right,#000_calc(100%-2rem),transparent)] max-sm:rtl:data-more:not-focus-within:[mask-image:linear-gradient(to_left,#000_calc(100%-2rem),transparent)]"
     >
       {tabs.map(([to, label, count, matchChildren], i) => (
         <NavLink

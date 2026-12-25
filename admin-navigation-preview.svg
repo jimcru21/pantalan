@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 658" width="100%" height="100%" preserveAspectRatio="xMinYMin meet" role="img" aria-labelledby="title desc" font-family="Instrument Sans, system-ui, sans-serif" font-size="13">
+  <title id="title">Pantalan admin navigation — three designs</title>
+  <desc id="desc">A keeps flat labeled navigation. B groups work and infrastructure, and puts connection status in the page header. C uses an icon rail and a menu that opens labeled navigation.</desc>
+  <defs>
+    <g id="overview" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="-6" y="-6" width="12" height="12" rx="2"/><path d="M-6-1H6M-1-1V6"/></g>
+    <g id="projects" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M-7-4h5l2 2h7v8H-7z"/></g>
+    <g id="github" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M-4-3v6m8-6v1a5 5 0 0 1-5 5h-1"/><circle cx="-4" cy="-5" r="2"/><circle cx="-4" cy="5" r="2"/><circle cx="4" cy="-5" r="2"/></g>
+    <g id="nodes" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="-7" y="-6" width="14" height="5" rx="1"/><rect x="-7" y="1" width="14" height="5" rx="1"/><path d="M-4-3.5h2M-4 3.5h2"/></g>
+    <g id="collapse" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m2-4-4 4 4 4"/></g>
+    <g id="notification"><rect width="30" height="30" rx="7" fill="none" stroke="#486276"/><path d="M9 19h12c-2-2-2-4-2-6a4 4 0 0 0-8 0c0 2 0 4-2 6zm5 3h2" fill="none" stroke="#e3ebf0" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></g>
+    <g id="action"><rect width="102" height="30" rx="7" fill="#6aa9f2"/><text x="51" y="19" text-anchor="middle" fill="#06121c" font-weight="650">New Project</text></g>
+    <g id="live"><circle cy="-4" r="3" fill="#5fd693"/><text x="10" fill="#b9c9d4" font-size="11">Live</text></g>
+    <g id="table"><rect width="480" height="68" rx="8" fill="#111f2a" stroke="#2e4354"/><path d="M0 25h480M0 46h480" stroke="#2e4354"/><g fill="#a9bac6" font-size="11"><text x="14" y="17">Name</text><text x="236" y="17">Apps</text><text x="320" y="17">Latest Deployments</text></g><g fill="#e3ebf0" font-size="11"><text x="14" y="40">Customer portal</text><text x="236" y="40">2</text><text x="320" y="40">Running</text><text x="14" y="61">Team website</text><text x="236" y="61">1</text><text x="320" y="61">Running</text></g></g>
+  </defs>
+  <rect width="760" height="658" rx="12" fill="#0a141c"/>
+  <g fill="#e3ebf0" font-size="15" font-weight="700"><text x="16" y="27">A · Familiar frame</text><text x="16" y="235">B · Operator’s console</text><text x="16" y="477">C · Compact rail</text></g>
+  <g transform="translate(16 38)">
+    <rect width="728" height="169" rx="8" fill="#0a141c" stroke="#2e4354"/><path d="M8 1h162v167H8a7 7 0 0 1-7-7V8a7 7 0 0 1 7-7" fill="#071018"/>
+    <path d="M171 1h549q7 0 7 7v38H171z" fill="#111f2a"/><path d="M170 0v169m0-122h558M0 143h170" stroke="#2e4354"/>
+    <text x="15" y="25" fill="#e3ebf0" font-weight="700">Pantalan</text><use href="#collapse" x="150" y="21" color="#a9bac6"/>
+    <rect x="8" y="51" width="153" height="23" rx="5" fill="#193551"/>
+    <g fill="#a9bac6" color="#a9bac6"><use href="#overview" x="20" y="42"/><text x="35" y="46">Overview</text><use href="#github" x="20" y="85"/><text x="35" y="89">GitHub</text><use href="#nodes" x="20" y="106"/><text x="35" y="110">Nodes</text><text x="15" y="131" font-size="11">Security · DNS · SSH keys</text><text x="108" y="160" font-size="11">Settings</text></g>
+    <use href="#projects" x="20" y="63" color="#6aa9f2"/><text x="35" y="67" fill="#e3ebf0" font-weight="600">Projects</text><use href="#live" x="18" y="160"/>
+    <text x="190" y="31" fill="#e3ebf0" font-size="20" font-weight="600">Projects</text><use href="#action" x="574" y="9"/><use href="#notification" x="684" y="9"/><use href="#table" x="190" y="65"/>
+  </g>
+  <g transform="translate(16 246)">
+    <rect width="728" height="202" rx="8" fill="#0a141c" stroke="#2e4354"/><path d="M8 1h182v200H8a7 7 0 0 1-7-7V8a7 7 0 0 1 7-7" fill="#071018"/>
+    <path d="M191 1h529q7 0 7 7v38H191z" fill="#111f2a"/><path d="M190 0v202m0-155h538M0 176h190" stroke="#2e4354"/>
+    <text x="15" y="25" fill="#e3ebf0" font-weight="700">Pantalan</text><use href="#collapse" x="170" y="21" color="#a9bac6"/>
+    <g fill="#a9bac6"><text x="15" y="47" font-size="11" font-weight="600">WORK</text><text x="15" y="66">Overview</text><text x="15" y="105">GitHub</text><text x="15" y="127" font-size="11" font-weight="600">INFRASTRUCTURE</text><text x="15" y="146">Nodes</text><text x="99" y="146">Security</text><text x="15" y="165">DNS</text><text x="99" y="165">SSH keys</text><text x="15" y="193" font-size="11">Release</text><text x="126" y="193" font-size="11">Settings</text></g>
+    <rect x="8" y="70" width="173" height="22" rx="5" fill="#193551"/><text x="15" y="86" fill="#e3ebf0" font-weight="600">Projects</text>
+    <text x="210" y="31" fill="#e3ebf0" font-size="20" font-weight="600">Projects</text><use href="#live" x="527" y="28"/><use href="#action" x="574" y="9"/><use href="#notification" x="684" y="9"/><use href="#table" x="210" y="65"/>
+  </g>
+  <g transform="translate(16 488)">
+    <rect width="728" height="153" rx="8" fill="#0a141c" stroke="#2e4354"/><path d="M8 1h41v151H8a7 7 0 0 1-7-7V8a7 7 0 0 1 7-7" fill="#071018"/>
+    <path d="M50 1h670q7 0 7 7v38H50z" fill="#111f2a"/><path d="M49 0v153m0-106h679" stroke="#2e4354"/>
+    <rect x="10" y="8" width="29" height="27" rx="6" fill="none" stroke="#486276"/><path d="M18 17h13m-13 5h13m-13 5h13" stroke="#e3ebf0" stroke-linecap="round"/>
+    <rect x="8" y="61" width="33" height="23" rx="5" fill="#193551"/><use href="#overview" x="24" y="49" color="#a9bac6"/><use href="#projects" x="24" y="73" color="#6aa9f2"/><use href="#github" x="24" y="96" color="#a9bac6"/><use href="#nodes" x="24" y="120" color="#a9bac6"/><circle cx="24" cy="139" r="3" fill="#5fd693"/>
+    <text x="69" y="31" fill="#e3ebf0" font-size="20" font-weight="600">Projects</text><use href="#notification" x="574" y="9"/><use href="#action" x="612" y="9"/>
+    <use href="#table" x="69" y="65"/><path d="M548 65h158q8 0 8 8v52q0 8-8 8H548m0-43h166m-166 21h166" fill="none" stroke="#2e4354"/><text x="568" y="82" fill="#a9bac6" font-size="11">Created</text><text x="568" y="105" fill="#e3ebf0" font-size="11">3 days ago</text><text x="568" y="126" fill="#e3ebf0" font-size="11">2 weeks ago</text>
+  </g>
+</svg>

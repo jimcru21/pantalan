@@ -21,6 +21,7 @@ import { Facts } from "@/components/panel";
 import { explain } from "@/components/read-error";
 import { Spinner } from "@/components/spinner";
 import { docs } from "@/lib/docs";
+import { useSettingsDraft } from "@/settings/SettingsDraftGuard";
 import { Reading, SettingsSection } from "@/settings/SettingsSection";
 
 const providers = [
@@ -69,21 +70,8 @@ export function BackupDestinationPanel() {
       id="backup-destination"
       title="Backup destination"
       description={
-        <>
-          <p>Choose where new Database Backups are stored. Existing Backups stay where they are.</p>
-          <p>
-            S3 Backups need enough free disk space on the Node where Pantalan is installed to stage
-            a full Backup before uploading. Pantalan removes that file after the upload is
-            confirmed.
-          </p>
-          <p>
-            Scheduled Backup retention in Pantalan applies to local Backups. Set bucket lifecycle
-            rules to expire S3 objects. Changing the destination or deleting a Backup record does
-            not delete its S3 object.
-          </p>
-        </>
+        <p>Choose where new Database Backups are stored. Existing Backups stay where they are.</p>
       }
-      learn={{ href: docs.backupDestination, label: "How to verify and retrieve an S3 Backup" }}
       api={backupDestinationPath}
     >
       {!query.data ? (
@@ -106,13 +94,16 @@ export function BackupDestinationPanel() {
           ) : (
             <p className="m-0 px-4 py-3 text-meta">New Backups are stored on this Node.</p>
           )}
+          {destination && (
+            <p className="m-0 px-4 pb-3 text-meta font-medium">Not verified by Pantalan</p>
+          )}
           {editing ? (
             <DestinationForm
               destination={destination}
               onCancel={() => setEditing(false)}
               onSaved={() => {
                 setEditing(false);
-                setNotice("Saved — not tested.");
+                setNotice("Backup destination saved.");
               }}
             />
           ) : (
@@ -140,11 +131,21 @@ export function BackupDestinationPanel() {
                 )}
               </div>
               {destination && (
-                <p className="m-0 max-w-prose text-meta text-muted-foreground">
-                  To verify this destination, open a Database’s Backups tab and choose{" "}
-                  <strong>Back up now</strong>. Then retrieve that exact object using your S3 read
-                  credentials.
-                </p>
+                <div className="grid max-w-prose gap-1 text-meta">
+                  <p className="m-0 text-muted-foreground">
+                    To verify this destination, open a Database’s Backups tab and choose{" "}
+                    <strong>Back up now</strong>. Then retrieve that exact object using your S3 read
+                    credentials.
+                  </p>
+                  <a
+                    href={docs.backupDestination}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="link"
+                  >
+                    How to verify and retrieve an S3 Backup
+                  </a>
+                </div>
               )}
             </div>
           )}
@@ -167,12 +168,15 @@ function DestinationForm({
   onSaved: () => void;
 }) {
   const update = useUpdateBackupDestination();
-  const [provider, setProvider] = useState(destination?.provider ?? BackupProviderUpCloud);
+  const initialProvider = destination?.provider ?? BackupProviderUpCloud;
+  const [provider, setProvider] = useState(initialProvider);
+  const [dirty, setDirty] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const form = useRef<HTMLFormElement>(null);
   const preset = providers.find((option) => option.id === provider) ?? providers[0];
   const { byField, other } = errorsFor(error, fields);
+  useSettingsDraft("backup-destination", dirty);
 
   useEffect(() => {
     if (!pending) focusFieldOf(form.current, error);
@@ -202,10 +206,37 @@ function DestinationForm({
   }
 
   return (
-    <form ref={form} onSubmit={submit} className="border-t px-4 py-3">
+    <form
+      ref={form}
+      onSubmit={submit}
+      onChange={(event) => {
+        const data = new FormData(event.currentTarget);
+        setDirty(
+          data.get("provider") !== initialProvider ||
+            data.get("endpoint") !== (destination?.endpoint ?? "") ||
+            data.get("bucket") !== (destination?.bucket ?? "") ||
+            data.get("region") !== (destination?.region ?? "") ||
+            data.get("access_key") !== "" ||
+            data.get("secret_key") !== "",
+        );
+      }}
+      className="border-t px-4 py-3"
+    >
       <fieldset disabled={pending} className="m-0 grid min-w-0 gap-3 border-0 p-0">
         <legend className="sr-only">S3 Backup destination</legend>
         {other && <FormAlert>{other}</FormAlert>}
+        <details className="text-meta text-muted-foreground">
+          <summary className="cursor-pointer">S3 disk space and retention</summary>
+          <p className="my-2">
+            The Node running Pantalan needs free disk space to stage a full Backup. Pantalan removes
+            the staged file after confirming the upload.
+          </p>
+          <p className="m-0">
+            Pantalan applies scheduled retention to local Backups only. Set bucket lifecycle rules
+            to expire S3 objects. Changing the destination or deleting a Backup record does not
+            delete its S3 object.
+          </p>
+        </details>
         <Field label="Provider" hint={preset.help} error={byField.provider}>
           {(control) => (
             <select
@@ -237,7 +268,7 @@ function DestinationForm({
             />
           )}
         </Field>
-        <div className="grid gap-3 sm:grid-cols-2">
+        <div className="grid gap-3 @min-[28rem]:grid-cols-2">
           <Field label="Bucket" error={byField.bucket}>
             {(control) => (
               <input
@@ -267,7 +298,7 @@ function DestinationForm({
         <p className="m-0 text-meta text-muted-foreground">
           Enter both keys every time you save. Saved credentials are never shown again.
         </p>
-        <div className="grid gap-3 sm:grid-cols-2">
+        <div className="grid gap-3 @min-[28rem]:grid-cols-2">
           <Field label="Access key" error={byField.access_key}>
             {(control) => (
               <input

@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { LoaderCircle } from "lucide-react";
+import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 
 /**
@@ -46,19 +47,30 @@ export function Pending() {
   );
 }
 
-/**
- * What a page or region shows while its first load is in flight, naming
- * what it reads ("Reading Backups…"): the Dashboard's one word for it,
- * as in Reading… and Couldn't read. A status, so it is read out; the
- * spinner's own name would only repeat it.
- */
-export function Loading({ what }: { what?: string }) {
+export function Loading({ what, layout }: { what?: string; layout?: "rows" | "panel" }) {
   return (
-    <p role="status" className="m-0 flex items-center gap-2 text-muted-foreground">
-      <span aria-hidden className="contents">
-        <Spinner className="size-4" />
-      </span>
-      {what ? `Reading ${what}…` : "Reading…"}
-    </p>
+    <div role="status">
+      <span className="sr-only">{what ? `Reading ${what}…` : "Reading…"}</span>
+      {layout === "rows" ? (
+        <div className="divide-y rounded-md border bg-card">
+          {["w-3/4", "w-1/2", "w-2/3"].map((width) => (
+            <div key={width} className="grid grid-cols-3 items-center gap-4 px-4 py-4">
+              <Skeleton className={cn("h-3.5", width)} />
+              <Skeleton className="h-3 w-1/2" />
+              <Skeleton className="h-3 w-3/4 justify-self-end" />
+            </div>
+          ))}
+        </div>
+      ) : layout === "panel" ? (
+        <div className="grid gap-3 rounded-md border bg-card p-4">
+          <Skeleton className="h-3.5 w-32 max-w-full" />
+          <Skeleton className="h-3 w-3/4 max-w-md" />
+          <Skeleton className="h-3 w-1/2 max-w-xs" />
+          <Skeleton className="h-3 w-2/3 max-w-sm" />
+        </div>
+      ) : (
+        <Skeleton className="my-1 h-3.5 w-32 max-w-full" />
+      )}
+    </div>
   );
 }

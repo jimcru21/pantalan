@@ -85,7 +85,7 @@ function webhookApi(host = ""): Api {
 }
 
 describe("the bell", () => {
-  it("counts unseen Notifications in the page header and not in the sidebar", async () => {
+  it("counts unseen Notifications in the top bar, outside the page and sidebar", async () => {
     renderApp("/", {
       api: {
         ...overviewApi(),
@@ -95,8 +95,9 @@ describe("the bell", () => {
 
     const bell = await screen.findByRole("button", { name: "Notifications, 2 unseen" });
     expect(screen.getByRole("complementary")).not.toContainElement(bell);
-    expect(bell).toHaveTextContent(/^Notifications2$/);
-    expect(screen.queryByRole("banner")).not.toBeInTheDocument();
+    expect(screen.getByRole("main")).not.toContainElement(bell);
+    expect(screen.getByRole("banner")).toContainElement(bell);
+    expect(bell).toHaveTextContent(/^2$/);
   });
 
   it("shows no count while every Notification is seen", async () => {
@@ -105,7 +106,7 @@ describe("the bell", () => {
     });
 
     const bell = await screen.findByRole("button", { name: "Notifications" });
-    expect(bell).toHaveTextContent(/^Notifications$/);
+    expect(bell).not.toHaveTextContent(/\d/);
   });
 
   it("opens a panel of cards, newest first, and marks the shown ones seen", async () => {

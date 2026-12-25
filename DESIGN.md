@@ -146,8 +146,7 @@ components:
     backgroundColor: "{colors.deck}"
     rounded: "{rounded.md}"
   page-band:
-    backgroundColor: "{colors.deck}"
-    padding: "20px 24px"
+    padding: "16px 0 0"
   input:
     backgroundColor: "{colors.deck}"
     textColor: "{colors.lamplight}"
@@ -157,6 +156,7 @@ components:
     backgroundColor: "{colors.pier-navy}"
     textColor: "#a9bac6"
     width: "220px"
+    rounded: "{rounded.lg}"
   log:
     backgroundColor: "{colors.pier-navy}"
     textColor: "{colors.log-ink}"
@@ -184,7 +184,7 @@ Elevation:
 - Dialog: 0 16px 40px rgb(0 0 0 / 0.55)
 Don't:
 - Don't use a signal colour for anything but its state: no green highlights, no red accents, no violet decoration.
-- Don't add a bar above the page, or a second header style for one page.
+- Don't put page titles, facts, or actions in the Dashboard top bar, or add a second page header style.
 - Don't put two or three numbers in a titled panel of their own.
 - Don't make Stop or Delete look like Restart or Rename.
 - Don't set a person-chosen name in monospace, or a machine name in the sans.
@@ -192,7 +192,7 @@ Don't:
 - Don't use type sizes between the scale's steps, or fluid type.
 Do:
 - Do say a state with the status badge and the glossary's word, large in the page header and plain in rows.
-- Do start every page with the `Page` header band, and put its two or three live facts in the meta line.
+- Do keep branding and the collapse toggle in the floating sidebar. Align the inset Notifications bar with the sidebar at the top; page information starts below in the `Page` header band.
 - Do use the danger button for anything that stops or deletes, and keep Stop set apart from Restart by the rule. When it opens a dialog, the dialog's confirm is the solid danger-confirm button (`buttonClass.dangerConfirm`): outlined opens, solid commits.
 - Do set hostnames, refs, digests, ports, images and IDs in JetBrains Mono at 0.92em, and names people chose in Instrument Sans.
 - Do keep cards flat on a 1px border at 10px radius; lift only dialogs (`0 16px 40px`).
@@ -202,3 +202,11 @@ Components (17): Status badge, Buttons, Page header band, Tabs, Panel, Table, In
 Map: web/app/src/apps/DeploymentStatus.tsx
 Map: web/app/src/shell/Page.tsx
 Full: .impeccable/design-full.md (read a section when you need its detail)
+
+## Dashboard Shell Reference
+
+[ShadCN Admin demo](https://shadcn-admin.netlify.app/) · [Source](https://github.com/satnaing/shadcn-admin)
+
+Use the floating sidebar’s inset, rounded frame and single-column navigation as a layout reference. Place the page title and actions directly on the page background, below the Notifications bar and above the content. Align the bar, title and content on one shared gutter. Keep Pantalan’s light and dark palettes, Pier Navy sidebar, and existing components; do not copy the reference theme or dependencies.
+
+For sign-in, keep a centered, single-column card with Pantalan and the theme switch above it. Keep the Node identity with the form heading and the certificate and password guidance beneath the form.

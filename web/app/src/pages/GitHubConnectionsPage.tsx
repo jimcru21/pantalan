@@ -29,7 +29,7 @@ export function GitHubConnectionsPage() {
           </a>
         </p>
       )}
-      {!data && !error && <Loading what="Connections" />}
+      {!data && !error && <Loading what="Connections" layout="rows" />}
       <ReadError query={query} what="the GitHub Connections" />
       {data && (
         <Table

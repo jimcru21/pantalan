@@ -11,6 +11,7 @@ import {
 } from "@/components/form";
 import { Spinner } from "@/components/spinner";
 import { docs } from "@/lib/docs";
+import { useSettingsDraft } from "@/settings/SettingsDraftGuard";
 import { SettingsSection } from "@/settings/SettingsSection";
 import { formatWait, useCountdown } from "@/use-countdown";
 
@@ -31,6 +32,7 @@ export function PasswordPanel() {
   const [waitLeft, startWait] = useCountdown();
   // Throttled (429) or no hash slot (503): the wait, in place of the error.
   const refused = isRetryLater(change.error) ? change.error : undefined;
+  useSettingsDraft("password", !!(values.currentPassword || values.newPassword || values.repeat));
 
   function submit(event: FormEvent) {
     event.preventDefault();

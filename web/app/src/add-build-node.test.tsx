@@ -1,4 +1,4 @@
-import { act, screen, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { Node, SSHKey } from "@/api/generated/domain";
 import type { AddNode, ErrorResponse, NewBuildNode, NodeListItem } from "@/api/generated/httpapi";
@@ -74,8 +74,10 @@ describe("adding a Node", () => {
     await user.type(address, "10.0.0.1:8443");
     await user.click(within(dialog).getByRole("button", { name: "Add Node" }));
 
-    expect(await screen.findByRole("heading", { level: 1, name: "Node setup" })).toBeVisible();
-    expect(window.location.pathname).toBe("/nodes/b1/setup");
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { level: 1, name: "Node setup" })).toBeVisible();
+      expect(window.location.pathname).toBe("/nodes/b1/setup");
+    });
     const post = calls.find((c) => c.method === "POST");
     expect(await post?.request.json()).toEqual({
       role: "build",

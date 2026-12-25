@@ -4,6 +4,7 @@ import { Lock } from "lucide-react";
 import { useLocation, useNavigate, useNavigation } from "react-router";
 import { ApiError } from "@/api/client";
 import { fetchLoginInfo, signIn } from "@/api/sessions";
+import { buttonClass, focusRing, FormAlert, inputClass } from "@/components/form";
 import { Spinner } from "@/components/spinner";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { returnPath } from "@/lib/return-to";
@@ -25,39 +26,45 @@ export function SignInPage() {
   const noAdmin = info.data?.admin_exists === false || adminGone;
 
   return (
-    <main className="relative grid min-h-screen place-items-center px-4 py-6">
-      <ThemeToggle />
-      <div className="grid w-full max-w-95 gap-4.5 rounded-lg border bg-card p-7 shadow-card">
-        <div className="flex items-center gap-2.5 text-lg font-bold">
-          <img src={favicon} alt="" className="size-8 flex-none" />
-          Pantalan
+    <main className="grid min-h-dvh place-items-center px-4 py-6">
+      <div className="grid w-full max-w-sm gap-3">
+        <div className="flex items-center justify-between gap-3 rounded-lg border bg-card py-1 ps-4 pe-1">
+          <div className="flex items-center gap-2.5 font-extrabold">
+            <img src={favicon} alt="" className="size-8 flex-none" />
+            Pantalan
+          </div>
+          <ThemeToggle />
         </div>
-        <div>
-          <h1 className="text-base font-semibold">Sign in to the Dashboard</h1>
-          {info.data && (
-            <p className="text-meta [overflow-wrap:anywhere] text-muted-foreground">
-              {info.data.hostname} · <span className="font-mono">{info.data.address}</span>
-            </p>
+        <div className="grid gap-5 rounded-lg border bg-card p-6 max-sm:p-4">
+          <div className="grid gap-1">
+            <h1 className="text-xl font-semibold">Sign in to the Dashboard</h1>
+            {info.data && (
+              <p className="text-meta wrap-anywhere text-muted-foreground">
+                <span className="font-mono">{info.data.hostname}</span> ·{" "}
+                <span className="font-mono">{info.data.address}</span>
+              </p>
+            )}
+          </div>
+          {info.isPending ? null : noAdmin ? (
+            <FormAlert>
+              No Admin has been created on this Node yet. On the server, run{" "}
+              <Code>sudo pantalan admin create --username NAME</Code>, then sign in with the
+              password it prints.
+            </FormAlert>
+          ) : (
+            <SignInForm onNoAdmin={() => setAdminGone(true)} />
           )}
-        </div>
-        {info.isPending ? null : noAdmin ? (
-          <Alert>
-            No Admin has been created on this Node yet. On the server, run{" "}
-            <Code>sudo pantalan admin create --username NAME</Code>, then sign in with the password
-            it prints.
-          </Alert>
-        ) : (
-          <SignInForm onNoAdmin={() => setAdminGone(true)} />
-        )}
-        <div className="grid gap-1.5 border-t pt-3.5 text-xs text-muted-foreground">
-          <span>
-            <Lock aria-hidden className="inline size-3.25 align-[-2px]" /> Before signing in, check
-            that your browser shows the certificate fingerprint that{" "}
-            <Code>sudo pantalan tls fingerprint</Code> prints on the server.
-          </span>
-          <span>
-            Forgot the password? Run <Code>sudo pantalan admin reset-password</Code> on the server.
-          </span>
+          <div className="grid gap-2 border-t pt-4 text-xs text-muted-foreground">
+            <p>
+              <Lock aria-hidden className="inline size-3.25 align-[-2px]" /> Before signing in,
+              check that your browser shows the certificate fingerprint that{" "}
+              <Code>sudo pantalan tls fingerprint</Code> prints on the server.
+            </p>
+            <p>
+              Forgot the password? Run <Code>sudo pantalan admin reset-password</Code> on the
+              server.
+            </p>
+          </div>
         </div>
       </div>
     </main>
@@ -94,15 +101,15 @@ function SignInForm({ onNoAdmin }: { onNoAdmin: () => void }) {
   }
 
   return (
-    <form className="grid gap-4.5" method="post" onSubmit={submit}>
+    <form className="grid gap-4" method="post" onSubmit={submit}>
       {throttledFor > 0 ? (
-        <Alert>
+        <FormAlert>
           Too many attempts. Try again in {formatWait(throttledFor)}, or run{" "}
           <Code>sudo pantalan admin reset-password</Code> on the server.
-        </Alert>
+        </FormAlert>
       ) : (
         mutation.error &&
-        !isThrottled(mutation.error) && <Alert>{failureMessage(mutation.error)}</Alert>
+        !isThrottled(mutation.error) && <FormAlert>{failureMessage(mutation.error)}</FormAlert>
       )}
       <Field label="Username" htmlFor="username">
         <input
@@ -135,7 +142,7 @@ function SignInForm({ onNoAdmin }: { onNoAdmin: () => void }) {
       <button
         type="submit"
         disabled={mutation.isPending || opening || throttledFor > 0}
-        className="inline-flex cursor-pointer items-center justify-center gap-2 rounded-sm bg-primary px-3.5 py-2.5 font-semibold text-primary-foreground transition-[filter] duration-(--duration-hover) outline-none enabled:hover:brightness-110 focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-default disabled:opacity-70"
+        className={`${buttonClass.primary} min-h-11`}
       >
         {mutation.isPending && <Spinner />}
         Sign in
@@ -149,7 +156,6 @@ function SignInForm({ onNoAdmin }: { onNoAdmin: () => void }) {
   );
 }
 
-// The theme toggle, in the corner: an icon named for the theme it switches to.
 function ThemeToggle() {
   const { switchTheme, name, Icon } = useTheme();
   return (
@@ -160,7 +166,7 @@ function ThemeToggle() {
             type="button"
             aria-label={name}
             onClick={switchTheme}
-            className="absolute top-4 right-4 grid size-9 cursor-pointer place-items-center rounded-sm text-muted-foreground outline-none hover:bg-secondary hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
+            className={`grid size-11 shrink-0 cursor-pointer place-items-center rounded-sm border text-muted-foreground hover:bg-secondary hover:text-foreground ${focusRing}`}
           />
         }
       >
@@ -185,20 +191,6 @@ function failureMessage(err: Error): string {
   return "Sign-in failed. Try again.";
 }
 
-function Alert({ children }: { children: ReactNode }) {
-  return (
-    <div
-      role="alert"
-      className="rounded-sm bg-destructive-soft px-3 py-2.5 text-meta text-destructive"
-    >
-      {children}
-    </div>
-  );
-}
-
-const inputClass =
-  "w-full rounded-sm border bg-card px-2.75 py-2.25 outline-none focus:border-primary focus:ring-3 focus:ring-ring/30 placeholder:text-muted-foreground";
-
 function Field({
   label,
   htmlFor,
@@ -219,5 +211,5 @@ function Field({
 }
 
 function Code({ children }: { children: ReactNode }) {
-  return <code className="font-mono text-code">{children}</code>;
+  return <code className="font-mono text-code wrap-anywhere">{children}</code>;
 }

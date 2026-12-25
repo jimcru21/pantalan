@@ -46,7 +46,7 @@ export function signOut(): Promise<void> {
 
 /**
  * How often an open Dashboard page checks that its session is still live.
- * Often enough that the sidebar's Live line has an answer to go by on a
+ * Often enough that the Dashboard's Live indicator has an answer to go by on a
  * page that reads nothing else.
  */
 export const sessionCheckMs = 10_000;

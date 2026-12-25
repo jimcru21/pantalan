@@ -1,17 +1,4 @@
-import {
-  createContext,
-  Fragment,
-  useCallback,
-  useContext,
-  useEffect,
-  useRef,
-  useState,
-  type Dispatch,
-  type ReactNode,
-  type RefObject,
-  type SetStateAction,
-} from "react";
-import { useBlocker } from "react-router";
+import { Fragment, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useUpdateApp, useUpdatingApp } from "@/api/app-mutations";
 import { ApiError } from "@/api/client";
 import { BuildImage } from "@/api/generated/domain";
@@ -24,69 +11,10 @@ import {
   type GroupProps,
   type Values,
 } from "@/apps/AppFields";
-import { Modal } from "@/components/dialog";
 import { buttonClass, errorsFor, focusFieldOf, FormAlert } from "@/components/form";
 import { Spinner } from "@/components/spinner";
+import { useHasSettingsDraft, useSettingsDraft } from "@/settings/SettingsDraftGuard";
 import { SettingsSection } from "@/settings/SettingsSection";
-
-const Drafts = createContext<{
-  dirty: ReadonlySet<string>;
-  setDirty: Dispatch<SetStateAction<ReadonlySet<string>>>;
-} | null>(null);
-
-/** One navigation guard for all of the independently saved sections. */
-export function SettingsDraftGuard({ children }: { children: ReactNode }) {
-  const [dirty, setDirty] = useState<ReadonlySet<string>>(() => new Set());
-  const hasDrafts = dirty.size > 0;
-  const blocker = useBlocker(
-    useCallback(
-      ({ currentLocation, nextLocation }) =>
-        hasDrafts && currentLocation.pathname !== nextLocation.pathname,
-      [hasDrafts],
-    ),
-  );
-
-  useEffect(() => {
-    if (!hasDrafts) return;
-    const warn = (event: BeforeUnloadEvent) => event.preventDefault();
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, [hasDrafts]);
-
-  const blocked = blocker.state === "blocked";
-  return (
-    <Drafts.Provider value={{ dirty, setDirty }}>
-      {children}
-      <Modal open={blocked} onClose={() => blocker.reset?.()} width="sm" described lazy>
-        {({ titleId, descriptionId, close }) => (
-          <div className="grid gap-4 p-5">
-            <h2 id={titleId} className="m-0 text-base font-semibold">
-              Leave App Settings?
-            </h2>
-            <p id={descriptionId} className="m-0 text-meta">
-              Changes you haven’t saved will be discarded.
-            </p>
-            <div className="flex flex-wrap justify-end gap-2">
-              <button type="button" className={buttonClass.primary} onClick={close}>
-                Keep editing
-              </button>
-              <button
-                type="button"
-                className={buttonClass.secondary}
-                onClick={() => {
-                  blocker.proceed?.();
-                  close();
-                }}
-              >
-                Discard and leave
-              </button>
-            </div>
-          </div>
-        )}
-      </Modal>
-    </Drafts.Provider>
-  );
-}
 
 /**
  * A panel of the App's Settings tab: a region named `title`, at the
@@ -126,18 +54,7 @@ export function SettingsPanel({
   onSubmit: () => void;
   children: ReactNode;
 }) {
-  const setDirty = useContext(Drafts)?.setDirty;
-  useEffect(() => {
-    if (!dirty || !setDirty) return;
-    setDirty((previous) => new Set(previous).add(id));
-    return () => {
-      setDirty((previous) => {
-        const next = new Set(previous);
-        next.delete(id);
-        return next;
-      });
-    };
-  }, [dirty, id, setDirty]);
+  useSettingsDraft(id, dirty);
 
   const noteId = note ? `${id}-note` : undefined;
   return (
@@ -220,7 +137,7 @@ export function GroupPanel({
 }) {
   const update = useUpdateApp(app.id);
   const busy = useUpdatingApp(app.id);
-  const drafts = useContext(Drafts);
+  const buildIsDirty = useHasSettingsDraft("build");
   const saved = valuesOf(app);
   const [edited, setEdited] = useState<Values | null>(null);
   const [revision, setRevision] = useState(0);
@@ -274,7 +191,7 @@ export function GroupPanel({
         setRevision((value) => value + 1);
       }}
       saveBlocked={
-        imageSwitch && drafts?.dirty.has("build")
+        imageSwitch && buildIsDirty
           ? "Save or discard the Build changes before switching to a Docker image."
           : undefined
       }

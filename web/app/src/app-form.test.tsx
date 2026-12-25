@@ -1,5 +1,5 @@
 import { focusManager } from "@tanstack/react-query";
-import { act, screen, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { Deployment, NodeCapacity, Project } from "@/api/generated/domain";
 import type {
@@ -143,8 +143,8 @@ describe("creating an App", () => {
   it("sends /apps/new to the Projects page, where Projects start", async () => {
     renderApp("/apps/new", { api: projectsListApi([]) });
 
-    expect(await screen.findByRole("heading", { level: 1, name: "Projects" })).toBeInTheDocument();
-    expect(window.location.pathname).toBe("/projects");
+    await waitFor(() => expect(window.location.pathname).toBe("/projects"));
+    expect(screen.getByRole("heading", { level: 1, name: "Projects" })).toBeInTheDocument();
   });
 
   it("starts on branch main and a Dockerfile build", async () => {
@@ -174,8 +174,8 @@ describe("creating an App", () => {
 
     await user.click(await within(dialog).findByRole("link", { name: "GitHub Connection" }));
 
-    expect(await screen.findByRole("heading", { level: 1, name: "GitHub" })).toBeInTheDocument();
-    expect(window.location.pathname).toBe("/github-connections");
+    await waitFor(() => expect(window.location.pathname).toBe("/github-connections"));
+    expect(screen.getByRole("heading", { level: 1, name: "GitHub" })).toBeInTheDocument();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 

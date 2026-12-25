@@ -60,7 +60,7 @@ export function NodesPage() {
       }
     >
       <ImageCleanupPolicy cleanup={cleanup} />
-      {!data && !error && <Loading what="Nodes" />}
+      {!data && !error && <Loading what="Nodes" layout="rows" />}
       <ReadError query={nodes} what="the Nodes" every="5 s" />
       {data && (
         <Table

@@ -5,15 +5,13 @@ import { useProjectDatabases } from "@/api/databases";
 import { useProject, useSaveProjectSettings } from "@/api/projects";
 import { AppCards } from "@/apps/AppCards";
 import { ReadError } from "@/components/read-error";
-import { Arrive, Loading } from "@/components/spinner";
 import { AddMenu } from "@/projects/AddMenu";
 import { DeleteProjectButton } from "@/projects/DeleteProjectButton";
 import { NameButton } from "@/components/name-button";
+import { CanvasPending, ProjectPending, projectCrumbs } from "@/projects/ProjectPending";
 import { TemplateSetups } from "@/projects/TemplateSetups";
 import { UploadLimitButton } from "@/projects/UploadLimitButton";
 import { NotFoundPage, Page } from "@/shell/Page";
-
-const toList = { to: "/projects", label: "Projects" };
 
 /** One Project: its Apps and Databases, Add, Rename, its Upload limit and Delete. */
 export function ProjectPage() {
@@ -32,14 +30,12 @@ export function ProjectPage() {
     );
   }
   if (!project.data) {
-    return (
-      <Page loading="the Project" crumbs={[toList]}>
-        {project.error ? (
-          <ReadError query={project} what="the Project" />
-        ) : (
-          <Loading what="the Project" />
-        )}
+    return project.error ? (
+      <Page title="Project" crumbs={projectCrumbs}>
+        <ReadError query={project} what="the Project" />
       </Page>
+    ) : (
+      <ProjectPending />
     );
   }
 
@@ -51,7 +47,7 @@ export function ProjectPage() {
   return (
     <Page
       title={p.name}
-      crumbs={[toList]}
+      crumbs={projectCrumbs}
       actions={
         <>
           {/* With nothing in the Project, Add is in the empty state instead. */}
@@ -81,15 +77,13 @@ export function ProjectPage() {
       )}
       {/* The Apps as soon as they're known; the Databases, and the Apps' Links to them, join them as they load. */}
       {own && (dbs || own.length > 0) ? (
-        <Arrive>
-          <AppCards
-            apps={dbs ? own : own.map((a) => ({ ...a, links: [] }))}
-            databases={dbs ?? []}
-            projectId={p.id}
-          />
-        </Arrive>
+        <AppCards
+          apps={dbs ? own : own.map((a) => ({ ...a, links: [] }))}
+          databases={dbs ?? []}
+          projectId={p.id}
+        />
       ) : (
-        !apps.error && <Loading what="Apps and Databases" />
+        !apps.error && <CanvasPending what="Apps and Databases" />
       )}
       <TemplateSetups key={p.id} projectId={p.id} />
     </Page>

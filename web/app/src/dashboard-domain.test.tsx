@@ -28,7 +28,7 @@ const removals = (calls: ApiCall[]) =>
 
 describe("the Dashboard Domain panel", () => {
   it("sets the Dashboard Domain, naming the Public IP its DNS must point at", async () => {
-    const { user, calls } = renderApp("/settings", {
+    const { user, calls } = renderApp("/settings/network", {
       api: {
         ...settingsApi,
         "GET /api/v1/dashboard-domain": () => json<DashboardDomain>(domainOf("")),
@@ -49,7 +49,7 @@ describe("the Dashboard Domain panel", () => {
   });
 
   it("asks before removing the hostname the browser is on, naming where the Dashboard stays", async () => {
-    const { user, calls } = renderApp("/settings", {
+    const { user, calls } = renderApp("/settings/network", {
       api: {
         ...settingsApi,
         "GET /api/v1/dashboard-domain": () => json<DashboardDomain>(domainOf("localhost")),
@@ -60,7 +60,10 @@ describe("the Dashboard Domain panel", () => {
     await user.click(await within(panel).findByRole("button", { name: "Remove Dashboard Domain" }));
 
     const dialog = await screen.findByRole("dialog", { name: "Remove localhost?" });
-    expect(dialog).toHaveTextContent("https://203.0.113.7:8443");
+    expect(within(dialog).getByRole("link", { name: "https://203.0.113.7:8443" })).toHaveAttribute(
+      "target",
+      "_blank",
+    );
     expect(removals(calls)).toHaveLength(0);
     await user.click(within(dialog).getByRole("button", { name: "Remove" }));
     expect(await within(panel).findByText("No Dashboard Domain is set.")).toBeInTheDocument();
@@ -68,7 +71,7 @@ describe("the Dashboard Domain panel", () => {
   });
 
   it("asks before removing a hostname the browser isn't on too, naming the pushes it strands", async () => {
-    const { user, calls } = renderApp("/settings", {
+    const { user, calls } = renderApp("/settings/network", {
       api: {
         ...settingsApi,
         "GET /api/v1/dashboard-domain": () => json<DashboardDomain>(domainOf("dash.example.com")),
@@ -79,7 +82,10 @@ describe("the Dashboard Domain panel", () => {
     await user.click(await within(panel).findByRole("button", { name: "Remove Dashboard Domain" }));
 
     const dialog = await screen.findByRole("dialog", { name: "Remove dash.example.com?" });
-    expect(dialog).toHaveTextContent("It stays at https://203.0.113.7:8443.");
+    expect(within(dialog).getByRole("link", { name: "https://203.0.113.7:8443" })).toHaveAttribute(
+      "href",
+      "https://203.0.113.7:8443",
+    );
     expect(dialog).toHaveTextContent(
       "GitHub Connections that send their pushes to dash.example.com",
     );
@@ -90,11 +96,16 @@ describe("the Dashboard Domain panel", () => {
   });
 
   it("changes the hostname behind Change hostname, after asking", async () => {
-    const { user, calls } = renderApp("/settings", {
+    const { user, calls } = renderApp("/settings/network", {
       api: {
         ...settingsApi,
-        "GET /api/v1/dashboard-domain": () => json<DashboardDomain>(domainOf("dash.example.com")),
-        "PUT /api/v1/dashboard-domain": () => json<DashboardDomain>(domainOf("new.example.com")),
+        "GET /api/v1/dashboard-domain": () =>
+          json<DashboardDomain>({ ...domainOf("dash.example.com"), public_ip: "" }),
+        "PUT /api/v1/dashboard-domain": () =>
+          json<DashboardDomain>({
+            ...domainOf("new.example.com"),
+            certificate: { status: "pending" },
+          }),
       },
     });
     const panel = await screen.findByRole("region", { name: "Dashboard Domain" });
@@ -109,14 +120,18 @@ describe("the Dashboard Domain panel", () => {
     const dialog = await screen.findByRole("dialog", {
       name: "Move the Dashboard off dash.example.com?",
     });
+    expect(dialog).toHaveTextContent(/find the Node’s address.*8443/);
+    expect(dialog).toHaveTextContent(/until the Certificate for new.example.com is ready/);
+    expect(within(dialog).queryByRole("link")).not.toBeInTheDocument();
     expect(calls.filter((c) => c.method === "PUT")).toHaveLength(0);
     await user.click(within(dialog).getByRole("button", { name: "Change" }));
-    expect(await within(panel).findByRole("link", { name: "new.example.com" })).toBeInTheDocument();
+    expect(await within(panel).findByText("Getting Certificate…")).toBeVisible();
+    expect(within(panel).queryByRole("link", { name: "new.example.com" })).not.toBeInTheDocument();
     expect(within(panel).queryByRole("textbox")).not.toBeInTheDocument();
   });
 
   it("says when the Dashboard Domain can't be read, rather than offering to set one", async () => {
-    renderApp("/settings", {
+    renderApp("/settings/network", {
       api: {
         ...settingsApi,
         "GET /api/v1/dashboard-domain": () =>

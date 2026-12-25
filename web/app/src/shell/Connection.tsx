@@ -1,8 +1,7 @@
 import { useIsFetching, useQueryClient } from "@tanstack/react-query";
 import { CloudOff } from "lucide-react";
-import { useEffect, useState } from "react";
+import { createContext, use, useEffect, useState, type ReactNode } from "react";
 import { isUnreachable } from "@/api/client";
-import { focusRing } from "@/components/form";
 import { clock } from "@/components/read-error";
 import { Spinner } from "@/components/spinner";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -13,24 +12,32 @@ const slowMs = 400;
 // The beacon blinks at most this often: once a poll, not once a read.
 const blinkMs = 4_000;
 
-/**
- * The sidebar's line on the Dashboard's link to Pantalan: Connecting…
- * until its first answer; Live, with a beacon that blinks as reads land;
- * Reading… while one runs long; or, once a read gets no answer, that
- * Pantalan can't be reached (since when is in its tooltip), until a read
- * gets through again, when what failed meanwhile is read again. A button, so a
- * keyboard reaches its tooltip, which says when Pantalan last answered.
- * Only losing Pantalan and getting it back are read out: the rest come
- * and go with every poll.
- */
-export function Connection({ collapsed }: { collapsed: boolean }) {
-  const { last, down, lost, landed } = useReads();
+const unreachable = "Can't reach Pantalan";
+type ReadState = { last: number | undefined; down: boolean; lost: boolean; landed: number };
+const ConnectionState = createContext<(ReadState & { slow: boolean }) | null>(null);
+
+// Keep the read history and live region mounted as pages change.
+export function ConnectionProvider({ children }: { children: ReactNode }) {
+  const reads = useReads();
   const slow = useSlow(useIsFetching() > 0);
+  return (
+    <ConnectionState value={{ ...reads, slow }}>
+      {children}
+      <span aria-live="polite" className="sr-only">
+        {reads.down ? unreachable : reads.lost ? "Pantalan answers again." : ""}
+      </span>
+    </ConnectionState>
+  );
+}
+
+export function Connection({ collapsed, className }: { collapsed: boolean; className: string }) {
+  const connection = use(ConnectionState);
+  if (!connection) return null;
+  const { last, down, landed, slow } = connection;
   const [icon, text, tip] = down
     ? [
-        <CloudOff aria-hidden className="size-4.5 flex-none text-sidebar-destructive" />,
-        // No time here: the page's notice says from when what it shows is.
-        "Can't reach Pantalan",
+        <CloudOff aria-hidden className="size-4.5 flex-none" />,
+        unreachable,
         `No answer from Pantalan${last ? ` since ${clock(last)}` : ""}. Pages keep what they last read and try again on their own.`,
       ]
     : !last
@@ -43,7 +50,7 @@ export function Connection({ collapsed }: { collapsed: boolean }) {
               {/* Remounted as reads land, so it blinks. */}
               <span
                 key={landed}
-                className="size-2 rounded-full bg-sidebar-beacon animate-in fade-in zoom-in-50 duration-500 ease-out motion-reduce:animate-none"
+                className="size-2 rounded-full bg-(--sidebar-ok) animate-in fade-in zoom-in-50 duration-500 ease-out motion-reduce:animate-none"
               />
             </span>
           ),
@@ -51,36 +58,31 @@ export function Connection({ collapsed }: { collapsed: boolean }) {
           `Pantalan last answered at ${clock(last)}.`,
         ];
   return (
-    <>
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <button
-              type="button"
-              className={cn(
-                "flex w-full cursor-help items-center gap-3 rounded-sm px-3.5 py-2.5 text-left text-meta",
-                focusRing,
-                down && "text-sidebar-destructive",
-              )}
-            >
-              {icon}
-              <span className={cn("min-w-0 max-sm:sr-only", collapsed && "sr-only")}>{text}</span>
-            </button>
-          }
-        />
-        <TooltipContent side="right">{tip}</TooltipContent>
-      </Tooltip>
-      <span aria-live="polite" className="sr-only">
-        {down ? text : lost ? "Pantalan answers again." : ""}
-      </span>
-    </>
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <button
+            type="button"
+            className={cn(
+              className,
+              "cursor-help text-meta",
+              down && "text-(color:--sidebar-destructive)",
+            )}
+          >
+            {icon}
+            <span className={cn("max-sm:sr-only", collapsed && "sr-only")}>{text}</span>
+          </button>
+        }
+      />
+      <TooltipContent side="right">{tip}</TooltipContent>
+    </Tooltip>
   );
 }
 
 // From every read's outcome: when Pantalan last answered, whether it has
 // stopped answering, whether it ever did (to say it's back), and a count
 // that moves as reads land, to blink on.
-function useReads() {
+function useReads(): ReadState {
   const client = useQueryClient();
   const [last, setLast] = useState<number>();
   const [down, setDown] = useState(false);

@@ -140,8 +140,7 @@ components:
     backgroundColor: "{colors.deck}"
     rounded: "{rounded.md}"
   page-band:
-    backgroundColor: "{colors.deck}"
-    padding: "20px 24px"
+    padding: "16px 0 0"
   input:
     backgroundColor: "{colors.deck}"
     textColor: "{colors.lamplight}"
@@ -193,7 +192,7 @@ Each has a text colour and a soft tint, in both themes.
 
 ### Neutral
 - **Night Water** (#0a141c) / **Day Ground** (#eef2f4): the page ground behind the cards.
-- **Deck** (#111f2a) / **Day Paper** (#ffffff): cards, the page header band, dialogs, inputs, secondary buttons.
+- **Deck** (#111f2a) / **Day Paper** (#ffffff): cards, dialogs, inputs, secondary buttons.
 - **Shallows** (#1c2e3c) / (#e6ebee): table header rows, hovered rows and buttons, count chips, the idle badge tint.
 - **Lamplight** (#e3ebf0) / **Day Ink** (#0f2231): text.
 - **Fog** (#93a5b2) / **Day Slate** (#51626f): secondary text, labels, terms in a meta line, idle states.
@@ -230,9 +229,9 @@ Numbers use tabular figures everywhere (set on the body), so columns of times, s
 
 ## Layout
 
-A fixed sidebar (220px, a 64px icon rail when collapsed or below 640px) and the page beside it. There is no bar above the page.
+The floating sidebar has a 12px viewport inset on desktop and a 4px inset below 640px. Its grid column is 232px, or 64px for the icon rail when collapsed or on a phone. Keep the Pantalan identity and collapse toggle in the sidebar and navigation in one column. The 48px Notifications bar aligns with the sidebar at the top and with the page content at the sides. It carries no page information.
 
-Every page is a header band, then content. The band (Deck ground, bottom border) holds the breadcrumbs, the title with its state badge and the actions at its end, one meta line, then the tabs along its bottom edge. Its padding is 20px top and 24px sides (16px on a phone), and 20px bottom when there are no tabs. Content below sits in a single column with 24px padding (16px on a phone) and 20px between panels.
+Every page starts with its header on the page background, then content. The Notifications bar, title and content share a 24px side gutter (16px on a phone). Use 16px top padding in the header; tabs sit below the title and metadata. Keep 20px between content panels.
 
 The meta line holds up to a handful of facts, each a muted term and a value in ink, 20px apart. Short live figures (memory with a meter, CPU) belong there, not in a panel of their own.
 
@@ -284,7 +283,7 @@ Column headings at Label size in Fog on a Shallows row. Cells at Meta, 8px by 16
 Deck ground, Rope Line border, 7px radius, 9px by 11px padding. Focus turns the border Beacon Blue with a 3px soft ring. Invalid turns the border red. The error sits beside the field, and every typed value is kept.
 
 ### Sidebar
-Pier Navy in both themes. Entries are 7px-rounded rows with an 18px icon and a label; the current one is filled white at 8%. Notifications is an entry like the others, with the unseen count as a Harbor Blue chip after the label (on the icon's corner on the rail); it opens the Notifications panel beside the sidebar.
+Pier Navy in both themes. Entries are 7px-rounded rows with an 18px icon and a label. The footer holds Dashboard connection status alongside settings, theme, sign-out, and release information.
 
 ### Log
 The terminal: Pier Navy, JetBrains Mono at 12px, 16px padding, scrolls and stays pinned to the end. Muted log lines (omitted output, the end message) use Log Fog.
@@ -296,7 +295,7 @@ A 6px (inline) or 8px (Node health) fully rounded track on Shallows with a Signa
 
 ### Do:
 - **Do** say a state with the status badge and the glossary's word, large in the page header and plain in rows.
-- **Do** start every page with the `Page` header band, and put its two or three live facts in the meta line.
+- **Do** keep branding and the collapse toggle in the floating sidebar. Align the inset Notifications bar with the sidebar at the top; page information starts below in the `Page` header band.
 - **Do** use the danger button for anything that stops or deletes, and keep Stop set apart from Restart by the rule.
 - **Do** set hostnames, refs, digests, ports, images and IDs in JetBrains Mono at 0.92em, and names people chose in Instrument Sans.
 - **Do** keep cards flat on a 1px border at 10px radius; lift only dialogs (`0 16px 40px`).
@@ -305,7 +304,7 @@ A 6px (inline) or 8px (Node health) fully rounded track on Shallows with a Signa
 
 ### Don't:
 - **Don't** use a signal colour for anything but its state: no green highlights, no red accents, no violet decoration.
-- **Don't** add a bar above the page, or a second header style for one page.
+- **Don't** put page titles, facts, or actions in the Dashboard top bar, or add a second page header style.
 - **Don't** put two or three numbers in a titled panel of their own.
 - **Don't** make Stop or Delete look like Restart or Rename.
 - **Don't** set a person-chosen name in monospace, or a machine name in the sans.

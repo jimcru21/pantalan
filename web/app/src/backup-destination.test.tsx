@@ -12,11 +12,19 @@ it("sets up S3, requires fresh keys on edit, and returns new Backups to local st
     bucket: "db-backups",
     region: "test-region",
   };
+  let stored: BackupDestinationSettings["destination"] = null;
   const { user, calls } = renderApp("/settings", {
     api: {
-      "PUT /api/v1/backup-destination": () => json<BackupDestinationSettings>({ destination }),
-      "DELETE /api/v1/backup-destination": () =>
-        json<BackupDestinationSettings>({ destination: null }),
+      "GET /api/v1/backup-destination": () =>
+        json<BackupDestinationSettings>({ destination: stored }),
+      "PUT /api/v1/backup-destination": () => {
+        stored = destination;
+        return json<BackupDestinationSettings>({ destination: stored });
+      },
+      "DELETE /api/v1/backup-destination": () => {
+        stored = null;
+        return json<BackupDestinationSettings>({ destination: stored });
+      },
     },
   });
   const panel = within(await screen.findByRole("region", { name: "Backup destination" }));
@@ -38,7 +46,7 @@ it("sets up S3, requires fresh keys on edit, and returns new Backups to local st
   await user.click(panel.getByRole("button", { name: "Save destination" }));
 
   expect(await panel.findByText(destination.bucket)).toBeVisible();
-  expect(panel.getByText("Saved — not tested.")).toBeVisible();
+  expect(panel.getByText("Not verified by Pantalan")).toBeVisible();
   expect(panel.getByRole("button", { name: "Edit destination" })).toHaveFocus();
   expect(
     panel.getByText(/retrieve that exact object using your S3 read credentials/),
@@ -50,21 +58,28 @@ it("sets up S3, requires fresh keys on edit, and returns new Backups to local st
     access_key: "first-access",
     secret_key: "first-secret",
   });
-  await user.click(panel.getByRole("button", { name: "Edit destination" }));
-  expect(panel.getByLabelText("HTTPS endpoint")).toHaveValue(destination.endpoint);
-  expect(panel.getByLabelText("Access key")).toHaveValue("");
-  expect(panel.getByLabelText("Secret key")).toHaveValue("");
-  await user.click(panel.getByRole("button", { name: "Save destination" }));
+  const tabs = within(screen.getByRole("navigation", { name: "Settings" }));
+  await user.click(tabs.getByRole("link", { name: "Account" }));
+  await user.click(tabs.getByRole("link", { name: "System" }));
+  const reopened = within(await screen.findByRole("region", { name: "Backup destination" }));
+  expect(await reopened.findByText("Not verified by Pantalan")).toBeVisible();
+  expect(reopened.queryByText("Backup destination saved.")).not.toBeInTheDocument();
+  await user.click(reopened.getByRole("button", { name: "Edit destination" }));
+  expect(reopened.getByLabelText("HTTPS endpoint")).toHaveValue(destination.endpoint);
+  expect(reopened.getByLabelText("Access key")).toHaveValue("");
+  expect(reopened.getByLabelText("Secret key")).toHaveValue("");
+  await user.click(reopened.getByRole("button", { name: "Save destination" }));
   expect(calls.filter((c) => c.method === "PUT")).toHaveLength(1);
-  await user.click(panel.getByRole("button", { name: "Cancel" }));
-  expect(panel.getByRole("button", { name: "Edit destination" })).toHaveFocus();
+  await user.click(reopened.getByRole("button", { name: "Cancel" }));
+  expect(reopened.getByRole("button", { name: "Edit destination" })).toHaveFocus();
 
-  await user.click(panel.getByRole("button", { name: "Remove destination" }));
+  await user.click(reopened.getByRole("button", { name: "Remove destination" }));
   const dialog = screen.getByRole("dialog", { name: "Remove the S3 destination?" });
   expect(dialog).toHaveAccessibleDescription(/No S3 objects will be deleted/);
   await user.click(within(dialog).getByRole("button", { name: "Remove S3 destination" }));
-  expect(await panel.findByText("New Backups are stored on this Node.")).toBeVisible();
-  expect(panel.getByRole("button", { name: "Set up S3 destination" })).toHaveFocus();
+  expect(await reopened.findByText("New Backups are stored on this Node.")).toBeVisible();
+  expect(reopened.queryByText("Not verified by Pantalan")).not.toBeInTheDocument();
+  expect(reopened.getByRole("button", { name: "Set up S3 destination" })).toHaveFocus();
 });
 
 it("keeps the existing destination when a replacement is rejected", async () => {

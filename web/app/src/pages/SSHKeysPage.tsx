@@ -33,7 +33,7 @@ export function SSHKeysPage() {
         The server must have the key's public key in the signing-in user's{" "}
         <code className="font-mono text-code">~/.ssh/authorized_keys</code>.
       </p>
-      {!data && !error && <Loading what="SSH keys" />}
+      {!data && !error && <Loading what="SSH keys" layout="rows" />}
       <ReadError query={query} what="the SSH keys" />
       {data && (
         <Table label="SSH keys" head={["Name", "Public key", "Added", ""]}>

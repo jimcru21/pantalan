@@ -5,15 +5,31 @@
 import { hostname } from "node:os";
 import { expect, test } from "./fixtures";
 
-test("signs in and sees the overview", async ({ page, admin }) => {
+test("signs in on a narrow phone and keeps the selected theme", async ({ page, admin }, info) => {
   await page.goto("/");
   await expect(page).toHaveURL("/login");
+  const username = page.getByLabel("Username");
+  const password = page.getByLabel("Password");
+  await expect(username).toBeFocused();
+  await page.screenshot({ path: info.outputPath("sign-in-desktop.png") });
 
-  await page.getByLabel("Username").fill(admin.username);
-  await page.getByLabel("Password").fill(admin.password);
-  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.setViewportSize({ width: 320, height: 568 });
+  const switchToLight = page.getByRole("button", { name: "Switch to light theme" });
+  await expect(switchToLight).toBeInViewport({ ratio: 1 });
+  await switchToLight.press("Enter");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+  await expect(page.getByText("sudo pantalan tls fingerprint")).toBeInViewport({ ratio: 1 });
+  await expect(page.getByText("sudo pantalan admin reset-password")).toBeInViewport({ ratio: 1 });
+  await username.focus();
+  await page.screenshot({ path: info.outputPath("sign-in-phone.png") });
+
+  await username.fill(admin.username);
+  await password.fill(admin.password);
+  await password.press("Enter");
 
   await expect(page).toHaveURL("/");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
   // The overview shows the Node's hostname, read by the binary from the
   // same machine the browser runs on.
   await expect(page.getByRole("region", { name: "Node", exact: true })).toContainText(hostname());

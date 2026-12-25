@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { ChevronRight } from "lucide-react";
 import { Link } from "react-router";
 import { Loading } from "@/components/spinner";
 import { cn } from "@/lib/utils";
@@ -13,19 +14,16 @@ export type Crumb = { to: string; label: string };
  * in this page's title; `up` links to the page above this one instead;
  * `actions` sit at the heading's end (e.g. a "New App" link), `badge`
  * beside the title and `meta` under it. `mono` sets a title a machine
- * named, such as a hostname, in monospace. With no `title` yet, the
- * heading holds "…", read out as reading `loading` (e.g. "the App"), so
- * no stand-in word reads as its name. The heading is always a band
- * across the page, so every page starts the same way; `tabs` run along
- * its bottom edge.
+ * named, such as a hostname, in monospace. The inset heading aligns with
+ * the page content; `tabs` run along its bottom edge.
  */
 export function Page({
   mainId = "main",
   title,
-  loading,
   mono,
   up,
   crumbs,
+  breadcrumbAction,
   actions,
   badge,
   meta,
@@ -33,59 +31,48 @@ export function Page({
   children,
 }: {
   mainId?: string;
-  title?: string;
-  loading?: string;
+  title: ReactNode;
   mono?: boolean;
   up?: Crumb;
   crumbs?: Crumb[];
+  breadcrumbAction?: ReactNode;
   actions?: ReactNode;
   badge?: ReactNode;
   meta?: ReactNode;
   tabs?: ReactNode;
   children?: ReactNode;
 }) {
-  const simpleHeading = !up && !crumbs && !badge && !meta && !tabs;
-  // Reserve the shell's bell at the top, not beside the full-width metadata.
   const heading = (
     <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-1">
       {(up || crumbs) && (
-        <div className="min-w-0 pe-14 wrap-anywhere @min-[32rem]:pe-44">
+        <div className="min-w-0 wrap-anywhere">
           {up && (
             <Link to={up.to} className="text-meta text-muted-foreground hover:text-foreground">
               <span aria-hidden>← </span>
               {up.label}
             </Link>
           )}
-          {crumbs && <Breadcrumb crumbs={crumbs} current={title ?? "…"} />}
+          {crumbs && (
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+              <Breadcrumb crumbs={crumbs} current={title} />
+              {breadcrumbAction}
+            </div>
+          )}
         </div>
       )}
-      <div
-        className={cn(
-          "gap-2 @min-[32rem]:gap-3 @min-[32rem]:pe-44",
-          simpleHeading
-            ? "flex flex-wrap items-center justify-between pe-14"
-            : "grid @min-[32rem]:flex @min-[32rem]:flex-wrap @min-[32rem]:items-center @min-[32rem]:justify-between",
-        )}
-      >
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <div
           className={cn(
-            "flex min-w-0 flex-wrap items-center gap-3",
-            !simpleHeading && "@max-[32rem]:min-h-11 @max-[32rem]:pe-14",
+            "flex min-w-0 flex-[1_1_10rem] flex-wrap items-center gap-3",
+            actions ? "@max-[40rem]:basis-full" : "@max-[40rem]:basis-0",
           )}
         >
           <h1 className={cn("min-w-0 text-xl font-semibold wrap-anywhere", mono && "font-mono")}>
-            {title ?? (
-              <>
-                <span aria-hidden className="text-muted-foreground">
-                  …
-                </span>
-                <span className="sr-only">Reading {loading ?? "this page"}</span>
-              </>
-            )}
+            {title}
           </h1>
           {badge}
         </div>
-        {actions && <div className="flex min-w-0 flex-wrap gap-2">{actions}</div>}
+        {actions && <div className="flex min-w-0 max-w-full flex-wrap gap-2">{actions}</div>}
       </div>
       {meta}
     </div>
@@ -94,19 +81,14 @@ export function Page({
     <main
       id={mainId}
       tabIndex={-1}
-      className="grid min-w-0 grid-cols-[minmax(0,1fr)] content-start -outline-offset-2 focus:outline-none focus-visible:outline-2 focus-visible:outline-ring"
+      className="mx-(--page-gutter) grid min-w-0 grid-cols-[minmax(0,1fr)] content-start rounded-lg outline-offset-2 focus:outline-none focus-visible:outline-2 focus-visible:outline-ring"
     >
-      <div
-        className={cn(
-          "grid grid-cols-[minmax(0,1fr)] gap-4 border-b bg-card px-6 pt-5 max-sm:px-4",
-          !tabs && "pb-5",
-        )}
-      >
+      <header data-slot="page-header" className="grid grid-cols-[minmax(0,1fr)] gap-4 pt-4">
         {heading}
         {tabs}
-      </div>
+      </header>
       {/* Room at the foot for a floating notice (ReadError), so it covers nothing. */}
-      <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] content-start gap-5 p-6 has-[[data-floating]]:pb-36 max-sm:p-4 max-sm:has-[[data-floating]]:pb-48">
+      <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] content-start gap-5 py-5 has-[[data-floating]]:pb-36 max-sm:py-4 max-sm:has-[[data-floating]]:pb-48">
         <UpgradeBanner />
         {children}
       </div>
@@ -130,22 +112,27 @@ export function MetaReserve({ phone = "line" }: { phone?: keyof typeof phoneHeig
   return <div aria-hidden className={cn("min-h-5", phoneHeights[phone])} />;
 }
 
-function Breadcrumb({ crumbs, current }: { crumbs: Crumb[]; current: string }) {
+function Breadcrumb({ crumbs, current }: { crumbs: Crumb[]; current: ReactNode }) {
   return (
-    <nav aria-label="Breadcrumb" className="text-meta">
-      <ol className="m-0 flex list-none flex-wrap gap-1.5 p-0">
+    <nav aria-label="Breadcrumb" className="min-w-0 text-meta">
+      <ol className="m-0 flex list-none flex-wrap items-center gap-x-2 gap-y-0 p-0">
         {crumbs.map((c) => (
-          <li key={c.to} className="flex items-center gap-1.5 text-muted-foreground">
+          <li key={c.to} className="flex min-w-0 items-center gap-2">
             <Link
               to={c.to}
-              className="inline-flex items-center text-muted-foreground no-underline hover:text-foreground max-sm:min-h-6"
+              className="inline-flex min-h-9 min-w-0 items-center rounded-sm font-medium text-primary underline decoration-current/50 underline-offset-4 hover:decoration-current focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
             >
               {c.label}
             </Link>
-            <span aria-hidden>/</span>
+            <ChevronRight
+              aria-hidden
+              className="size-3.5 shrink-0 text-muted-foreground rtl:rotate-180"
+            />
           </li>
         ))}
-        <li aria-current="page">{current}</li>
+        <li aria-current="page" className="min-w-0 font-semibold">
+          {current}
+        </li>
       </ol>
     </nav>
   );
@@ -160,10 +147,10 @@ export function ActionsReserve() {
   return <div aria-hidden className="h-[2.375rem] w-[22rem] max-w-full" />;
 }
 
-export function PagePending({ mainId }: { mainId?: string }) {
+export function PagePending({ mainId, title }: { mainId?: string; title: string }) {
   return (
-    <Page mainId={mainId}>
-      <Loading what="this page" />
+    <Page mainId={mainId} title={title}>
+      <Loading what="this page" layout="panel" />
     </Page>
   );
 }

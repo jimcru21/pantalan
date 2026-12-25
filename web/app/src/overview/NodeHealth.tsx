@@ -15,36 +15,48 @@ export function NodeHealth({ node }: { node: Node | undefined }) {
     <section
       aria-label="Node health"
       aria-busy={!node}
-      className="min-w-0 overflow-hidden rounded-md border bg-card shadow-card"
+      className="@container min-w-0 overflow-hidden rounded-md border bg-card shadow-card"
     >
-      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 px-4 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 px-4 py-3">
         <div>
           <h2 className="m-0 text-sm font-semibold">Node health</h2>
-          <p className="m-0 text-label text-muted-foreground">Node running Pantalan</p>
+          <p className="m-0 text-meta text-muted-foreground">
+            <span>Node running Pantalan</span>
+            {" · "}
+            <span className="whitespace-nowrap">last 10 minutes</span>
+          </p>
         </div>
-        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-label">
-          <span className="text-muted-foreground">last 10 minutes</span>
-          <Link className={cn(focusRing, "rounded-sm text-primary underline")} to="/nodes">
+        <div className="flex flex-wrap gap-x-3 gap-y-1 text-meta">
+          <Link
+            className={cn(
+              focusRing,
+              "inline-flex min-h-6 items-center rounded-sm text-primary underline",
+            )}
+            to="/nodes"
+          >
             View all Nodes
           </Link>
           <Link
-            className={cn(focusRing, "rounded-sm text-primary underline")}
+            className={cn(
+              focusRing,
+              "inline-flex min-h-6 items-center rounded-sm text-primary underline",
+            )}
             to={`${nodeInventoryPath}?tab=usage`}
           >
             View Node Usage
           </Link>
         </div>
       </div>
-      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,10.5rem),1fr))] gap-px border-t">
+      <div className="grid grid-cols-1 gap-px border-t @min-[26rem]:grid-cols-2 @min-[60rem]:grid-cols-[repeat(auto-fit,minmax(23%,1fr))]">
         {/* Before the first reading: the tiles to come, at their height, so nothing below moves. */}
         {!node &&
           (
             [
               // Each as tall as its tile on a phone, where they stack.
-              ["CPU", "max-sm:min-h-[8.875rem]"],
-              ["Memory", "max-sm:min-h-[10.125rem]"],
-              ["Disks", "max-sm:min-h-[6.5rem]"],
-              ["Containers", "max-sm:min-h-[5.375rem]"],
+              ["CPU", "@max-[26rem]:min-h-[8.875rem]"],
+              ["Memory", "@max-[26rem]:min-h-[10.125rem]"],
+              ["Disks", "@max-[26rem]:min-h-[6.5rem]"],
+              ["Containers", "@max-[26rem]:min-h-[5.375rem]"],
             ] as const
           ).map(([label, height]) => (
             <Tile key={label} label={label} reserve={height}>
@@ -180,7 +192,7 @@ function Tile({
       aria-label={reserve ? undefined : label}
       className={cn(
         "grid min-w-0 content-start gap-1 px-4 py-3 wrap-anywhere outline outline-hairline",
-        reserve ? ["sm:min-h-[10.125rem]", reserve] : arrive,
+        reserve ? ["@min-[26rem]:min-h-[10.125rem]", reserve] : arrive,
       )}
     >
       <span className="text-xs text-muted-foreground" aria-hidden={!reserve}>
