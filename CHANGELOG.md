@@ -7,6 +7,24 @@ a minor release may break the API.
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-25
+
+### Added
+
+- **Project → Add → Templates** can now deploy a Template into an existing
+  Project. Review the Apps, Databases, Volumes, and Domains before
+  confirming. Save any generated credentials when they are first shown;
+  Pantalan does not show them again.
+- **Template Setups** tracks created resources, blockers, and each App's
+  first Deployment. Setups continue after you close the Dashboard and
+  recover after a restart. Public DNS and Certificates are tracked
+  separately from Deployment health.
+
+### Upgrading from 0.19.1
+
+- Back up Pantalan before upgrading. This release adds SQLite migrations;
+  downgrading to 0.19.1 requires restoring a pre-upgrade backup.
+
 ## [0.19.1] - 2026-12-24
 
 ### Fixed
@@ -982,7 +1000,8 @@ Admin account and HTTPS Dashboard, Apps built from git and deployed with
 zero downtime through the API, push to deploy from GitHub, and the Node's
 health in the Dashboard.
 
-[Unreleased]: https://github.com/jimcru21/pantalan/compare/v0.19.1...HEAD
+[Unreleased]: https://github.com/jimcru21/pantalan/compare/v0.20.0...HEAD
+[0.20.0]: https://github.com/jimcru21/pantalan/compare/v0.19.1...v0.20.0
 [0.19.1]: https://github.com/jimcru21/pantalan/compare/v0.19.0...v0.19.1
 [0.19.0]: https://github.com/jimcru21/pantalan/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/jimcru21/pantalan/compare/v0.17.1...v0.18.0
