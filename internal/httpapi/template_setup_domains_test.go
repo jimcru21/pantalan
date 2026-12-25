@@ -1,14 +1,17 @@
 package httpapi_test
 
 import (
+	"database/sql"
 	"encoding/json"
 	"net/http"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/pantalan/pantalan/internal/domain"
+	"github.com/pantalan/pantalan/internal/store/sqlite"
 )
 
 var domainCatalogEntry = strings.NewReplacer(
@@ -328,13 +331,14 @@ func TestTemplateSetupDomainClaimRacesOrdinaryDomainCreation(t *testing.T) {
 	}
 }
 
+var multiAppDomainEntry = strings.NewReplacer(
+	`"type":"app-node","required":true}]`, `"type":"app-node","required":true},{"name":"web-host","type":"hostname","required":true},{"name":"worker-host","type":"hostname","required":true}]`,
+	`"node":"app-node","volumes":[{"name":"data"`, `"node":"app-node","httpPort":8080,"domains":[{"name":"web","hostname":"web-host","scheme":"https"}],"volumes":[{"name":"data"`,
+	`"node":"app-node","volumes":[{"name":"jobs"`, `"node":"app-node","httpPort":8081,"domains":[{"name":"worker","hostname":"worker-host","scheme":"http"}],"volumes":[{"name":"jobs"`,
+).Replace(multiAppTemplate("app-node"))
+
 func TestTemplateSetupDomainsOfEveryAppExistBeforeFirstAdmission(t *testing.T) {
-	entry := strings.NewReplacer(
-		`"type":"app-node","required":true}]`, `"type":"app-node","required":true},{"name":"web-host","type":"hostname","required":true},{"name":"worker-host","type":"hostname","required":true}]`,
-		`"node":"app-node","volumes":[{"name":"data"`, `"node":"app-node","httpPort":8080,"domains":[{"name":"web","hostname":"web-host","scheme":"https"}],"volumes":[{"name":"data"`,
-		`"node":"app-node","volumes":[{"name":"jobs"`, `"node":"app-node","httpPort":8081,"domains":[{"name":"worker","hostname":"worker-host","scheme":"http"}],"volumes":[{"name":"jobs"`,
-	).Replace(multiAppTemplate("app-node"))
-	s := setupSeam(t, entry)
+	s := setupSeam(t, multiAppDomainEntry)
 	session := withSession(s.signedIn())
 	project := s.project()
 	review := s.setupReview(project, session)
@@ -375,4 +379,177 @@ func TestTemplateSetupDomainsOfEveryAppExistBeforeFirstAdmission(t *testing.T) {
 	}
 	unblock()
 	s.waitForSetup(path, session, "complete")
+}
+
+func TestTemplateSetupReplaysMixedResourcesAfterDomainCheckpointInterrupt(t *testing.T) {
+	for _, outcome := range []string{"resume", "abandon"} {
+		t.Run(outcome, func(t *testing.T) {
+			const webHost, workerHost = "web.example.test", "worker.example.test"
+			hosts, mounts := [2]string{webHost, workerHost}, [2]string{"/data", "/jobs"}
+			s := setupSeam(t, multiAppDomainEntry)
+			project, session := s.project(), withSession(s.signedIn())
+			rival := s.createPrivateApp("rival")
+			path := "/api/v1/projects/" + project + "/template-setups/6b920ad4-01de-4c52-90f2-2858a1b50c81"
+			review := s.setupReview(project, session)
+			body, err := json.Marshal(map[string]any{
+				"identity": field(t, review, "identity"),
+				"inputs": map[string]string{
+					"app-node": domain.FirstNodeID, "web-host": webHost, "worker-host": workerHost,
+				},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			db, err := sql.Open("sqlite", filepath.Join(s.storeDir, sqlite.FileName))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			exec := func(statement string) {
+				t.Helper()
+				if _, err := db.ExecContext(t.Context(), statement); err != nil {
+					t.Fatal(err)
+				}
+			}
+			exec(`CREATE TRIGGER interrupt_web_domain BEFORE UPDATE ON template_setups
+				WHEN NEW.step = 3 AND NEW.step > OLD.step
+				BEGIN SELECT RAISE(ABORT, 'interrupted web Domain checkpoint'); END`)
+
+			confirmed := s.do(http.MethodPut, path, string(body), session)
+			if confirmed.status != http.StatusAccepted {
+				t.Fatalf("confirmation = %d %s", confirmed.status, confirmed.body)
+			}
+			for i, app := range setupAppProgress(t, confirmed, 2) {
+				if app.ID != "" || app.DeploymentID != "" ||
+					!slices.Equal(app.Volumes, []domain.TemplateSetupVolume{{Path: mounts[i]}}) ||
+					!slices.Equal(app.DomainHostnames, []string{hosts[i]}) {
+					t.Fatalf("confirmation exposed unearned IDs or lost the plan: %s", confirmed.body)
+				}
+			}
+
+			s.waitForLog("interrupted web Domain checkpoint")
+			pending := s.get(path, session)
+			progress := setupAppProgress(t, pending, 2)
+			web, worker := progress[0], progress[1]
+			if field(t, pending, "status") != "pending" || web.ID == "" || worker.ID == "" ||
+				len(web.Volumes) != 1 || web.Volumes[0].ID == "" ||
+				!slices.Equal(worker.Volumes, []domain.TemplateSetupVolume{{Path: "/jobs"}}) ||
+				web.DeploymentID != "" || worker.DeploymentID != "" {
+				t.Fatalf("interrupted Setup did not reflect saved progress: %s", pending.body)
+			}
+			webPath, workerPath := "/api/v1/apps/"+web.ID, "/api/v1/apps/"+worker.ID
+			wantHosts := func(appPath string, want ...string) {
+				t.Helper()
+				if got := hostnamesIn(t, s.get(appPath, session)); !slices.Equal(got, want) {
+					t.Fatalf("%s Domains = %v, want %v", appPath, got, want)
+				}
+			}
+			wantEmpty := func(paths ...string) {
+				t.Helper()
+				for _, path := range paths {
+					if got := s.get(path, session); got.status != http.StatusOK || got.body != "[]\n" {
+						t.Fatalf("%s = %d %s, want no resources", path, got.status, got.body)
+					}
+				}
+			}
+			wantReserved := func(host string) {
+				t.Helper()
+				if got := s.addDomain(rival, host); got.status != http.StatusConflict {
+					t.Fatalf("another App claimed %s: %d %s", host, got.status, got.body)
+				}
+				if got := s.setDashboardDomain(host); got.status != http.StatusConflict {
+					t.Fatalf("Dashboard claimed %s: %d %s", host, got.status, got.body)
+				}
+			}
+			wantHosts(webPath, webHost)
+			wantHosts(workerPath)
+			wantEmpty(workerPath+"/volumes", webPath+"/deployments", workerPath+"/deployments")
+
+			s.restartWithReopenedStore()
+			if got := s.get(path, session); got.status != http.StatusOK || got.body != pending.body {
+				t.Fatalf("reopened Setup changed while its checkpoint was still interrupted: %d %s", got.status, got.body)
+			}
+			wantReserved(workerHost)
+
+			if outcome == "abandon" {
+				volumePath := webPath + "/volumes/" + web.Volumes[0].ID
+				if got := s.do(http.MethodPatch, volumePath, `{"removed":true}`, session); got.status != http.StatusOK {
+					t.Fatalf("mark the saved Volume removed: %d %s", got.status, got.body)
+				}
+				s.waitForSetup(path, session, "blocked")
+				if got := s.do(http.MethodPost, path+"/abandon", "", session); got.status != http.StatusOK || field(t, got, "status") != "abandoned" {
+					t.Fatalf("abandon = %d %s", got.status, got.body)
+				}
+				if got := s.addDomain(rival, workerHost); got.status != http.StatusCreated {
+					t.Fatalf("abandoned reservation still claims %s: %d %s", workerHost, got.status, got.body)
+				}
+				wantHosts(webPath, webHost)
+				wantHosts(workerPath)
+				assertSetupList(t, s.get(webPath+"/volumes", session), web.Volumes[0].ID)
+				wantEmpty(workerPath+"/volumes", webPath+"/deployments", workerPath+"/deployments")
+				return
+			}
+
+			s.stop()
+			// Pause again just after the worker's Volume write, to correct a missing
+			// checkpointed Domain before it can affect the sibling's provisioning.
+			exec(`CREATE TRIGGER interrupt_worker_volume BEFORE UPDATE ON template_setups
+				WHEN NEW.step = 4 AND NEW.step > OLD.step
+				BEGIN SELECT RAISE(ABORT, 'interrupted worker Volume checkpoint'); END`)
+			exec(`DROP TRIGGER interrupt_web_domain`)
+			s.restartWithReopenedStore()
+			s.waitForLog("interrupted worker Volume checkpoint")
+			wantHosts(webPath, webHost)
+			wantReserved(webHost) // Still owned by the attached Domain.
+			workerVolumeID := setupResourceID(t, s.get(workerPath+"/volumes", session))
+			if got := s.removeDomain(web.ID, webHost); got.status != http.StatusOK {
+				t.Fatalf("remove the checkpointed Domain: %d %s", got.status, got.body)
+			}
+			exec(`DROP TRIGGER interrupt_worker_volume`)
+			blocked := s.waitForSetup(path, session, "blocked")
+			if !strings.Contains(blocked.body, webHost) {
+				t.Fatalf("missing checkpointed Domain did not block replay: %s", blocked.body)
+			}
+			wantHosts(webPath)
+			wantHosts(workerPath)
+			wantEmpty(webPath+"/deployments", workerPath+"/deployments")
+			wantReserved(workerHost)
+
+			// This ordinary add also proves the checkpoint released the reservation.
+			if got := s.addDomain(web.ID, webHost); got.status != http.StatusCreated {
+				t.Fatalf("restore the checkpointed Domain: %d %s", got.status, got.body)
+			}
+			admitted, unblock := s.holdSetupAdmission()
+			if got := s.do(http.MethodPost, path+"/resume", "", session); got.status != http.StatusAccepted {
+				t.Fatalf("resume = %d %s", got.status, got.body)
+			}
+			awaitSetupAdmission(t, admitted)
+			atAdmission := setupAppProgress(t, s.get(path, session), 2)
+			wantHosts(webPath, webHost)
+			wantHosts(workerPath, workerHost)
+			wantEmpty(webPath+"/deployments", workerPath+"/deployments")
+			for i, appPath := range []string{webPath, workerPath} {
+				wantVolumeID := []string{web.Volumes[0].ID, workerVolumeID}[i]
+				app := atAdmission[i]
+				if app.ID != progress[i].ID || app.NodeID != progress[i].NodeID || app.DeploymentID != "" ||
+					!slices.Equal(app.Volumes, []domain.TemplateSetupVolume{{ID: wantVolumeID, Path: progress[i].Volumes[0].Path}}) {
+					t.Fatalf("resource links before first admission changed or are incomplete: %+v", app)
+				}
+				assertSetupList(t, s.get(appPath+"/volumes", session), wantVolumeID)
+			}
+			unblock()
+
+			complete := setupAppProgress(t, s.waitForSetup(path, session, "complete"), 2)
+			queued := s.scheduler.take()
+			if len(queued) != 2 {
+				t.Fatalf("first Deployment admissions = %v, want one per App", queued)
+			}
+			for i, appPath := range []string{webPath, workerPath} {
+				if complete[i].DeploymentID != queued[i] {
+					t.Fatalf("%s Deployment link = %q, want its original admission %s", appPath, complete[i].DeploymentID, queued[i])
+				}
+				assertSetupList(t, s.get(appPath+"/deployments", session), queued[i], "queued")
+			}
+		})
+	}
 }

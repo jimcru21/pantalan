@@ -392,38 +392,48 @@ func (s *TemplateSetupService) apply(ctx context.Context, r TemplateSetupRecord)
 
 	provisioned := r.Plan.provisionedStep()
 	if r.Step < provisioned {
-		step := setupWorkloads
-		for _, a := range r.Plan.Apps {
-			app, err := s.apps.apps.GetApp(ctx, a.App.ID)
-			if errors.Is(err, domain.ErrNotFound) {
-				return s.block(ctx, r, nil, fmt.Sprintf("%s was deleted. Abandon this Setup and start a fresh review.", a.App.Name))
+		var app domain.App
+		loaded := -1
+		for step, work := range r.Plan.checkpoints {
+			if step > provisioned {
+				break
 			}
-			if err != nil {
-				return err
+			if work.kind == setupWorkloadBatch {
+				continue
 			}
-			if app.ProjectID != r.ProjectID || app.NodeID != a.App.NodeID {
-				return s.block(ctx, r, nil, fmt.Sprintf("%s was moved. Return it to the accepted Project and App Node before resuming.", a.App.Name))
+			a := &r.Plan.Apps[work.app]
+			if loaded != work.app {
+				var err error
+				app, err = s.apps.apps.GetApp(ctx, a.App.ID)
+				if errors.Is(err, domain.ErrNotFound) {
+					return s.block(ctx, r, nil, fmt.Sprintf("%s was deleted. Abandon this Setup and start a fresh review.", a.App.Name))
+				}
+				if err != nil {
+					return err
+				}
+				if app.ProjectID != r.ProjectID || app.NodeID != a.App.NodeID {
+					return s.block(ctx, r, nil, fmt.Sprintf("%s was moved. Return it to the accepted Project and App Node before resuming.", a.App.Name))
+				}
+				loaded = work.app
 			}
-			for _, volume := range a.Volumes {
-				step++
-				if err := s.apps.addVolume(ctx, app.ID, volume, r.Step >= step); err != nil {
+			switch work.kind {
+			case setupVolume:
+				if err := s.apps.addVolume(ctx, app.ID, a.Volumes[work.resource], r.Step >= step); err != nil {
 					return s.block(ctx, r, err, fmt.Sprintf("Couldn't create the Volume for %s. Check its Volumes, then resume.", a.App.Name))
 				}
-				if r.Step < step {
-					r.Step = step
-					if err := s.store.UpdateTemplateSetup(ctx, r, domain.TemplateSetupPending); err != nil {
-						return err
-					}
-				}
-			}
-			for _, d := range a.Domains {
-				step = d.Step
+			case setupDomain:
+				d := a.Domains[work.resource]
 				if r.Step >= step {
+					if _, ok := domain.FindDomain(app.Domains, d.Hostname); !ok {
+						return s.block(ctx, r, nil, fmt.Sprintf("%s was removed from %s. Restore it before resuming.", d.Hostname, a.App.Name))
+					}
 					continue
 				}
 				if err := s.applyDomain(ctx, app, r, d); err != nil {
 					return s.block(ctx, r, err, fmt.Sprintf("Couldn't create %s for %s. Check its Domains, then resume.", d.Hostname, a.App.Name))
 				}
+			}
+			if r.Step < step {
 				r.Step = step
 				if err := s.store.UpdateTemplateSetup(ctx, r, domain.TemplateSetupPending); err != nil {
 					return err
