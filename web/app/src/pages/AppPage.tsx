@@ -26,20 +26,11 @@ import {
 import { useProject } from "@/api/projects";
 import { AppLog } from "@/apps/AppLog";
 import { AppNotFound } from "@/apps/AppNotFound";
-import { DeleteAppButton } from "@/apps/DeleteAppButton";
 import { DeployButton } from "@/apps/DeployButton";
 import { DomainLink, DomainsPanel } from "@/apps/Domains";
 import { VolumesPanel } from "@/apps/Volumes";
 import { EditAppButton } from "@/apps/EditAppButton";
 import { EditEnvButton } from "@/apps/EditEnvButton";
-import { GeneralPanel } from "@/apps/GeneralPanel";
-import { AppNodePanel } from "@/apps/AppNodePanel";
-import { LimitsPanel } from "@/apps/LimitsPanel";
-import { BuildPanel } from "@/apps/BuildPanel";
-import { PortPanel } from "@/apps/PortPanel";
-import { RateLimitPanel } from "@/apps/RateLimitPanel";
-import { SourcePanel } from "@/apps/SourcePanel";
-import { SettingsDraftGuard } from "@/settings/SettingsDraftGuard";
 import { EnvVars } from "@/apps/EnvVars";
 import { appLooks, AppStatus, DeploymentStatus } from "@/apps/DeploymentStatus";
 import { DeploymentLink } from "@/apps/DeploymentLog";
@@ -57,21 +48,17 @@ import { UnknownSince } from "@/overview/NodeSummary";
 import { Arrive, Loading } from "@/components/spinner";
 import { Time } from "@/components/time";
 import { explainDeployError } from "@/lib/explain";
-import { docs } from "@/lib/docs";
-import { useFocusAnchor } from "@/lib/focus-anchor";
-import { CopyButton } from "@/components/copy-button";
 import { StateButtons, type StateAction } from "@/components/state-buttons";
 import { UsageFacts } from "@/components/usage";
 import { formatAge, formatRevision, formatTook, revisionLabel, startedAt } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { AppLogsTabContext } from "@/pages/AppLogsLayout";
-import { SettingsSection } from "@/settings/SettingsSection";
 import { Page } from "@/shell/Page";
 import { type Tab, TabLink, Tabs } from "@/shell/Tabs";
 
 const toList = { to: "/projects", label: "Projects" };
 const liveMetaClass =
-  "flex flex-wrap items-baseline gap-x-5 gap-y-1 text-meta text-muted-foreground";
+  "flex min-w-0 flex-wrap items-baseline gap-x-5 gap-y-1 text-meta text-muted-foreground";
 
 function AppMetaPending() {
   return (
@@ -79,7 +66,7 @@ function AppMetaPending() {
       <div className="flex h-lh w-71 max-w-full items-center">
         <Skeleton className="h-3 w-full" />
       </div>
-      <div className="flex min-w-0 flex-wrap gap-x-5 gap-y-1">
+      <div className="flex min-w-0 flex-wrap gap-x-5 gap-y-1 max-sm:flex-col">
         <div className="flex h-lh w-43 max-w-full items-center">
           <Skeleton className="h-3 w-full" />
         </div>
@@ -414,55 +401,42 @@ function LiveDeployment({ app, deployment }: { app: App; deployment?: Deployment
   const stopped = app.state === AppStateStopped;
   return (
     <section aria-label="Live Deployment" className={liveMetaClass}>
-      {deployment ? (
-        <>
-          <p className="m-0">
-            <DomainLink
-              app={app}
-              icon
-              className={cn(
-                "font-medium no-underline hover:underline",
-                stopped ? "text-muted-foreground" : "text-primary",
-              )}
-            />
-          </p>
-          {stopped && <p className="m-0">Stopped, so nothing is serving it.</p>}
-          <dl className="m-0 flex flex-wrap gap-x-5 gap-y-1">
-            {(
-              [
-                // One fact, as the Mono Means Machine Rule reads a Revision.
-                [
-                  "Revision",
-                  <>
-                    <Mono>{deployment.ref}</Mono>
-                    {deployment.commit && (
-                      <>
-                        {" @ "}
-                        <Commit sha={deployment.commit} />
-                      </>
-                    )}
-                  </>,
-                ],
-                [
-                  stopped ? "Deployed" : "Went live",
-                  deployment.finished_at ? <Time at={deployment.finished_at} /> : "–",
-                ],
-              ] as [string, ReactNode][]
-            ).map(([term, value]) => (
-              <div key={term} className="flex gap-1.5">
-                <dt>{term}</dt>
-                <dd className="m-0 text-foreground">{value}</dd>
-              </div>
-            ))}
-          </dl>
-          {app.state === AppStateRunning && <Usage app={app} />}
-        </>
+      <p className="m-0 min-w-0 max-w-full max-sm:basis-full">
+        <DomainLink
+          app={app}
+          icon={!!deployment}
+          className={cn(
+            "font-medium no-underline hover:underline [&>span]:wrap-anywhere [&>span]:whitespace-normal",
+            deployment && (stopped ? "text-muted-foreground" : "text-primary"),
+          )}
+        />
+      </p>
+      {!deployment ? (
+        <p className="m-0">No live Deployment, so nothing is serving it.</p>
       ) : (
         <>
-          <p className="m-0 font-semibold text-foreground">
-            <DomainLink app={app} />
-          </p>
-          <p className="m-0">No live Deployment, so nothing is serving it.</p>
+          {stopped && <p className="m-0">Stopped, so nothing is serving it.</p>}
+          <dl className="m-0 flex min-w-0 max-w-full flex-wrap gap-x-5 gap-y-1 max-sm:basis-full max-sm:flex-col">
+            <div className="flex min-w-0 items-baseline gap-1.5">
+              <dt>Revision</dt>
+              <dd className="m-0 min-w-0 text-foreground wrap-anywhere">
+                <Mono>{deployment.ref}</Mono>
+                {deployment.commit && (
+                  <>
+                    {" @ "}
+                    <Commit sha={deployment.commit} />
+                  </>
+                )}
+              </dd>
+            </div>
+            <div className="flex items-baseline gap-1.5">
+              <dt className="shrink-0">{stopped ? "Deployed" : "Went live"}</dt>
+              <dd className="m-0 text-foreground">
+                {deployment.finished_at ? <Time at={deployment.finished_at} /> : "–"}
+              </dd>
+            </div>
+          </dl>
+          {app.state === AppStateRunning && <Usage app={app} />}
         </>
       )}
     </section>
@@ -512,10 +486,9 @@ export function AppOverviewTab() {
 /**
  * Before an App's first Deployment, its Overview has no log and no
  * history to show: it shows what the first Deployment will run with
- * instead, each with the tab that changes it, then Deploy.
+ * instead, each with the tab that changes it.
  */
 function FirstDeploy({ app, base }: { app: App; base: string }) {
-  const { offline } = useTab();
   const items: [string, ReactNode, string][] = [
     [
       "Source",
@@ -542,23 +515,25 @@ function FirstDeploy({ app, base }: { app: App; base: string }) {
   ];
   return (
     <Panel title="Before the first Deployment">
-      <dl className="m-0 grid gap-x-6 gap-y-2.5 px-4 py-3 text-meta sm:grid-cols-[8rem_minmax(0,1fr)_auto]">
+      <dl className="m-0 divide-y text-meta">
         {items.map(([term, value, to]) => (
-          <div key={term} className="contents">
-            <dt className="text-muted-foreground">{term}</dt>
-            <dd className="m-0 min-w-0 [overflow-wrap:anywhere]">{value}</dd>
-            <dd className="m-0 max-sm:mb-2">
-              <TabLink to={to}>Change</TabLink>
+          <div
+            key={term}
+            className="grid items-baseline gap-x-4 gap-y-1 px-4 py-3 @min-[40rem]:grid-cols-[8rem_minmax(0,1fr)]"
+          >
+            <dt className="font-medium">{term}</dt>
+            <dd className="m-0 flex min-w-0 flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+              <span className="min-w-0 max-w-full wrap-anywhere">{value}</span>
+              <span className="ms-auto">
+                <TabLink to={to}>Change {term}</TabLink>
+              </span>
             </dd>
           </div>
         ))}
       </dl>
-      <div className="flex flex-wrap items-center justify-between gap-3 border-t px-4 py-3">
-        <p className="m-0 text-meta text-muted-foreground">
-          Its log and Deployments show here once it's deployed.
-        </p>
-        <DeployButton appId={app.id} what={deployWhat(app)} offline={offline} />
-      </div>
+      <p className="m-0 border-t px-4 py-3 text-meta text-muted-foreground">
+        Its log and Deployments show here once it's deployed.
+      </p>
     </Panel>
   );
 }
@@ -695,77 +670,6 @@ export function AppDomainsTab() {
 export function AppVolumesTab() {
   const { app } = useTab();
   return <VolumesPanel app={app} />;
-}
-
-/**
- * The Settings tab: the App's settings, then deleting it, set apart.
- * Opened at a panel's anchor (#source), it scrolls to that panel and
- * focuses its first field.
- */
-export function AppSettingsTab() {
-  const { app, offline } = useTab();
-  useFocusAnchor();
-  const live = app.deployment_summary?.live;
-  return (
-    <SettingsDraftGuard key={app.id} title="App Settings">
-      <div className="grid max-w-[60.5rem] gap-6">
-        <div className="grid divide-y">
-          <GeneralPanel app={app} offline={offline} />
-          <AppNodePanel app={app} offline={offline} />
-          <SourcePanel app={app} offline={offline} />
-          <BuildPanel app={app} offline={offline} />
-          <PortPanel app={app} detected={live?.port} offline={offline} />
-          <LimitsPanel app={app} offline={offline} />
-          <RateLimitPanel app={app} offline={offline} />
-          <ApiPanel app={app} />
-        </div>
-        <section
-          aria-label="Delete this App"
-          className="rounded-md border border-destructive/30 bg-card shadow-card"
-        >
-          <h2 className="m-0 border-b border-destructive/30 px-4 py-3 text-sm font-semibold text-destructive">
-            Delete this App
-          </h2>
-          <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
-            <p className="m-0 max-w-[70ch] text-meta text-muted-foreground">
-              Removes its container, images, routes, Domains, Volumes and their files, Deployment
-              Logs, history, settings and env vars from this Node. This can't be undone.
-            </p>
-            <DeleteAppButton app={app} deployments={app.deployment_summary?.total} />
-          </div>
-        </section>
-      </div>
-    </SettingsDraftGuard>
-  );
-}
-
-// How to deploy the App from a script or CI: the API, with the Admin Token.
-function ApiPanel({ app }: { app: App }) {
-  const curl = `curl -X POST ${window.location.origin}/api/v1/apps/${app.id}/deployments -H "Authorization: Bearer $PANTALAN_ADMIN_TOKEN"`;
-  return (
-    <SettingsSection
-      id="api"
-      title="API"
-      description={
-        <p className="[overflow-wrap:anywhere]">
-          Deploy from a script or CI with the Admin Token, kept as PANTALAN_ADMIN_TOKEN in{" "}
-          <Mono>/etc/pantalan/pantalan.env</Mono> on the Node.{" "}
-          <a href={docs.adminAccount} target="_blank" rel="noreferrer">
-            Learn more
-          </a>
-        </p>
-      }
-    >
-      <div className="p-4 text-meta">
-        <div className="flex items-start gap-2 rounded-sm border bg-background px-3 py-2">
-          <code className="min-w-0 flex-1 font-mono text-code [overflow-wrap:anywhere]">
-            {curl}
-          </code>
-          <CopyButton text={curl} />
-        </div>
-      </div>
-    </SettingsSection>
-  );
 }
 
 // One label when every Deployment resolved the same kind, as a Source change mixes them.

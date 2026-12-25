@@ -54,19 +54,14 @@ describe("an App's page while Pantalan can't be reached", () => {
         },
       },
     });
-    const first = await screen.findByRole("region", { name: "Before the first Deployment" });
-    expect(within(first).getByRole("button", { name: "Deploy" })).toBeEnabled();
+    const deploy = await screen.findByRole("button", { name: "Deploy" });
+    expect(deploy).toBeEnabled();
 
     down = true;
     act(() => focusManager.setFocused(true)); // refetch now, as the next poll would
     act(() => focusManager.setFocused(undefined));
 
-    await waitFor(() =>
-      expect(within(first).getByRole("button", { name: "Deploy" })).toBeDisabled(),
-    );
-    for (const deploy of screen.getAllByRole("button", { name: "Deploy" })) {
-      expect(deploy).toBeDisabled();
-    }
+    await waitFor(() => expect(deploy).toBeDisabled());
   });
 });
 
@@ -459,15 +454,15 @@ describe("an App's page", () => {
     expect(first).toHaveTextContent("None: only Apps in its Project will reach it");
     expect(
       within(first)
-        .getAllByRole("link", { name: "Change" })
-        .map((l) => l.getAttribute("href")),
+        .getAllByRole("link", { name: /^Change / })
+        .map((l) => [l.textContent, l.getAttribute("href")]),
     ).toEqual([
-      "/apps/app7/settings#source",
-      "/apps/app7/settings#port",
-      "/apps/app7/env",
-      "/apps/app7/domains",
+      ["Change Source", "/apps/app7/settings#source"],
+      ["Change Port", "/apps/app7/settings#port"],
+      ["Change Env vars", "/apps/app7/env"],
+      ["Change Domains", "/apps/app7/domains"],
     ]);
-    expect(within(first).getByRole("button", { name: "Deploy" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Deploy" })).toBeEnabled();
   });
 
   it("before its first Deployment, lands Change next to Port on the Port panel, its field focused", async () => {
@@ -476,7 +471,7 @@ describe("an App's page", () => {
     });
 
     const first = await screen.findByRole("region", { name: "Before the first Deployment" });
-    await user.click(within(first).getAllByRole("link", { name: "Change" })[1]!);
+    await user.click(within(first).getByRole("link", { name: "Change Port" }));
 
     const port = await screen.findByRole("region", { name: "Port" });
     await waitFor(() => expect(within(port).getByRole("textbox", { name: "Port" })).toHaveFocus());
@@ -488,7 +483,7 @@ describe("an App's page", () => {
     });
 
     const first = await screen.findByRole("region", { name: "Before the first Deployment" });
-    await user.click(within(first).getAllByRole("link", { name: "Change" })[0]!);
+    await user.click(within(first).getByRole("link", { name: "Change Source" }));
 
     const source = await screen.findByRole("region", { name: "Source" });
     await waitFor(() => expect(within(source).getByLabelText("Repository")).toHaveFocus());
