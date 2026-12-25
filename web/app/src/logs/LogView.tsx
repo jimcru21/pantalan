@@ -57,14 +57,14 @@ export function LogView({
   }, [text, omitted, paused, isStreamOpen, renderOutput]);
 
   useLayoutEffect(() => {
-    if (!formatted || paused) return;
-    // Reflowing wrapped rows at a new viewport size isn't a scroll-up.
-    function followResize() {
-      const el = box.current;
-      if (el && pinned.current) el.scrollTop = el.scrollHeight;
-    }
-    window.addEventListener("resize", followResize);
-    return () => window.removeEventListener("resize", followResize);
+    const el = box.current;
+    if (!el || !formatted || paused || typeof ResizeObserver === "undefined") return;
+    // Wrapped rows can reflow after a window resize or while the sidebar animates.
+    const resize = new ResizeObserver(() => {
+      if (pinned.current) el.scrollTop = el.scrollHeight;
+    });
+    resize.observe(el);
+    return () => resize.disconnect();
   }, [formatted, paused]);
 
   function onScroll({ currentTarget: el }: UIEvent<HTMLDivElement>) {

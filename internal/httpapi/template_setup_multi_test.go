@@ -20,12 +20,21 @@ func multiAppTemplate(secondNode string) string {
 }
 
 func TestMultiAppTemplateSetupQueuesIndependentlyAndRecoversPartialAdmission(t *testing.T) {
+	t.Run("before saving the second Deployment", func(t *testing.T) { testPartialSetupAdmission(t, false) })
+	t.Run("after saving the second Deployment", func(t *testing.T) { testPartialSetupAdmission(t, true) })
+}
+
+func testPartialSetupAdmission(t *testing.T, saveSecond bool) {
 	s := setupSeam(t, multiAppTemplate("app-node"))
 	project := s.project()
 	session := withSession(s.signedIn())
 	review := s.setupReview(project, session)
 	path := "/api/v1/projects/" + project + "/template-setups/6b920ad4-01de-4c52-90f2-2858a1b50c81"
 	body := setupConfirmation(t, review, "", domain.FirstNodeID)
+	exec := s.setupCheckpointSQL()
+	// The second Deployment's checkpoint also completes this Setup.
+	exec(`CREATE TRIGGER interrupt_admission_checkpoint BEFORE UPDATE ON template_setups
+		WHEN NEW.status = 'complete' BEGIN SELECT RAISE(ABORT, 'interrupted admission checkpoint'); END`)
 	firstAdmitted, releaseFirst := s.holdSetupAdmission()
 	if got := s.do(http.MethodPut, path, body, session); got.status != http.StatusAccepted {
 		t.Fatalf("confirm multi-App Setup = %d %s", got.status, got.body)
@@ -33,7 +42,7 @@ func TestMultiAppTemplateSetupQueuesIndependentlyAndRecoversPartialAdmission(t *
 	awaitSetupAdmission(t, firstAdmitted)
 	before := setupAppProgress(t, s.get(path, session), 2)
 	for _, app := range before {
-		if app.ID == "" || len(app.Volumes) != 1 || app.Volumes[0].ID == "" || app.NodeID != domain.FirstNodeID {
+		if app.ID == "" || len(app.Volumes) != 1 || app.Volumes[0].ID == "" || app.NodeID != domain.FirstNodeID || app.DeploymentID != "" {
 			t.Fatalf("resource missing at first admission: %+v", app)
 		}
 		assertSetupList(t, s.get("/api/v1/apps/"+app.ID+"/volumes", session), app.Volumes[0].ID)
@@ -41,9 +50,10 @@ func TestMultiAppTemplateSetupQueuesIndependentlyAndRecoversPartialAdmission(t *
 	secondAdmitted, releaseSecond := s.holdSetupAdmission()
 	releaseFirst()
 	awaitSetupAdmission(t, secondAdmitted)
-	partial := setupAppProgress(t, s.get(path, session), 2)
+	pending := s.get(path, session)
+	partial := setupAppProgress(t, pending, 2)
 	if partial[0].DeploymentID == "" || partial[1].DeploymentID != "" {
-		t.Fatalf("want only the first Deployment persisted: %+v", partial)
+		t.Fatalf("want only the first App's Deployment in Setup progress: %+v", partial)
 	}
 	queued := s.scheduler.take()
 	if len(queued) != 2 || queued[0] != partial[0].DeploymentID {
@@ -52,9 +62,28 @@ func TestMultiAppTemplateSetupQueuesIndependentlyAndRecoversPartialAdmission(t *
 	if err := s.deployer.Run(t.Context(), queued[0]); err != nil {
 		t.Fatal(err)
 	}
-	s.cancel()
-	releaseSecond()
+	workerDeployments := "/api/v1/apps/" + partial[1].ID + "/deployments"
+	if saveSecond {
+		releaseSecond()
+		s.waitForLog("interrupted admission checkpoint")
+		assertSetupList(t, s.get(workerDeployments, session), queued[1], "queued")
+	} else {
+		s.cancel()
+		releaseSecond()
+	}
 	s.stop()
+	if !saveSecond {
+		if got := s.get(workerDeployments, session); got.status != http.StatusOK || got.body != "[]\n" {
+			t.Fatalf("interrupted admission saved a Deployment: %d %s", got.status, got.body)
+		}
+	}
+	if got := s.get(path, session); got.body != pending.body {
+		t.Fatalf("unsaved checkpoint changed Setup progress: %s → %s", pending.body, got.body)
+	}
+	if got := s.scheduler.take(); len(got) != 0 {
+		t.Fatalf("checkpoint failure queued extra Deployments: %v", got)
+	}
+	exec(`DROP TRIGGER interrupt_admission_checkpoint`)
 	s.setupReview(project, session) // Catalog refresh changes the Workbench Image and Volume path.
 	s.restartWithReopenedStore()
 	complete := s.waitForSetup(path, session, "complete")
@@ -68,7 +97,7 @@ func TestMultiAppTemplateSetupQueuesIndependentlyAndRecoversPartialAdmission(t *
 		t.Fatalf("repeated confirmation = %d %s", got.status, got.body)
 	}
 	if got := s.scheduler.take(); !slices.Equal(got, queued[1:]) {
-		t.Fatalf("restart queued %v, want only %v", got, queued[1:])
+		t.Fatalf("restart queued %v, want %v exactly once (already saved: %t)", got, queued[1:], saveSecond)
 	}
 	good, bad := after[0], after[1]
 	s.runtime.failPulls("worker registry unavailable")

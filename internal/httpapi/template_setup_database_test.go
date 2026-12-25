@@ -107,8 +107,22 @@ func TestTemplateSetupWaitsForRemoteDatabaseBeforeQueuingAnyApp(t *testing.T) {
 		t.Fatalf("confirm = %d", accepted.status)
 	}
 	reply := decode[struct {
+		domain.TemplateSetup
 		Recovery []domain.TemplateSetupRecovery
 	}](t, accepted)
+	if len(reply.Apps) != 2 || len(reply.Databases) != 2 {
+		t.Fatalf("confirmation did not report both planned Apps and Databases")
+	}
+	for _, app := range reply.Apps {
+		if app.ID != "" {
+			t.Fatalf("confirmation exposed App %s before the workload checkpoint", app.Key)
+		}
+	}
+	for _, db := range reply.Databases {
+		if db.ID != "" {
+			t.Fatalf("confirmation exposed Database %s before the workload checkpoint", db.Key)
+		}
+	}
 	if len(reply.Recovery) != 1 || reply.Recovery[0].App != "workbench" || reply.Recovery[0].Name != "WORKBENCH_TOKEN" || reply.Recovery[0].Value == "" {
 		t.Fatal("first accepted reply did not contain exactly the generated App credential")
 	}
@@ -137,7 +151,9 @@ func TestTemplateSetupWaitsForRemoteDatabaseBeforeQueuingAnyApp(t *testing.T) {
 		return slices.Equal(hostnamesIn(t, s.get("/api/v1/apps/"+apps[0].ID, session)), []string{templateDBHostname})
 	})
 	redacted(pending, recovery)
-	if field(t, pending, "status") != "pending" || !strings.Contains(pending.body, db) {
+	pendingSetup := decode[domain.TemplateSetup](t, pending)
+	if pendingSetup.Status != domain.TemplateSetupPending || len(pendingSetup.Databases) != 2 ||
+		pendingSetup.Databases[0].ID != rows[cache].ID || pendingSetup.Databases[1].ID != db {
 		t.Fatalf("Database progress = %s", pending.body)
 	}
 	for _, app := range setupAppProgress(t, pending, 2) {
@@ -412,6 +428,20 @@ func TestTemplateSetupDatabaseNameRaceRollsBackAllWorkloads(t *testing.T) {
 	blocked := s.waitForSetup(path, session, "blocked")
 	if !strings.Contains(blocked.body, "Internal name racing-db") {
 		t.Fatalf("missing conflict for second Database: %s", blocked.body)
+	}
+	progress := decode[domain.TemplateSetup](t, blocked)
+	if len(progress.Apps) != 2 || len(progress.Databases) != 2 {
+		t.Fatalf("blocked Setup lost planned App or Database information: %s", blocked.body)
+	}
+	for _, app := range progress.Apps {
+		if app.ID != "" {
+			t.Fatalf("blocked Setup exposed rolled-back App %s", app.Key)
+		}
+	}
+	for _, db := range progress.Databases {
+		if db.ID != "" {
+			t.Fatalf("blocked Setup exposed rolled-back Database %s", db.Key)
+		}
 	}
 	if got := s.get("/api/v1/databases?project_id="+project, session); strings.Contains(got.body, "workbench-db") {
 		t.Fatalf("name race partially inserted Databases: %s", got.body)

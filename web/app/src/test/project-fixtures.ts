@@ -10,7 +10,8 @@ import { renderApp } from "./render";
 
 /** Clicks the Project page's Add, then one of its choices. */
 export async function openAddChoice(user: ReturnType<typeof renderApp>["user"], choice: string) {
-  await user.click(await screen.findByRole("button", { name: "Add" }));
+  // The first Project navigation loads a lazy route on a busy CI runner.
+  await user.click(await screen.findByRole("button", { name: "Add" }, { timeout: 3000 }));
   await user.click(screen.getByRole("button", { name: choice }));
 }
 
