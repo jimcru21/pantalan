@@ -476,6 +476,7 @@ test.describe("the Deployment Log", () => {
 
         // A single unbroken token needs more than one line, not a horizontal scroller.
         const viewport = page.viewportSize()!;
+        await page.getByRole("button", { name: "Collapse sidebar" }).click();
         await page.setViewportSize({ width: 390, height: 844 });
         await atBottom(log).toBe(true);
         const token = "x".repeat(1_200);
@@ -495,6 +496,13 @@ test.describe("the Deployment Log", () => {
           contentType: "image/png",
         });
         await page.setViewportSize(viewport);
+        await atBottom(log).toBe(true);
+
+        // A quiet stream must also follow reflow without a window resize.
+        const wideHeight = await log.evaluate((el) => el.scrollHeight);
+        await page.getByRole("button", { name: "Expand sidebar" }).click();
+        await expect.poll(() => log.evaluate((el) => el.scrollHeight)).toBeGreaterThan(wideHeight);
+        await atBottom(log).toBe(true);
       }
       await expect(log).toContainText("scrollable output 80");
       await atBottom(log).toBe(true);
