@@ -1,5 +1,9 @@
 import { createHash, randomBytes } from "node:crypto";
-import type { Project } from "../src/api/generated/domain";
+import {
+  AuthorityCloudflareOriginCA,
+  TemplateFieldInputs,
+  type Project,
+} from "../src/api/generated/domain";
 import type {
   Catalog,
   CloudflareConnection,
@@ -115,7 +119,7 @@ for (const viewport of ["desktop", "phone"] as const) {
     const path = `/projects/${id}`;
     const reviewPath = `/api/v1${path}/templates/vaultwarden/review`;
     const setupPath = `/api/v1${path}/template-setups`;
-    const zones = ["example.com", "team.example.com", "example.net"];
+    const zones = ["example.com", "team.example.com", "example.net", "example.co"];
     const connection: CloudflareConnection = {
       connection: {
         account_id: "fixture",
@@ -135,7 +139,7 @@ for (const viewport of ["desktop", "phone"] as const) {
         name: "admin-hostname",
         type: "hostname",
         required: true,
-        default: "admin.team.example.com",
+        default: "Admin.Team.Example.com",
       },
       { name: "status-hostname", type: "hostname", required: true, default: "status.other.test" },
     );
@@ -152,7 +156,7 @@ for (const viewport of ["desktop", "phone"] as const) {
       await refused.promise;
       await route.fulfill({
         status: 400,
-        json: { field: "inputs.hostname", error: "Choose an available hostname." },
+        json: { field: `${TemplateFieldInputs}hostname`, error: "Choose an available hostname." },
       });
     });
 
@@ -187,7 +191,7 @@ for (const viewport of ["desktop", "phone"] as const) {
       await expect(hostname).toHaveValue("");
       await expect(dialog.getByText("HTTPS · Set Hostname", { exact: true })).toBeVisible();
       await expect(adminZone).toHaveValue("team.example.com");
-      await expect(dialog.getByRole("textbox", { name: "Admin hostname" })).toHaveValue("admin");
+      await expect(dialog.getByRole("textbox", { name: "Admin hostname" })).toHaveValue("Admin");
       await expect(statusZone).toHaveValue("Another domain");
       await expect(dialog.getByRole("textbox", { name: "Status hostname" })).toHaveValue(
         "status.other.test",
@@ -245,6 +249,15 @@ for (const viewport of ["desktop", "phone"] as const) {
       await hostname.fill("vault");
       await pick("Another domain");
       await expect(hostname).toHaveValue("vault.example.com");
+      await zone.fill("");
+      await zone.pressSequentially("example.co");
+      await expect(hostname).toHaveValue("vault.example.com");
+      await zone.pressSequentially("m");
+      await expect(preview("vault.example.com")).toBeVisible();
+      await zone.press("Enter");
+      await expect(hostname).toHaveValue("vault");
+      await expect(preview("vault.example.com")).toBeVisible();
+      await pick("Another domain");
       await expect(dialog.getByRole("combobox", { name: dns })).toHaveText("Managed in Cloudflare");
       await chooseSetting(dns, "Set by hand");
       await chooseSetting(authority, "Cloudflare Origin CA");
@@ -260,7 +273,7 @@ for (const viewport of ["desktop", "phone"] as const) {
       expect(await (await api.get(setupPath)).json()).toEqual([]);
       expect(await (await api.get(`/api/v1/apps?project_id=${id}`)).json()).toEqual([]);
       await expect(preview("vault.example.com")).toBeVisible();
-      await expect(preview("admin.team.example.com")).toBeVisible();
+      await expect(preview("Admin.Team.Example.com")).toBeVisible();
       const request = page.waitForRequest(
         (request) =>
           request.method() === "PUT" && new URL(request.url()).pathname.startsWith(`${setupPath}/`),
@@ -269,12 +282,15 @@ for (const viewport of ["desktop", "phone"] as const) {
       const body: ConfirmTemplateSetupRequest = (await request).postDataJSON();
       expect(body.inputs).toMatchObject({
         hostname: "vault.example.com",
-        "admin-hostname": "admin.team.example.com",
+        "admin-hostname": "Admin.Team.Example.com",
         "status-hostname": "status.other.test",
         "smtp-host": "mail.example.net",
       });
       expect(body.domain_options).toEqual({
-        hostname: { replace_dns_record: false, certificate_authority: "cloudflare-origin-ca" },
+        hostname: {
+          replace_dns_record: false,
+          certificate_authority: AuthorityCloudflareOriginCA,
+        },
       });
       await expect(hostname).toBeDisabled();
       await expect(zone).toBeDisabled();

@@ -280,7 +280,6 @@ export function DomainsPanel({ app, port }: { app: App; port?: number }) {
             hostname={hostname}
             onChange={setHostname}
             error={byField.hostname}
-            disabled={add.isPending}
             inputClassName="h-10"
             zoneHint={(zone) => (
               <>

@@ -3,16 +3,10 @@ import { useId, useState, type ReactNode } from "react";
 import { useCloudflareConnection } from "@/api/cloudflare";
 import { Field, inputClass } from "@/components/form";
 import { Pick } from "@/components/pick";
-import { zoneOf } from "@/dns/zone";
+import { matchingZone, subdomainOf } from "@/dns/zone";
 import { cn } from "@/lib/utils";
 
 const anotherDomain = "Another domain";
-
-function subdomainOf(hostname: string, zone: string) {
-  const normalized = hostname.trim().toLowerCase();
-  if (normalized === zone) return "@";
-  if (normalized.endsWith(`.${zone}`)) return hostname.trimEnd().slice(0, -zone.length - 1);
-}
 
 function zoneHostname(prefix: string, zone: string) {
   if (!prefix) return "";
@@ -52,7 +46,7 @@ export function HostnameField({
     picked === ""
       ? ""
       : (zones.find(({ name }) => name === picked)?.name ??
-        (hostname ? zoneOf(zones, hostname) : (zones[0]?.name ?? "")));
+        (hostname ? matchingZone(zones, hostname) : (zones[0]?.name ?? "")));
   const prefix = zone ? (subdomainOf(hostname, zone) ?? "") : "";
 
   return (
@@ -82,7 +76,8 @@ export function HostnameField({
             name={name}
             value={zone ? prefix : hostname}
             onValueChange={(value) => {
-              if (zones.length) setPicked(zone);
+              // Editing with no Zones replaces a previous Zone choice with manual mode.
+              if (zones.length || picked !== undefined) setPicked(zone);
               onChange(zone ? zoneHostname(value, zone) : value);
             }}
             placeholder={zone ? "shop" : "shop.example.com"}
@@ -114,11 +109,11 @@ export function HostnameField({
                   listLabel="Cloudflare zones"
                   className={cn(inputClassName, "font-mono")}
                   disabled={disabled}
+                  pickOnExactMatch={false}
                   onPick={(choice) => {
                     const next = choice === anotherDomain ? "" : choice;
-                    if (next === zone) return;
                     setPicked(next);
-                    if (!next) return;
+                    if (!next || next === zone) return;
                     if (zone) {
                       const full = zoneHostname(prefix, next);
                       if (full !== hostname) onChange(full);

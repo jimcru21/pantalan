@@ -3,9 +3,8 @@ import { inputClass, type FieldControl } from "@/components/form";
 import { cn } from "@/lib/utils";
 
 /**
- * A searchable, pick-only combobox: typing filters the options, an exact
- * match or a chosen option picks it, and leaving it shows the picked value
- * again. The list is a popover anchored to the input, not a native
+ * A searchable, pick-only combobox: typing filters the options, and leaving
+ * it shows the picked value again. The list is a popover anchored to the input, not a native
  * <datalist>, whose popup the browser misplaces over a modal <dialog> and
  * can't style; in the top layer, no scrolling Panel or dialog clips it.
  */
@@ -18,6 +17,7 @@ export function Pick({
   listLabel,
   className,
   disabled,
+  pickOnExactMatch = true,
 }: {
   control: FieldControl;
   name: string;
@@ -28,6 +28,7 @@ export function Pick({
   listLabel: string;
   className?: string;
   disabled?: boolean;
+  pickOnExactMatch?: boolean;
 }) {
   const listId = useId();
   const list = useRef<HTMLUListElement>(null);
@@ -87,14 +88,22 @@ export function Pick({
           setQuery(e.target.value);
           setOpen(true);
           setActive(-1);
-          const hit = options.find((o) => o.toLowerCase() === e.target.value.trim().toLowerCase());
-          if (hit !== undefined) onPick(hit);
+          if (pickOnExactMatch) {
+            const text = e.target.value.trim().toLowerCase();
+            const hit = options.find((o) => o.toLowerCase() === text);
+            if (hit !== undefined) onPick(hit);
+          }
         }}
         onKeyDown={(e) => {
           if (e.key === "ArrowDown") move(1);
           else if (e.key === "ArrowUp") move(-1);
           else if (e.key === "Enter" && open) {
-            if (matches[active] !== undefined) choose(matches[active]);
+            const option =
+              matches[active] ??
+              (!pickOnExactMatch && typed
+                ? matches.find((o) => o.toLowerCase() === typed)
+                : undefined);
+            if (option !== undefined) choose(option);
           } else if (e.key === "Escape" && open) setOpen(false);
           else return;
           // Keeps Enter from submitting the form and Escape from closing the dialog.

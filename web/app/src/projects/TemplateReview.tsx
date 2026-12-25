@@ -657,6 +657,7 @@ function ReviewInput({
         name={name}
         label={label}
         zoneLabel={`${label}: Cloudflare zone`}
+        inputClassName="text-code"
         hostname={value}
         required={required}
         disabled={disabled}
