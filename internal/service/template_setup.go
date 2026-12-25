@@ -393,16 +393,18 @@ func (s *TemplateSetupService) apply(ctx context.Context, r TemplateSetupRecord)
 	provisioned := r.Plan.provisionedStep()
 	if r.Step < provisioned {
 		var app domain.App
-		loaded := -1
+		nextApp := 0
 		for step, work := range r.Plan.checkpoints {
-			if step > provisioned {
-				break
-			}
 			if work.kind == setupWorkloadBatch {
 				continue
 			}
-			a := &r.Plan.Apps[work.app]
-			if loaded != work.app {
+			// Empty Apps have no resource checkpoint but must be checked in declaration order.
+			end := work.app + 1
+			if work.kind == setupAdmission {
+				end = len(r.Plan.Apps)
+			}
+			for ; nextApp < end; nextApp++ {
+				a := &r.Plan.Apps[nextApp]
 				var err error
 				app, err = s.apps.apps.GetApp(ctx, a.App.ID)
 				if errors.Is(err, domain.ErrNotFound) {
@@ -414,8 +416,11 @@ func (s *TemplateSetupService) apply(ctx context.Context, r TemplateSetupRecord)
 				if app.ProjectID != r.ProjectID || app.NodeID != a.App.NodeID {
 					return s.block(ctx, r, nil, fmt.Sprintf("%s was moved. Return it to the accepted Project and App Node before resuming.", a.App.Name))
 				}
-				loaded = work.app
 			}
+			if work.kind == setupAdmission {
+				break
+			}
+			a := &r.Plan.Apps[work.app]
 			switch work.kind {
 			case setupVolume:
 				if err := s.apps.addVolume(ctx, app.ID, a.Volumes[work.resource], r.Step >= step); err != nil {

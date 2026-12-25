@@ -75,17 +75,7 @@ func TestTemplateSetupReportsSavedProgressWithAnEmptyAppBesideAProvisionedApp(t 
 	const hostname = "workbench.example.test"
 	body := confirmSetupDomain(t, review, "", hostname, nil)
 
-	db, err := sql.Open("sqlite", filepath.Join(s.storeDir, sqlite.FileName))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	exec := func(statement string) {
-		t.Helper()
-		if _, err := db.ExecContext(t.Context(), statement); err != nil {
-			t.Fatal(err)
-		}
-	}
+	exec := s.setupCheckpointSQL()
 	// The second Volume is written, but its saved checkpoint is interrupted.
 	exec(`CREATE TRIGGER interrupt_second_volume BEFORE UPDATE ON template_setups
 		WHEN NEW.step = 3 BEGIN SELECT RAISE(ABORT, 'interrupted second Volume checkpoint'); END`)
@@ -148,6 +138,84 @@ func TestTemplateSetupReportsSavedProgressWithAnEmptyAppBesideAProvisionedApp(t 
 			t.Fatalf("complete Setup hid the Deployment for %s: %s", app.Key, complete.body)
 		}
 		assertSetupList(t, s.get("/api/v1/apps/"+app.ID+"/deployments", session), app.DeploymentID, image)
+	}
+}
+
+func TestTemplateSetupReplayChecksEmptyAppsInDeclarationOrder(t *testing.T) {
+	const emptyApp = `{"name":"worker","image":"example/worker:1.0.0","node":"app-node"}`
+	const hostname = "workbench.example.test"
+	for _, tc := range []struct {
+		name, old, replacement string
+		emptyIndex             int
+		wantDomains            []string
+	}{
+		{"deleted before resources", `"apps":[`, `"apps":[` + emptyApp + `,`, 0, nil},
+		{"moved after resources", `"mountPath":"/data"}]}]`, `"mountPath":"/data"}]},` + emptyApp + `]`, 1, []string{hostname}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := setupSeam(t, strings.Replace(domainCatalogEntry, tc.old, tc.replacement, 1))
+			project, session := s.project(), withSession(s.signedIn())
+			path := "/api/v1/projects/" + project + "/template-setups/6b920ad4-01de-4c52-90f2-2858a1b50c81"
+			body := confirmSetupDomain(t, s.setupReview(project, session), "", hostname, nil)
+			exec := s.setupCheckpointSQL()
+			exec(`CREATE TRIGGER interrupt_volume BEFORE UPDATE ON template_setups
+				WHEN NEW.step = 2 AND NEW.step > OLD.step
+				BEGIN SELECT RAISE(ABORT, 'interrupted Volume checkpoint'); END`)
+			if got := s.do(http.MethodPut, path, body, session); got.status != http.StatusAccepted {
+				t.Fatalf("confirmation = %d %s", got.status, got.body)
+			}
+			s.waitForLog("interrupted Volume checkpoint")
+			apps := setupAppProgress(t, s.get(path, session), 2)
+			empty, web := apps[tc.emptyIndex], apps[1-tc.emptyIndex]
+			emptyPath, webPath := "/api/v1/apps/"+empty.ID, "/api/v1/apps/"+web.ID
+			var wantBlocker string
+			if tc.emptyIndex == 0 {
+				if got := s.do(http.MethodDelete, emptyPath, "", session); got.status != http.StatusNoContent {
+					t.Fatalf("deleting empty App = %d %s", got.status, got.body)
+				}
+				wantBlocker = empty.Name + " was deleted. Abandon this Setup and start a fresh review."
+			} else {
+				other := s.createProject("Other Project")
+				move := fmt.Sprintf(`{"project_id":%q,"name":%q,"image":"example/worker:1.0.0","build_type":"image"}`, other, empty.Name)
+				if got := s.do(http.MethodPut, emptyPath, move, session); got.status != http.StatusOK || field(t, got, "project_id") != other {
+					t.Fatalf("moving empty App = %d %s", got.status, got.body)
+				}
+				wantBlocker = empty.Name + " was moved. Return it to the accepted Project and App Node before resuming."
+			}
+			s.stop()
+			exec(`DROP TRIGGER interrupt_volume`)
+			s.restartWithReopenedStore()
+
+			blocked := s.waitForSetup(path, session, "blocked")
+			if got := hostnamesIn(t, s.get(webPath, session)); !slices.Equal(got, tc.wantDomains) {
+				t.Errorf("Domains after restart = %v, want %v", got, tc.wantDomains)
+			}
+			if got := field(t, blocked, "blocker"); got != wantBlocker {
+				t.Errorf("restart blocker = %q, want %q", got, wantBlocker)
+			}
+			if got := s.get(webPath+"/deployments", session); got.status != http.StatusOK || got.body != "[]\n" {
+				t.Errorf("restart admitted a Deployment: %d %s", got.status, got.body)
+			}
+		})
+	}
+}
+
+func (s *seam) setupCheckpointSQL() func(string) {
+	s.t.Helper()
+	db, err := sql.Open("sqlite", filepath.Join(s.storeDir, sqlite.FileName))
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	s.t.Cleanup(func() {
+		if err := db.Close(); err != nil {
+			s.t.Error(err)
+		}
+	})
+	return func(statement string) {
+		s.t.Helper()
+		if _, err := db.ExecContext(s.t.Context(), statement); err != nil {
+			s.t.Fatal(err)
+		}
 	}
 }
 
@@ -280,17 +348,7 @@ func TestTemplateSetupRecoversInterruptedCheckpointsWithOriginalResources(t *tes
 			body := setupWithEnv(setupConfirmation(t, review, "Old Workbench", domain.FirstNodeID), secret)
 
 			// Abort the checkpoint write to exercise recovery across the SQLite transaction.
-			db, err := sql.Open("sqlite", filepath.Join(s.storeDir, sqlite.FileName))
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer db.Close()
-			exec := func(statement string) {
-				t.Helper()
-				if _, err := db.ExecContext(t.Context(), statement); err != nil {
-					t.Fatal(err)
-				}
-			}
+			exec := s.setupCheckpointSQL()
 			exec(fmt.Sprintf(`CREATE TRIGGER interrupt_setup BEFORE UPDATE ON template_setups
 				WHEN NEW.step = %d BEGIN SELECT RAISE(ABORT, 'interrupted checkpoint'); END`, step+1))
 			if got := s.do(http.MethodPut, path, body, session); got.status != http.StatusAccepted {

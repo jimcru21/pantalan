@@ -1,17 +1,14 @@
 package httpapi_test
 
 import (
-	"database/sql"
 	"encoding/json"
 	"net/http"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/pantalan/pantalan/internal/domain"
-	"github.com/pantalan/pantalan/internal/store/sqlite"
 )
 
 func multiAppTemplate(secondNode string) string {
@@ -34,16 +31,10 @@ func testPartialSetupAdmission(t *testing.T, saveSecond bool) {
 	review := s.setupReview(project, session)
 	path := "/api/v1/projects/" + project + "/template-setups/6b920ad4-01de-4c52-90f2-2858a1b50c81"
 	body := setupConfirmation(t, review, "", domain.FirstNodeID)
-	db, err := sql.Open("sqlite", filepath.Join(s.storeDir, sqlite.FileName))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
+	exec := s.setupCheckpointSQL()
 	// The second Deployment's checkpoint also completes this Setup.
-	if _, err := db.ExecContext(t.Context(), `CREATE TRIGGER interrupt_admission_checkpoint BEFORE UPDATE ON template_setups
-		WHEN NEW.status = 'complete' BEGIN SELECT RAISE(ABORT, 'interrupted admission checkpoint'); END`); err != nil {
-		t.Fatal(err)
-	}
+	exec(`CREATE TRIGGER interrupt_admission_checkpoint BEFORE UPDATE ON template_setups
+		WHEN NEW.status = 'complete' BEGIN SELECT RAISE(ABORT, 'interrupted admission checkpoint'); END`)
 	firstAdmitted, releaseFirst := s.holdSetupAdmission()
 	if got := s.do(http.MethodPut, path, body, session); got.status != http.StatusAccepted {
 		t.Fatalf("confirm multi-App Setup = %d %s", got.status, got.body)
@@ -92,9 +83,7 @@ func testPartialSetupAdmission(t *testing.T, saveSecond bool) {
 	if got := s.scheduler.take(); len(got) != 0 {
 		t.Fatalf("checkpoint failure queued extra Deployments: %v", got)
 	}
-	if _, err := db.ExecContext(t.Context(), `DROP TRIGGER interrupt_admission_checkpoint`); err != nil {
-		t.Fatal(err)
-	}
+	exec(`DROP TRIGGER interrupt_admission_checkpoint`)
 	s.setupReview(project, session) // Catalog refresh changes the Workbench Image and Volume path.
 	s.restartWithReopenedStore()
 	complete := s.waitForSetup(path, session, "complete")

@@ -1,17 +1,14 @@
 package httpapi_test
 
 import (
-	"database/sql"
 	"encoding/json"
 	"net/http"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/pantalan/pantalan/internal/domain"
-	"github.com/pantalan/pantalan/internal/store/sqlite"
 )
 
 var domainCatalogEntry = strings.NewReplacer(
@@ -400,17 +397,7 @@ func TestTemplateSetupReplaysMixedResourcesAfterDomainCheckpointInterrupt(t *tes
 			if err != nil {
 				t.Fatal(err)
 			}
-			db, err := sql.Open("sqlite", filepath.Join(s.storeDir, sqlite.FileName))
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer db.Close()
-			exec := func(statement string) {
-				t.Helper()
-				if _, err := db.ExecContext(t.Context(), statement); err != nil {
-					t.Fatal(err)
-				}
-			}
+			exec := s.setupCheckpointSQL()
 			exec(`CREATE TRIGGER interrupt_web_domain BEFORE UPDATE ON template_setups
 				WHEN NEW.step = 3 AND NEW.step > OLD.step
 				BEGIN SELECT RAISE(ABORT, 'interrupted web Domain checkpoint'); END`)
