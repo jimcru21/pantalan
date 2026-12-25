@@ -432,17 +432,18 @@ func (s *TemplateSetupService) apply(ctx context.Context, r TemplateSetupRecord)
 		}
 	}
 
-	for i, a := range r.Plan.Apps {
-		step := provisioned + i + 1
-		if r.Step >= step {
+	for step, work := range r.Plan.checkpoints {
+		if step <= provisioned || step <= r.Step {
 			continue
 		}
+		a := r.Plan.Apps[work.app]
+		// A saved Deployment is admission evidence; ordinary recovery owns its queue entry.
 		_, err := s.deployer.Get(ctx, a.App.ID, a.DeploymentID)
 		if errors.Is(err, domain.ErrNotFound) {
 			if ready, err := s.checkTemplateDatabases(ctx, r); !ready || err != nil {
 				return err
 			}
-			if i == 0 {
+			if work.app == 0 {
 				// A paused Setup may have lost a provisioned resource before
 				// admission. Check the siblings before queueing anything.
 				for _, sibling := range r.Plan.Apps[1:] {
@@ -458,7 +459,7 @@ func (s *TemplateSetupService) apply(ctx context.Context, r TemplateSetupRecord)
 			return err
 		}
 		r.Step = step
-		if i == len(r.Plan.Apps)-1 {
+		if work.app == len(r.Plan.Apps)-1 {
 			r.Status = domain.TemplateSetupComplete
 		}
 		if err := s.store.UpdateTemplateSetup(ctx, r, domain.TemplateSetupPending); err != nil {
