@@ -48,6 +48,11 @@ const dashboardPages: DashboardRoute[] = [
     lazy: loadPage(() => import("@/pages/OverviewPage"), "OverviewPage"),
   },
   {
+    path: "recovery",
+    handle: { title: "Recovery checklist" },
+    lazy: loadPage(() => import("@/pages/RecoveryPage"), "RecoveryPage"),
+  },
+  {
     path: "nodes",
     handle: { title: "Nodes" },
     lazy: loadPage(() => import("@/pages/NodesPage"), "NodesPage"),

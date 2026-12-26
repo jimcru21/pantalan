@@ -114,6 +114,7 @@ describe("the Dashboard shell", () => {
           "GET /api/v1/node": never,
           "GET /api/v1/notifications/unseen": never,
           "GET /api/v1/upgrade": never,
+          "GET /api/v1/recovery": never,
         }).map((route) => [route, never]),
       ),
     });

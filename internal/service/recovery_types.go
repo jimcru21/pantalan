@@ -17,6 +17,38 @@ type RecoveryDomain struct {
 	Dashboard bool                        `json:"dashboard"`
 }
 
+const (
+	RecoveryReviewAccess        = "review-access"
+	RecoveryFenceOriginal       = "fence-original"
+	RecoveryConfirmPublicIP     = "confirm-public-ip"
+	RecoveryActivate            = "activate"
+	RecoveryAcknowledgeNode     = "acknowledge-node"
+	RecoveryAcknowledgeApp      = "acknowledge-app"
+	RecoveryAcknowledgeDatabase = "acknowledge-database"
+	RecoveryAcknowledgeDomain   = "acknowledge-domain"
+	RecoveryAdoptApp            = "adopt-app"
+	RecoveryDeployStateless     = "deploy-stateless"
+	RecoveryRestoreAppData      = "restore-app-data"
+	RecoveryAcceptEmptyVolumes  = "accept-empty-volumes"
+	RecoveryAdoptDatabase       = "adopt-database"
+	RecoveryRecreateEphemeral   = "recreate-ephemeral"
+	RecoveryRestoreDatabaseData = "restore-database-data"
+	RecoveryAcceptEmptyDatabase = "accept-empty-database"
+	RecoveryApplyDNS            = "apply-dns"
+	RecoveryUseCertificate      = "use-certificate"
+	RecoveryReissueCertificate  = "reissue-certificate"
+	RecoveryPublishNodeRoutes   = "publish-node-routes"
+	RecoveryComplete            = "complete"
+)
+
+const (
+	RecoveryAcknowledged     = "acknowledged"
+	RecoveryRoutesReviewed   = "reviewed"
+	RecoveryAdoptedPrefix    = "adopt:"
+	RecoveryEmptyPrefix      = "empty:"
+	RecoveryContainerRunning = "running"
+)
+
 type RecoveryDecision struct {
 	Action   string `json:"action"`
 	ID       string `json:"id,omitempty"`

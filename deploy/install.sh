@@ -2280,6 +2280,7 @@ restore_installation() {
 	# retry; afterwards all installed files and service readiness are durable.
 	restore_publish_dir "$RESTORE_DIR" "$TMP_DIR/complete"
 	say "Pantalan is in Recovery Mode. No workloads or ordinary startup recovery were started."
+	say "Sign in at the replacement Node's Dashboard with the restored Admin credentials and open the Recovery checklist."
 }
 
 main() {

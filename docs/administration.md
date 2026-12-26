@@ -843,11 +843,18 @@ Firewall settings.
 
 The installed service first starts in Recovery Mode. Sign in at the replacement
 Node's Dashboard address with the restored Admin credentials; old sessions
-cannot sign in. Surviving Node agents can reconnect with their existing secret
-and Dashboard key pin. If the Dashboard address changed, point each surviving
-agent at the replacement address. Recovery does not replay Operations, publish
-saved routes or run schedules. Check `sudo systemctl status pantalan.service`
-for the Recovery Mode status.
+cannot sign in. Open the **Recovery checklist** from the persistent banner.
+The checklist records progress on the installation, not in the browser. Review
+restored access, fence the original Node, and confirm the replacement Public
+IPv4 before activating. Acknowledging a discrepancy leaves the resource blocked;
+it does not authorize empty storage.
+
+Surviving Node agents can reconnect with their existing secret and Dashboard
+key pin. If the Dashboard address changed, update `server=` in
+`/etc/pantalan/agent.conf` on each surviving added Node and run `sudo systemctl
+restart pantalan-agent.service` there. Keep the existing secret and key pin.
+Recovery does not replay Operations, publish saved routes or run schedules.
+Check `sudo systemctl status pantalan.service` for the Recovery Mode status.
 
 Inspect the checklist at `GET /api/v1/recovery`. Use
 `POST /api/v1/recovery/actions` with an `action` and, where needed, a resource

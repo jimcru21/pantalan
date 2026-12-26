@@ -83,11 +83,11 @@ func (r *RecoveryMode) Decide(ctx context.Context, d RecoveryDecision) error {
 	}
 	var republish bool
 	switch d.Action {
-	case "review-access":
+	case RecoveryReviewAccess:
 		state.AccessReviewed = true
-	case "fence-original":
+	case RecoveryFenceOriginal:
 		state.OriginalFenced = true
-	case "confirm-public-ip":
+	case RecoveryConfirmPublicIP:
 		ip, err := netip.ParseAddr(d.PublicIP)
 		if err != nil || !ip.Is4() || !ip.IsGlobalUnicast() {
 			return domain.InvalidField("public_ip", "give the replacement Node's Public IPv4 address")
@@ -100,38 +100,38 @@ func (r *RecoveryMode) Decide(ctx context.Context, d RecoveryDecision) error {
 			}
 		}
 		state.PublicIP = ip.String()
-	case "activate":
+	case RecoveryActivate:
 		if !state.AccessReviewed || !state.OriginalFenced {
 			return recoveryBlocked("review restored access and acknowledge that the original Node is fenced first")
 		}
 		state.Activated, republish = true, true
-	case "acknowledge-node", "acknowledge-app", "acknowledge-database", "acknowledge-domain":
+	case RecoveryAcknowledgeNode, RecoveryAcknowledgeApp, RecoveryAcknowledgeDatabase, RecoveryAcknowledgeDomain:
 		if err := r.acknowledge(ctx, &state, d); err != nil {
 			return err
 		}
-		republish = state.Activated && d.Action == "acknowledge-app"
-	case "adopt-app", "deploy-stateless", "restore-app-data", "accept-empty-volumes":
+		republish = state.Activated && d.Action == RecoveryAcknowledgeApp
+	case RecoveryAdoptApp, RecoveryDeployStateless, RecoveryRestoreAppData, RecoveryAcceptEmptyVolumes:
 		if err := r.resolveApp(ctx, &state, d); err != nil {
 			return err
 		}
-		republish = state.Activated && d.Action == "adopt-app"
-	case "adopt-database", "recreate-ephemeral", "restore-database-data", "accept-empty-database":
+		republish = state.Activated && d.Action == RecoveryAdoptApp
+	case RecoveryAdoptDatabase, RecoveryRecreateEphemeral, RecoveryRestoreDatabaseData, RecoveryAcceptEmptyDatabase:
 		if err := r.resolveDatabase(ctx, &state, d); err != nil {
 			return err
 		}
-	case "apply-dns", "use-certificate", "reissue-certificate":
+	case RecoveryApplyDNS, RecoveryUseCertificate, RecoveryReissueCertificate:
 		if err := r.resolveDomain(ctx, &state, d); err != nil {
 			return err
 		}
-	case "publish-node-routes":
+	case RecoveryPublishNodeRoutes:
 		if !state.Activated || domain.IsFirstNode(d.ID) {
 			return recoveryBlocked("activate first and choose an added App Node")
 		}
 		if err := r.publishAdded(ctx, state, d.ID); err != nil {
 			return err
 		}
-		state.Resolutions["routes/"+d.ID] = "reviewed"
-	case "complete":
+		state.Resolutions["routes/"+d.ID] = RecoveryRoutesReviewed
+	case RecoveryComplete:
 		partial, err := r.checkComplete(ctx, state)
 		if err != nil {
 			return err
@@ -169,7 +169,7 @@ func (r *RecoveryMode) acknowledge(ctx context.Context, state *domain.RecoverySt
 			return err
 		}
 	}
-	state.Resolutions[kind+"/"+d.ID] = "acknowledged"
+	state.Resolutions[kind+"/"+d.ID] = RecoveryAcknowledged
 	return nil
 }
 
@@ -184,16 +184,16 @@ func (r *RecoveryMode) resolveApp(ctx context.Context, state *domain.RecoverySta
 	a := inspectedApp(i, d.ID)
 	key := "app/" + d.ID
 	switch {
-	case d.Action == "adopt-app" && usableApp(a) && d.Token == a.SavedContainerID:
-		state.Resolutions[key] = "adopt:" + a.SavedContainerID
+	case d.Action == RecoveryAdoptApp && usableApp(a) && d.Token == a.SavedContainerID:
+		state.Resolutions[key] = RecoveryAdoptedPrefix + a.SavedContainerID
 	case a.Status != RecoveryMissing || a.SavedNodeID != "" && a.SavedNodeID != a.NodeID:
 		return recoveryBlocked("the App must be absent on its assigned Node, with no different workload observed")
-	case d.Action == "deploy-stateless" && len(a.ExpectedVolumeNames) == 0:
+	case d.Action == RecoveryDeployStateless && len(a.ExpectedVolumeNames) == 0:
 		state.Resolutions[key] = d.Action
-	case d.Action == "restore-app-data" && len(a.ExpectedVolumeNames) != 0 && len(a.MissingVolumeIDs) == 0:
+	case d.Action == RecoveryRestoreAppData && len(a.ExpectedVolumeNames) != 0 && len(a.MissingVolumeIDs) == 0:
 		state.Resolutions[key] = d.Action
-	case d.Action == "accept-empty-volumes" && len(a.MissingVolumeIDs) != 0 && d.Token == volumeConsent(a):
-		state.Resolutions[key] = "empty:" + d.Token
+	case d.Action == RecoveryAcceptEmptyVolumes && len(a.MissingVolumeIDs) != 0 && d.Token == volumeConsent(a):
+		state.Resolutions[key] = RecoveryEmptyPrefix + d.Token
 	default:
 		return recoveryBlocked("review the observed workload and explicitly restore or accept each missing Volume")
 	}
@@ -201,7 +201,7 @@ func (r *RecoveryMode) resolveApp(ctx context.Context, state *domain.RecoverySta
 }
 
 func usableApp(a RecoveryAppInspection) bool {
-	return a.Status == RecoveryExact && len(a.MissingVolumeIDs) == 0 && len(a.Observed) == 1 && a.Observed[0].State == "running"
+	return a.Status == RecoveryExact && len(a.MissingVolumeIDs) == 0 && len(a.Observed) == 1 && a.Observed[0].State == RecoveryContainerRunning
 }
 
 func inspectedApp(i RecoveryInspection, id string) RecoveryAppInspection {
@@ -241,16 +241,16 @@ func (r *RecoveryMode) CheckDeployment(ctx context.Context, app domain.App) (rep
 	}) {
 		return "", recoveryBlocked("the configured Build Node is unavailable; Pantalan will not switch the build to another Node")
 	}
-	if usableApp(a) && grant == "adopt:"+a.SavedContainerID {
+	if usableApp(a) && grant == RecoveryAdoptedPrefix+a.SavedContainerID {
 		if !domain.IsFirstNode(a.NodeID) {
 			return "", recoveryBlocked("a surviving App on an added Node keeps serving until normal activation; its whole route table cannot be safely replaced by a Deployment")
 		}
 		return a.SavedContainerID, nil
 	}
 	if a.Status == RecoveryMissing && (a.SavedNodeID == "" || a.SavedNodeID == a.NodeID) &&
-		(grant == "deploy-stateless" && len(a.ExpectedVolumeNames) == 0 ||
-			grant == "restore-app-data" && len(a.ExpectedVolumeNames) != 0 && len(a.MissingVolumeIDs) == 0 ||
-			len(a.MissingVolumeIDs) != 0 && grant == "empty:"+volumeConsent(a)) {
+		(grant == RecoveryDeployStateless && len(a.ExpectedVolumeNames) == 0 ||
+			grant == RecoveryRestoreAppData && len(a.ExpectedVolumeNames) != 0 && len(a.MissingVolumeIDs) == 0 ||
+			len(a.MissingVolumeIDs) != 0 && grant == RecoveryEmptyPrefix+volumeConsent(a)) {
 		return "", nil
 	}
 	return "", recoveryBlocked("the live inventory does not match an approved manual Deployment")
@@ -265,7 +265,7 @@ func (r *RecoveryMode) DeploymentLive(ctx context.Context, dep domain.Deployment
 	if err != nil {
 		return err
 	}
-	s.Resolutions["app/"+dep.AppID] = "adopt:" + dep.ContainerID
+	s.Resolutions["app/"+dep.AppID] = RecoveryAdoptedPrefix + dep.ContainerID
 	return r.store.SaveRecoveryState(ctx, s)
 }
 
@@ -287,19 +287,19 @@ func (r *RecoveryMode) resolveDatabase(ctx context.Context, s *domain.RecoverySt
 		}
 		key := "database/" + d.ID
 		persistent := check.VolumeName != ""
-		if d.Action == "adopt-database" && check.Status == RecoveryUnverified && len(check.Observed) == 1 &&
-			check.Observed[0].State == "running" && (!persistent || check.VolumePresent) && d.Token == check.Observed[0].ID {
+		if d.Action == RecoveryAdoptDatabase && check.Status == RecoveryUnverified && len(check.Observed) == 1 &&
+			check.Observed[0].State == RecoveryContainerRunning && (!persistent || check.VolumePresent) && d.Token == check.Observed[0].ID {
 			if err := r.databases.adoptRecoveryDatabase(ctx, db, check.Observed[0].ID); err != nil {
 				return err
 			}
-			s.Resolutions[key] = "adopt:" + check.Observed[0].ID
+			s.Resolutions[key] = RecoveryAdoptedPrefix + check.Observed[0].ID
 			return nil
 		}
 		if check.Status != RecoveryMissing || len(check.Observed) != 0 {
 			return recoveryBlocked("this Database is unavailable or still has a container; it will not be replaced")
 		}
-		if !(d.Action == "recreate-ephemeral" && !persistent || d.Action == "restore-database-data" && persistent && check.VolumePresent ||
-			d.Action == "accept-empty-database" && persistent && !check.VolumePresent) {
+		if !(d.Action == RecoveryRecreateEphemeral && !persistent || d.Action == RecoveryRestoreDatabaseData && persistent && check.VolumePresent ||
+			d.Action == RecoveryAcceptEmptyDatabase && persistent && !check.VolumePresent) {
 			return recoveryBlocked("restore the Database data or explicitly accept empty storage")
 		}
 		// The action itself is the authorization; it never replaces or wipes a container/volume.
@@ -331,7 +331,7 @@ func (r *RecoveryMode) Refresh(ctx context.Context, node string) error {
 	if err := r.loadRecoveryCertificates(ctx, s, node); err != nil {
 		return err
 	}
-	if s.Resolutions["routes/"+node] == "reviewed" {
+	if s.Resolutions["routes/"+node] == RecoveryRoutesReviewed {
 		return r.publishAdded(ctx, s, node)
 	}
 	return nil
@@ -343,7 +343,7 @@ func (r *RecoveryMode) verifiedRoutes(ctx context.Context, state domain.Recovery
 		if a.NodeID != node && a.SavedNodeID != node {
 			continue
 		}
-		if !usableApp(a) || state.Resolutions["app/"+a.AppID] != "adopt:"+a.SavedContainerID {
+		if !usableApp(a) || state.Resolutions["app/"+a.AppID] != RecoveryAdoptedPrefix+a.SavedContainerID {
 			if strict {
 				return nil, recoveryBlocked("resolve all workloads on this App Node before replacing its route table")
 			}
@@ -422,7 +422,7 @@ func (r *RecoveryMode) checkComplete(ctx context.Context, state domain.RecoveryS
 		return false, err
 	}
 	held := func(kind, id, node string) bool {
-		if state.Resolutions[kind+"/"+id] != "acknowledged" && state.Resolutions["node/"+node] != "acknowledged" {
+		if state.Resolutions[kind+"/"+id] != RecoveryAcknowledged && state.Resolutions["node/"+node] != RecoveryAcknowledged {
 			return false
 		}
 		partial = true
@@ -447,7 +447,7 @@ func (r *RecoveryMode) checkComplete(ctx context.Context, state domain.RecoveryS
 	}
 	heldApps := make(map[string]bool)
 	for _, a := range i.Apps {
-		if !usableApp(a) || state.Resolutions["app/"+a.AppID] != "adopt:"+a.SavedContainerID {
+		if !usableApp(a) || state.Resolutions["app/"+a.AppID] != RecoveryAdoptedPrefix+a.SavedContainerID {
 			if !held("app", a.AppID, a.NodeID) && !held("node", a.SavedNodeID, a.SavedNodeID) {
 				return false, recoveryBlocked("resolve or acknowledge the remaining Apps")
 			}
@@ -484,8 +484,8 @@ func (r *RecoveryMode) checkComplete(ctx context.Context, state domain.RecoveryS
 }
 
 func reviewedDatabase(s domain.RecoveryState, d RecoveryDatabaseInspection) bool {
-	return d.Status == RecoveryUnverified && len(d.Observed) == 1 && d.Observed[0].State == "running" &&
-		(d.VolumeName == "" || d.VolumePresent) && s.Resolutions["database/"+d.DatabaseID] == "adopt:"+d.Observed[0].ID
+	return d.Status == RecoveryUnverified && len(d.Observed) == 1 && d.Observed[0].State == RecoveryContainerRunning &&
+		(d.VolumeName == "" || d.VolumePresent) && s.Resolutions["database/"+d.DatabaseID] == RecoveryAdoptedPrefix+d.Observed[0].ID
 }
 
 func (r *RecoveryMode) CheckBackup(ctx context.Context, databaseID string, kind domain.BackupKind) error {
@@ -494,7 +494,7 @@ func (r *RecoveryMode) CheckBackup(ctx context.Context, databaseID string, kind 
 		return err
 	}
 	if !s.Activated || s.Complete || kind == domain.BackupScheduled && !s.PartiallyComplete ||
-		!strings.HasPrefix(s.Resolutions["database/"+databaseID], "adopt:") {
+		!strings.HasPrefix(s.Resolutions["database/"+databaseID], RecoveryAdoptedPrefix) {
 		return ErrRecoveryConflict
 	}
 	i, err := InspectRecovery(ctx, r.store, r.nodes)

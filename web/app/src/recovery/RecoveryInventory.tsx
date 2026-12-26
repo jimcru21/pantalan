@@ -1,0 +1,511 @@
+import type { ReactNode } from "react";
+import { Link } from "react-router";
+import { FirstNodeID, NodeReady, NodeRoleApp, type RecoveryState } from "@/api/generated/domain";
+import {
+  RecoveryAcceptEmptyDatabase,
+  RecoveryAcceptEmptyVolumes,
+  RecoveryAcknowledged,
+  RecoveryAcknowledgeApp,
+  RecoveryAcknowledgeDatabase,
+  RecoveryAcknowledgeNode,
+  RecoveryAdoptApp,
+  RecoveryAdoptDatabase,
+  RecoveryAdoptedPrefix,
+  RecoveryAvailable,
+  RecoveryConflict,
+  RecoveryContainerRunning,
+  RecoveryDeployStateless,
+  RecoveryEmptyPrefix,
+  RecoveryExact,
+  RecoveryMissing,
+  RecoveryNodeMissing,
+  RecoveryPublishNodeRoutes,
+  RecoveryRecreateEphemeral,
+  RecoveryRestoreAppData,
+  RecoveryRestoreDatabaseData,
+  RecoveryRoutesReviewed,
+  RecoveryUnreachable,
+  RecoveryUnverified,
+  type RecoveryAppInspection,
+  type RecoveryDatabaseInspection,
+  type RecoveryInspection,
+  type RecoveryObservedContainer,
+} from "@/api/generated/service";
+import { idle, pillClass } from "@/components/status-pill";
+import { RecoveryActions } from "@/recovery/RecoveryActions";
+import { cn } from "@/lib/utils";
+
+const reviewStatus = {
+  verified: ["Verified", "text-ok"],
+  required: ["Action required", "text-warn"],
+  acknowledged: ["Acknowledged · still blocked", idle],
+  checking: ["Checking live status…", idle],
+};
+
+function RecoveryStatus({ state }: { state: keyof typeof reviewStatus }) {
+  const [label, tone] = reviewStatus[state];
+  return <span className={cn(pillClass, "whitespace-normal", tone)}>{label}</span>;
+}
+
+export function Rows({ children }: { children: ReactNode }) {
+  return <ul className="m-0 list-none divide-y border-t p-0">{children}</ul>;
+}
+
+export function Row({
+  title,
+  status,
+  children,
+}: {
+  title: ReactNode;
+  status: keyof typeof reviewStatus;
+  children: ReactNode;
+}) {
+  return (
+    <li className="grid min-w-0 gap-2 px-4 py-3 wrap-anywhere">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <h3 className="m-0 font-semibold">{title}</h3>
+        <RecoveryStatus state={status} />
+      </div>
+      {children}
+    </li>
+  );
+}
+
+const inventoryMessage: Record<string, string> = {
+  [RecoveryMissing]:
+    "Missing on the assigned Node. Pantalan inspected the Node and did not find the workload.",
+  [RecoveryExact]:
+    "The observed container matches the saved Deployment identity. Check its current state and storage before adopting it.",
+  [RecoveryUnverified]:
+    "A matching Database container was observed. Verify its contents and credentials before adopting it.",
+  [RecoveryUnreachable]:
+    "Node unavailable. Pantalan cannot tell whether the workload or its data still exists.",
+  [RecoveryNodeMissing]:
+    "Node registration unavailable. Pantalan cannot verify the workload or its data.",
+  [RecoveryConflict]:
+    "The observed workload differs from the restored definition or Deployment. Inspect it on its Node; Pantalan will not take it over or replace it.",
+};
+
+export function NodeName({ id }: { id: string }) {
+  return id === FirstNodeID ? <>Replacement Node</> : <code className="font-mono">{id}</code>;
+}
+
+export function RecoveryNodes({
+  inventory,
+  state,
+  disabled,
+}: {
+  inventory: RecoveryInspection;
+  state: RecoveryState;
+  disabled: boolean;
+}) {
+  return (
+    <Rows>
+      {inventory.nodes.map((node) => {
+        const id = node.node_id;
+        const connected = node.status === RecoveryAvailable && node.state === NodeReady;
+        const orphans = inventory.orphans.filter((o) => o.node_id === id);
+        const volumes = inventory.orphan_volumes.filter((v) => v.node_id === id);
+        const unresolved = !connected || !!(orphans.length || volumes.length);
+        const acknowledged = state.resolutions[`node/${id}`] === RecoveryAcknowledged;
+        const canPublish =
+          id !== FirstNodeID &&
+          node.role === NodeRoleApp &&
+          !unresolved &&
+          state.activated &&
+          state.resolutions[`routes/${id}`] !== RecoveryRoutesReviewed;
+        return (
+          <Row
+            key={id}
+            title={
+              <Link to={`/nodes/${encodeURIComponent(id)}`}>
+                <NodeName id={id} />
+              </Link>
+            }
+            status={!unresolved ? "verified" : acknowledged ? "acknowledged" : "required"}
+          >
+            <p className="m-0 text-muted-foreground">
+              {node.role === NodeRoleApp ? "App Node" : "Build Node"} ·{" "}
+              {connected
+                ? "Connected"
+                : node.state === NodeReady
+                  ? "Unavailable to inspection"
+                  : `Unavailable (${node.state.replaceAll("_", " ")})`}
+            </p>
+            {!!orphans.length && <Evidence heading="Unrecognized containers" observed={orphans} />}
+            {!!volumes.length && (
+              <p className="m-0">
+                Unrecognized storage:{" "}
+                <code className="font-mono">{volumes.map((v) => v.name).join(", ")}</code>
+              </p>
+            )}
+            {(!!orphans.length || !!volumes.length) && (
+              <p className="m-0 text-muted-foreground">
+                Inspect these on the Node before continuing. Pantalan does not take them over or
+                remove them.
+              </p>
+            )}
+            <RecoveryActions
+              disabled={disabled}
+              actions={[
+                ...(unresolved && !acknowledged
+                  ? [
+                      {
+                        action: RecoveryAcknowledgeNode,
+                        id,
+                        label: "Acknowledge and leave blocked",
+                        accessibleName: `Acknowledge Node ${id}`,
+                      },
+                    ]
+                  : []),
+                ...(canPublish
+                  ? [
+                      {
+                        action: RecoveryPublishNodeRoutes,
+                        id,
+                        label: "Review route publication",
+                        accessibleName: `Review route publication for ${id}`,
+                        confirmation: {
+                          title: "Publish verified routes?",
+                          detail: (
+                            <>
+                              This replaces the entire route table on <NodeName id={id} /> with
+                              verified App routes. Resolve its workloads before publishing. Until
+                              then Pantalan leaves the Node’s existing routes alone.
+                            </>
+                          ),
+                          label: "Publish verified routes",
+                        },
+                      },
+                    ]
+                  : []),
+              ]}
+            />
+          </Row>
+        );
+      })}
+    </Rows>
+  );
+}
+
+export function appVerified(a: RecoveryAppInspection, state: RecoveryState) {
+  return (
+    appCanAdopt(a) &&
+    state.resolutions[`app/${a.app_id}`] === RecoveryAdoptedPrefix + a.saved_container_id
+  );
+}
+
+export function appAcknowledged(app: RecoveryAppInspection, state: RecoveryState) {
+  return (
+    state.resolutions[`app/${app.app_id}`] === RecoveryAcknowledged ||
+    state.resolutions[`node/${app.node_id}`] === RecoveryAcknowledged ||
+    (!!app.saved_node_id && state.resolutions[`node/${app.saved_node_id}`] === RecoveryAcknowledged)
+  );
+}
+
+function appCanAdopt(a: RecoveryAppInspection) {
+  return (
+    a.status === RecoveryExact &&
+    !!a.saved_container_id &&
+    !a.missing_volume_ids.length &&
+    a.observed.length === 1 &&
+    a.observed[0]?.container.state === RecoveryContainerRunning
+  );
+}
+
+export function AppRecovery({
+  app,
+  state,
+  disabled,
+}: {
+  app: RecoveryAppInspection;
+  state: RecoveryState;
+  disabled: boolean;
+}) {
+  const id = app.app_id;
+  const resolution = state.resolutions[`app/${id}`];
+  const verified = appVerified(app, state);
+  const acknowledged = appAcknowledged(app, state);
+  const absent =
+    app.status === RecoveryMissing && (!app.saved_node_id || app.saved_node_id === app.node_id);
+  const missing = app.missing_volume_ids;
+  const token = [...missing].sort().join(",");
+  const approval = missing.length
+    ? RecoveryEmptyPrefix + token
+    : app.expected_volume_names.length
+      ? RecoveryRestoreAppData
+      : RecoveryDeployStateless;
+  const approved = absent && resolution === approval;
+  const appPath = `/apps/${encodeURIComponent(id)}`;
+  return (
+    <Row
+      title={
+        <>
+          App{" "}
+          <Link className="font-mono" to={appPath}>
+            {id}
+          </Link>
+        </>
+      }
+      status={verified ? "verified" : acknowledged ? "acknowledged" : "required"}
+    >
+      <p className="m-0">
+        <NodeName id={app.node_id} /> · {inventoryMessage[app.status]}
+      </p>
+      {app.saved_deployment_id && (
+        <p className="m-0 text-meta text-muted-foreground">
+          Backup recorded Deployment <code className="font-mono">{app.saved_deployment_id}</code> on{" "}
+          <NodeName id={app.saved_node_id ?? app.node_id} />
+          {app.saved_container_id && (
+            <>
+              {" "}
+              (container <code className="font-mono">{app.saved_container_id}</code>)
+            </>
+          )}
+          .
+        </p>
+      )}
+      <Evidence heading="Observed containers" observed={app.observed} />
+      {!!missing.length && (
+        <p className="m-0">
+          Missing Volume IDs: <code className="font-mono">{missing.join(", ")}</code>. Restore their
+          files on the assigned Node and refresh, or explicitly authorize empty Volumes.
+        </p>
+      )}
+      {!!app.expected_volume_names.length && (
+        <p className="m-0 text-meta text-muted-foreground">
+          Expected Volume names:{" "}
+          <code className="font-mono">{app.expected_volume_names.join(", ")}</code>. Volume presence
+          does not verify its contents.
+        </p>
+      )}
+      {!!app.removed_volume_ids.length && (
+        <p className="m-0 text-meta text-muted-foreground">
+          History lists removed Volume IDs:{" "}
+          <code className="font-mono">{app.removed_volume_ids.join(", ")}</code>.
+        </p>
+      )}
+      {absent && !missing.length && !!app.expected_volume_names.length && !approved && (
+        <p className="m-0">
+          Verify the restored files independently before authorizing a Deployment.
+        </p>
+      )}
+      {app.status === RecoveryMissing && !absent && (
+        <p className="m-0">
+          Saved and assigned Nodes differ. Review both Nodes; Recovery Mode does not move Apps.
+        </p>
+      )}
+      {approved && (
+        <p className="m-0">
+          Manual Deployment authorized.{" "}
+          {state.activated ? (
+            <Link to={`${appPath}/deployments`}>Open Deployments</Link>
+          ) : (
+            "Activate resolved resources first."
+          )}
+        </p>
+      )}
+      <RecoveryActions
+        disabled={disabled}
+        actions={[
+          ...(!verified && !acknowledged
+            ? [
+                {
+                  action: RecoveryAcknowledgeApp,
+                  id,
+                  label: "Acknowledge and leave blocked",
+                  accessibleName: `Acknowledge App ${id}`,
+                },
+              ]
+            : []),
+          ...(!verified && appCanAdopt(app)
+            ? [
+                {
+                  action: RecoveryAdoptApp,
+                  id,
+                  token: app.saved_container_id,
+                  label: "Adopt observed App",
+                },
+              ]
+            : []),
+          ...(absent && !approved && !missing.length
+            ? [
+                {
+                  action: approval,
+                  id,
+                  label: app.expected_volume_names.length
+                    ? "Authorize Deployment with restored Volumes"
+                    : "Authorize stateless Deployment",
+                },
+              ]
+            : []),
+          ...(absent && !approved && missing.length
+            ? [
+                {
+                  action: RecoveryAcceptEmptyVolumes,
+                  id,
+                  token,
+                  label: "Review empty Volumes",
+                  accessibleName: `Review empty Volumes for ${id}`,
+                  danger: true,
+                  confirmation: {
+                    title: "Authorize empty Volumes?",
+                    detail: (
+                      <>
+                        The next Deployment of <code className="font-mono">{id}</code> may start
+                        with empty Volumes for{" "}
+                        <code className="font-mono">{missing.join(", ")}</code>. This does not
+                        restore any files. Cancel if you still intend to recover those files.
+                      </>
+                    ),
+                    label: "Authorize empty Volumes",
+                  },
+                },
+              ]
+            : []),
+        ]}
+      />
+    </Row>
+  );
+}
+
+export function DatabaseRecovery({
+  database: db,
+  state,
+  disabled,
+}: {
+  database: RecoveryDatabaseInspection;
+  state: RecoveryState;
+  disabled: boolean;
+}) {
+  const id = db.database_id;
+  const container = db.observed.length === 1 ? db.observed[0]?.container : undefined;
+  const canAdopt =
+    db.status === RecoveryUnverified &&
+    container?.state === RecoveryContainerRunning &&
+    (!db.volume_name || db.volume_present);
+  const verified =
+    canAdopt && state.resolutions[`database/${id}`] === RecoveryAdoptedPrefix + container.id;
+  const acknowledged =
+    state.resolutions[`database/${id}`] === RecoveryAcknowledged ||
+    state.resolutions[`node/${db.node_id}`] === RecoveryAcknowledged;
+  const canStart = db.status === RecoveryMissing && !db.observed.length;
+  const empty = !!db.volume_name && !db.volume_present;
+  const label = empty
+    ? "Start with empty storage"
+    : db.volume_name
+      ? "Start with restored data"
+      : "Recreate ephemeral Database";
+  return (
+    <Row
+      title={
+        <>
+          Database{" "}
+          <Link className="font-mono" to={`/databases/${encodeURIComponent(id)}`}>
+            {id}
+          </Link>
+        </>
+      }
+      status={verified ? "verified" : acknowledged ? "acknowledged" : "required"}
+    >
+      <p className="m-0">
+        <NodeName id={db.node_id} /> · {inventoryMessage[db.status]}
+      </p>
+      <Evidence heading="Observed containers" observed={db.observed} />
+      {db.volume_name && (
+        <p className="m-0">
+          Storage <code className="font-mono">{db.volume_name}</code> ·{" "}
+          {db.volume_present
+            ? "Present; verify contents independently."
+            : db.status === RecoveryMissing || db.status === RecoveryUnverified
+              ? "Not found. Restore the data on this Node and refresh before starting with restored data."
+              : "Presence not verified."}
+        </p>
+      )}
+      {!state.activated && (canStart || canAdopt) && (
+        <p className="m-0 text-muted-foreground">
+          Activate resolved resources before starting or adopting this Database.
+        </p>
+      )}
+      <RecoveryActions
+        disabled={disabled}
+        actions={[
+          ...(!verified && !acknowledged
+            ? [
+                {
+                  action: RecoveryAcknowledgeDatabase,
+                  id,
+                  label: "Acknowledge and leave blocked",
+                  accessibleName: `Acknowledge Database ${id}`,
+                },
+              ]
+            : []),
+          ...(state.activated && canAdopt && !verified
+            ? [
+                {
+                  action: RecoveryAdoptDatabase,
+                  id,
+                  token: container.id,
+                  label: "Adopt observed Database",
+                },
+              ]
+            : []),
+          ...(state.activated && canStart
+            ? [
+                {
+                  action: empty
+                    ? RecoveryAcceptEmptyDatabase
+                    : db.volume_name
+                      ? RecoveryRestoreDatabaseData
+                      : RecoveryRecreateEphemeral,
+                  id,
+                  label: `Review: ${label.toLowerCase()}`,
+                  accessibleName: `Review starting Database ${id}`,
+                  danger: empty,
+                  confirmation: {
+                    title: `${label}?`,
+                    detail: (
+                      <>
+                        This starts <code className="font-mono">{id}</code>{" "}
+                        {empty
+                          ? "with new, empty storage on its assigned Node. It does not restore Database contents. Cancel to recover the data first."
+                          : db.volume_name
+                            ? "using the existing volume. Verify that it contains the intended data. Refresh and adopt the resulting container after it is running."
+                            : "on its assigned Node with no saved data. Refresh and adopt the resulting container after it is running."}
+                      </>
+                    ),
+                    label,
+                  },
+                },
+              ]
+            : []),
+        ]}
+      />
+    </Row>
+  );
+}
+
+function Evidence({
+  heading,
+  observed,
+}: {
+  heading: string;
+  observed: RecoveryObservedContainer[];
+}) {
+  if (!observed.length) return null;
+  return (
+    <div className="text-meta">
+      <p className="m-0 font-semibold">{heading}</p>
+      <ul className="my-1 list-disc ps-5">
+        {observed.map(({ node_id, container }) => (
+          <li key={`${node_id}/${container.id}`}>
+            <code className="font-mono">
+              {container.name} ({container.id})
+            </code>{" "}
+            · {container.state} · <NodeName id={node_id} />
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}

@@ -4,6 +4,10 @@
 
 import type { StateAction } from "@/components/state-buttons";
 
+export const recoveryPath = "/api/v1/recovery";
+export const recoveryDomainPath = (hostname: string) =>
+  `${recoveryPath}/domains/${encodeURIComponent(hostname)}`;
+
 const apps = "/api/v1/apps";
 const app = (appId: string) => `${apps}/${encodeURIComponent(appId)}`;
 const deployments = (appId: string) => `${app(appId)}/deployments`;
