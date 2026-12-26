@@ -817,6 +817,36 @@ Use the same or a newer compatible Release. Verification reports expired
 Certificates separately from invalid keys and does not modify the installation
 or extract plaintext. It is not a recovery drill.
 
+### Restore on a clean Node
+
+Keep the original Node fenced: restoring replaces an installation, it does not
+create a second active copy. On a clean supported Node, download the installer
+and run it with the retrieved artifact and independent Recovery Kit:
+
+```sh
+sudo sh install.sh --restore node.pantalan-backup --recovery-kit pantalan-recovery.txt
+```
+
+With an external recipient, pass `--recovery-kit recovery-kit.json
+--recovery-key age-key.txt`. Pass paths, not key values. Use the originating
+Release or choose a newer compatible one with `--version vX.Y.Z`. Keep the
+Recovery Key off the Node after use; the installer does not copy it into the
+installation.
+
+Restore refuses an existing installation, including configuration and data
+retained by uninstall. If interrupted, run the same command with the same
+artifact and Release; do not remove the Recovery Mode marker or run a normal
+install to resume. The replacement keeps the Admin credentials, Admin Token,
+Dashboard TLS identity, Node registrations and portable settings. It does not
+reuse a configured Public IP override from the old Node or apply its SSH or
+Firewall settings.
+
+The installed service first starts in Recovery Mode. It remains quarantined
+without starting the Dashboard, agents, workers, or ordinary startup recovery.
+Check `sudo systemctl status pantalan.service` for the Recovery Mode status.
+Restoring the installation does not recover App Volume files or Database
+contents.
+
 ### Schedule off-Node protection
 
 Confirm safekeeping for the current Recovery Kit and set up **Backup

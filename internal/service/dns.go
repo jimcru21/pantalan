@@ -281,6 +281,10 @@ func (s *DNSService) plan(ctx context.Context, node, hostname string) (dnsPlan, 
 	}
 	p := dnsPlan{conn: conn, zone: zone, ip: s.appNodes.PublicIP(ctx, node)}
 	if p.ip == "" {
+		// PublicIP also returns empty when cancellation interrupts a Node read.
+		if err := ctx.Err(); err != nil {
+			return dnsPlan{}, true, err
+		}
 		return dnsPlan{}, true, errors.New("its App Node's Public IP is unknown")
 	}
 	if p.proxied, err = s.proxied(ctx, hostname); err != nil {

@@ -17,6 +17,7 @@ import (
 	"github.com/pantalan/pantalan/internal/password"
 	"github.com/pantalan/pantalan/internal/service"
 	"github.com/pantalan/pantalan/internal/store/sqlite"
+	"golang.org/x/sys/unix"
 )
 
 func installationBackupState() installationbackup.State {
@@ -74,10 +75,12 @@ func installationBackupCmd(ctx context.Context, inv invocation) int {
 		}
 	case (len(args) == 3 || len(args) == 4) && args[0] == "verify":
 		var result installationbackup.Verified
-		result, err = verifyInstallationBackup(ctx, inv, state)
+		result, err = verifyInstallationBackup(ctx, inv, state, nil)
 		if err == nil {
 			err = out.Encode(result)
 		}
+	case (len(args) == 4 || len(args) == 5) && args[0] == "restore-stage":
+		err = stageInstallationRestore(ctx, inv)
 	default:
 		fmt.Fprintln(inv.stdio.Err, `Usage: pantalan installation-backup create [--from-env] <destination|--s3>
        pantalan installation-backup verify <artifact> <recovery-kit> [recovery-key-file]`)
@@ -112,8 +115,8 @@ func uploadInstallationBackup(ctx context.Context, capture installationbackup.Ca
 	return backups.Create(ctx, domain.InstallationBackupS3)
 }
 
-func verifyInstallationBackup(ctx context.Context, inv invocation, state installationbackup.State) (installationbackup.Verified, error) {
-	artifact, err := os.Open(inv.args[1])
+func verifyInstallationBackup(ctx context.Context, inv invocation, state installationbackup.State, digest io.Writer) (installationbackup.Verified, error) {
+	artifact, err := openRecoveryInput(inv.args[1], "Installation Backup")
 	if err != nil {
 		return installationbackup.Verified{}, err
 	}
@@ -136,13 +139,29 @@ func verifyInstallationBackup(ctx context.Context, inv invocation, state install
 			return installationbackup.Verified{}, err
 		}
 	}
-	return state.Verify(ctx, artifact, trust, buildInfo().Version, inv.world.now())
+	var input io.Reader = artifact
+	if digest != nil {
+		input = io.TeeReader(input, digest)
+	}
+	return state.Verify(ctx, input, trust, buildInfo().Version, inv.world.now())
+}
+
+func openRecoveryInput(path, name string) (*os.File, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|unix.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, fmt.Errorf("cannot open %s file", name)
+	}
+	if info, err := f.Stat(); err != nil || !info.Mode().IsRegular() {
+		f.Close()
+		return nil, fmt.Errorf("%s must be a readable regular file", name)
+	}
+	return f, nil
 }
 
 func readRecoveryInput(path, name string) (string, error) {
-	f, err := os.Open(path)
+	f, err := openRecoveryInput(path, name)
 	if err != nil {
-		return "", fmt.Errorf("cannot open %s file", name)
+		return "", err
 	}
 	defer f.Close()
 	const limit = 64 << 10
