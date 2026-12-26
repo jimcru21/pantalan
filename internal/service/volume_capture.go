@@ -11,8 +11,11 @@ import (
 )
 
 var (
-	ErrAppVolumeOperation   = fmt.Errorf("%w: an App Volume operation is in progress", domain.ErrConflict)
-	ErrVolumeCaptureRestart = errors.New("could not restore the App's prior run state after Volume capture")
+	ErrAppVolumeOperation             = fmt.Errorf("%w: an App Volume operation is in progress", domain.ErrConflict)
+	ErrVolumeCaptureRestart           = errors.New("could not restore the App's prior run state after Volume capture")
+	errVolumeCaptureTimeout           = errors.New("The App Node timed out while stopping or capturing the App.")
+	errVolumeCapturePreflight         = fmt.Errorf("%w: the Volume capture prerequisites were not met", domain.ErrConflict)
+	errVolumeCaptureWindowUnsupported = fmt.Errorf("%w: the App Node does not support scheduled Volume capture windows", domain.ErrConflict)
 )
 
 type VolumeCaptureOptions struct {
@@ -159,8 +162,10 @@ func (d *Deployer) captureVolumes(ctx context.Context, appID, id string, opts Vo
 		return status, err
 	}
 	preflight := ctx
+	var deadline time.Time
 	if s := opts.schedule; s != nil {
-		deadline := s.slot.ScheduledAt.Add(volumeBackupWindow)
+		deadline = s.slot.ScheduledAt.Add(volumeBackupWindow)
+		status.StartBefore = deadline
 		left := deadline.Sub(d.deps.Now())
 		if left <= 0 {
 			return status, ErrVolumeBackupWindowMissed
@@ -169,11 +174,15 @@ func (d *Deployer) captureVolumes(ctx context.Context, appID, id string, opts Vo
 		preflight, cancel = context.WithTimeout(ctx, left)
 		defer cancel()
 	}
-	if reply, err := d.volumeCaptureOnNode(preflight, status, VolumeCaptureCheck, false, 0); err != nil || reply.Problem != "" {
+	reply, err := d.volumeCaptureOnNode(preflight, status, VolumeCaptureCheck, false, 0)
+	if err != nil || reply.Problem != "" {
 		if opts.schedule != nil && errors.Is(preflight.Err(), context.DeadlineExceeded) {
 			return status, ErrVolumeBackupWindowMissed
 		}
-		return status, errors.Join(err, captureProblem(reply.Problem))
+		return status, errors.Join(errVolumeCapturePreflight, err, captureProblem(reply.Problem))
+	}
+	if !deadline.IsZero() && !reply.StartBefore.Equal(deadline) {
+		return status, errVolumeCaptureWindowUnsupported
 	}
 
 	release, err := d.BeginAppVolumeOperation(ctx, appID)
@@ -195,7 +204,7 @@ func (d *Deployer) captureVolumes(ctx context.Context, appID, id string, opts Vo
 		return status, err
 	}
 	if opts.node == "" {
-		release, err := d.takeVolumeCaptureTurn(status.NodeID)
+		release, err := d.takeVolumeCaptureTurn(ctx, status.NodeID)
 		if err != nil {
 			return status, err
 		}
@@ -203,9 +212,7 @@ func (d *Deployer) captureVolumes(ctx context.Context, appID, id string, opts Vo
 	} else if opts.node != status.NodeID {
 		return status, errNodeMovePending
 	}
-	if s := opts.schedule; s != nil {
-		status.StartBefore = s.slot.ScheduledAt.Add(volumeBackupWindow)
-	}
+	status.StartBefore = deadline
 	node, err := d.deps.Nodes.Get(ctx, status.NodeID)
 	if err != nil {
 		return status, err
@@ -233,13 +240,22 @@ func (d *Deployer) captureVolumes(ctx context.Context, appID, id string, opts Vo
 				defer d.deps.ExpectVolumeCaptureStop(status.ContainerID)()
 			}
 			captured, err := d.volumeCaptureOnNode(ctx, status, VolumeCaptureRun, false, opts.Timeout)
-			opErr = errors.Join(err, captureProblem(captured.Problem))
-			if captured.Problem == volumeBackupWindowMissedMessage {
+			opErr = err
+			switch {
+			case captured.Problem == volumeBackupWindowMissedMessage:
 				opErr = ErrVolumeBackupWindowMissed
+			case captured.TimedOut:
+				opErr = errVolumeCaptureTimeout
+			case captured.Problem != "":
+				opErr = errors.Join(err, errors.New(captured.Problem))
 			}
 		}
-	} else if opts.schedule != nil && errors.Is(preflight.Err(), context.DeadlineExceeded) {
-		opErr = ErrVolumeBackupWindowMissed
+	} else if opts.schedule != nil {
+		if errors.Is(preflight.Err(), context.DeadlineExceeded) {
+			opErr = ErrVolumeBackupWindowMissed
+		} else {
+			opErr = errors.Join(errVolumeCapturePreflight, opErr)
+		}
 	}
 	if opErr != nil {
 		status.CaptureError = opErr.Error()

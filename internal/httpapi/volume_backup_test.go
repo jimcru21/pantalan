@@ -145,6 +145,16 @@ func TestVolumeBackupScheduleHTTPConsentValidationAndPersistence(t *testing.T) {
 	if got := get(); got.Enabled || got.Stale || got.NextSlotAt != nil || got.TimeUTC != "04:05" || got.CaptureTimeoutMinutes != 42 {
 		t.Fatalf("unexpected disabled schedule: %+v", got)
 	}
+	if got := s.do(http.MethodPut, path, req, withToken(adminToken)); got.status != http.StatusOK {
+		t.Fatalf("re-enable schedule: %d %s", got.status, got.body)
+	}
+	s.enterRecovery("schedule-recovery")
+	if got := get(); !got.Enabled || !strings.Contains(got.BlockedReason, "Recovery Mode") {
+		t.Fatalf("schedule not visibly suspended in Recovery Mode: %+v", got)
+	}
+	if got := s.do(http.MethodPut, path, `{"enabled":false}`, withToken(adminToken)); got.status != http.StatusConflict {
+		t.Fatalf("Recovery Mode changed the schedule: %d %s", got.status, got.body)
+	}
 }
 
 type httpVolumeCapture struct {

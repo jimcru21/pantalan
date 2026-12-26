@@ -58,10 +58,11 @@ type VolumeBackupScheduleStore interface {
 	ListVolumeBackupSchedules(context.Context) ([]VolumeBackupScheduleRecord, error)
 	SaveVolumeBackupSchedule(context.Context, string, domain.VolumeBackupScheduleConfig, time.Time) error
 	MarkVolumeBackupStaleNotified(context.Context, VolumeBackupScheduleRecord) error
+	SetVolumeBackupScheduleHold(ctx context.Context, app string, awaitingService bool) error
 	ClaimVolumeBackupSlot(context.Context, VolumeBackupScheduleRecord, domain.VolumeBackupSlot) (bool, error)
 	LatestVolumeBackupSlot(ctx context.Context, app string) (VolumeBackupSlotRecord, error)
 	PendingVolumeBackupSlots(context.Context) ([]VolumeBackupSlotRecord, error)
-	FinishVolumeBackupSlot(context.Context, VolumeBackupSlotRecord) error
+	FailInterruptedVolumeBackupSlot(context.Context, VolumeBackupSlotRecord) (bool, error)
 	MarkVolumeBackupSlotNotified(context.Context, VolumeBackupSlotRecord) error
 }
 

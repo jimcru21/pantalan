@@ -22,18 +22,19 @@ import (
 )
 
 type DeployerDeps struct {
-	Apps               AppRepository
-	Deployments        DeploymentRepository
-	RecordLocalImage   func(context.Context, domain.Deployment) error
-	Recovery           *RecoveryMode
-	VolumeCaptures     VolumeCaptureStore
-	VolumeSets         VolumeSetStore
-	VolumeBackupKeys   *InstallationBackupKeyService
-	VolumeBackups      VolumeBackupStore
-	BackupDestinations BackupDestinations
-	BackupUpload       BackupUploader
-	SealVolumeBackup   SealVolumeBackup
-	VolumeBackupWorker func(func(context.Context)) bool
+	Apps                  AppRepository
+	Deployments           DeploymentRepository
+	RecordLocalImage      func(context.Context, domain.Deployment) error
+	Recovery              *RecoveryMode
+	VolumeCaptures        VolumeCaptureStore
+	VolumeSets            VolumeSetStore
+	VolumeBackupKeys      *InstallationBackupKeyService
+	VolumeBackups         VolumeBackupStore
+	VolumeBackupSchedules VolumeBackupScheduleStore
+	BackupDestinations    BackupDestinations
+	BackupUpload          BackupUploader
+	SealVolumeBackup      SealVolumeBackup
+	VolumeBackupWorker    func(func(context.Context)) bool
 	// ExpectVolumeCaptureStop suppresses a Crash for the accepted stop.
 	ExpectVolumeCaptureStop func(container string) func()
 	Source                  SourceFetcher

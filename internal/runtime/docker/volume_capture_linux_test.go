@@ -31,6 +31,7 @@ func TestVolumeCaptureStagesCiphertextAndHandlesPriorState(t *testing.T) {
 		{name: "stopped", prior: service.VolumeCaptureUnchanged, staged: true, stopped: true},
 		{name: "forced", mode: "forced", problem: "did not shut down gracefully", prior: service.VolumeCaptureRestarted},
 		{name: "timeout", problem: "deadline exceeded", prior: service.VolumeCaptureRestarted},
+		{name: "closed UTC window", problem: "capture window closed", prior: service.VolumeCaptureUnchanged},
 		{name: "capture error", problem: "unsafe or unrepresentable symlink", prior: service.VolumeCaptureRestarted},
 		{name: "restart failure", mode: "restart-failed", prior: service.VolumeCaptureRestartFailed, staged: true, stopped: true},
 	} {
@@ -39,6 +40,9 @@ func TestVolumeCaptureStagesCiphertextAndHandlesPriorState(t *testing.T) {
 			if tc.name == "stopped" {
 				req.WasRunning = false
 				mustCaptureTest(t, os.WriteFile(state, []byte("exited"), 0o600))
+			}
+			if tc.name == "closed UTC window" {
+				req.StartBefore = time.Now().Add(-time.Minute)
 			}
 			reply, err := c.VolumeCapture(t.Context(), req)
 			if err != nil || reply.Problem != "" {
@@ -52,7 +56,7 @@ func TestVolumeCaptureStagesCiphertextAndHandlesPriorState(t *testing.T) {
 			}
 			req.Action = service.VolumeCaptureRun
 			reply, err = c.VolumeCapture(t.Context(), req)
-			if err != nil || tc.problem == "" && reply.Problem != "" || !strings.Contains(reply.Problem, tc.problem) {
+			if err != nil || tc.problem == "" && reply.Problem != "" || !strings.Contains(reply.Problem, tc.problem) || reply.TimedOut != (tc.name == "timeout") {
 				t.Fatalf("capture = %+v, %v; want problem %q", reply, err, tc.problem)
 			}
 			// Simulate a fresh helper after the capture, with only the Node journal.

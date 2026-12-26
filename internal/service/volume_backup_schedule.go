@@ -20,6 +20,7 @@ const (
 
 var (
 	errVolumeCaptureBusy        = fmt.Errorf("%w: waiting for a Volume capture turn", domain.ErrConflict)
+	errVolumeBackupAwaitingApp  = fmt.Errorf("%w: explicitly return the App to service before scheduled Volume Backups resume", domain.ErrConflict)
 	errVolumeBackupSlotChanged  = fmt.Errorf("%w: the Volume Backup slot was already handled or the schedule changed", domain.ErrConflict)
 	ErrVolumeBackupWindowMissed = errors.New(volumeBackupWindowMissedMessage)
 )
@@ -27,10 +28,10 @@ var (
 // VolumeBackupScheduleRecord is the durable schedule and protection watermark.
 type VolumeBackupScheduleRecord struct {
 	domain.VolumeBackupScheduleConfig
-	AppID                         string
-	Revision                      int64
-	ConfiguredAt, LastProtectedAt time.Time
-	StaleNotified                 bool
+	AppID                          string
+	Revision                       int64
+	ConfiguredAt, LastProtectedAt  time.Time
+	StaleNotified, AwaitingService bool
 }
 
 type VolumeBackupSlotRecord struct {
@@ -70,14 +71,15 @@ func (d *Deployer) VolumeBackupSchedule(ctx context.Context, app string) (domain
 	now := d.deps.Now().UTC()
 	view.Stale = r.stale(now)
 	next := r.latestSlot(now)
-	if next.Before(now) || last.ScheduledAt.Equal(next) {
+	if next.Before(r.ConfiguredAt) || !now.Before(next.Add(volumeBackupWindow)) ||
+		last.ScheduledAt.Truncate(volumeBackupDay).Equal(next.Truncate(volumeBackupDay)) {
 		next = next.Add(volumeBackupDay)
 	}
 	if last.ScheduledAt.Truncate(volumeBackupDay).Equal(next.Truncate(volumeBackupDay)) {
 		next = next.Add(volumeBackupDay)
 	}
 	view.NextSlotAt = &next
-	view.BlockedReason, err = d.volumeBackupScheduleBlock(ctx, app)
+	view.BlockedReason, err = d.volumeBackupScheduleBlock(ctx, r)
 	return view, err
 }
 
@@ -133,14 +135,26 @@ func (r VolumeBackupScheduleRecord) stale(now time.Time) bool {
 	return r.LastProtectedAt.IsZero() || !now.Before(r.LastProtectedAt.Add(volumeBackupStaleAfter))
 }
 
-func (d *Deployer) volumeBackupScheduleBlock(ctx context.Context, app string) (string, error) {
-	if err := d.allowVolumeBackup(); err != nil {
-		return volumeBackupScheduleReason(err), nil
+func (d *Deployer) volumeBackupScheduleBlock(ctx context.Context, r VolumeBackupScheduleRecord) (string, error) {
+	if d.deps.Recovery != nil {
+		return volumeBackupScheduleReason(ErrRecoveryConflict), nil
 	}
 	d.starting.RLock()
 	defer d.starting.RUnlock()
+	if err := d.checkAppVolumeOperation(ctx, r.AppID); err != nil {
+		if !errors.Is(err, domain.ErrConflict) {
+			return "", err
+		}
+		return volumeBackupScheduleReason(err), nil
+	}
+	if r.AwaitingService {
+		return volumeBackupScheduleReason(errVolumeBackupAwaitingApp), nil
+	}
+	if err := d.allowVolumeBackup(); err != nil {
+		return volumeBackupScheduleReason(err), nil
+	}
 	d.volumeBackupMu.Lock()
-	b, err := d.outstandingVolumeBackup(ctx, app)
+	b, err := d.outstandingVolumeBackup(ctx, r.AppID)
 	d.volumeBackupMu.Unlock()
 	if err == nil && b.Status != domain.VolumeBackupRunning && b.Outstanding() {
 		return "Resolve the previous Volume Backup's staged data by retrying or discarding it.", nil
@@ -148,19 +162,13 @@ func (d *Deployer) volumeBackupScheduleBlock(ctx context.Context, app string) (s
 	if err != nil && !errors.Is(err, domain.ErrNotFound) {
 		return "", err
 	}
-	if err := d.checkAppVolumeOperation(ctx, app); err != nil {
-		if !errors.Is(err, domain.ErrConflict) {
-			return "", err
-		}
-		return volumeBackupScheduleReason(err), nil
-	}
 	if _, err := d.volumeBackupDestination(ctx); err != nil {
 		if !errors.Is(err, domain.ErrConflict) {
 			return "", err
 		}
 		return "Configure an S3 Backup destination before the next window.", nil
 	}
-	if _, err := d.volumeCapturePlan(ctx, app, ""); err != nil {
+	if _, err := d.volumeCapturePlan(ctx, r.AppID, ""); err != nil {
 		if !errors.Is(err, domain.ErrConflict) && !errors.Is(err, domain.ErrNotFound) {
 			return "", err
 		}
@@ -264,27 +272,14 @@ func (d *Deployer) checkVolumeBackupSlot(ctx context.Context, r VolumeBackupSche
 func (d *Deployer) updateVolumeBackupSlot(ctx context.Context, slot VolumeBackupSlotRecord) error {
 	store := d.deps.VolumeBackupSchedules
 	if slot.Status == domain.VolumeBackupSlotRunning {
-		b, err := d.VolumeBackup(ctx, slot.AppID, slot.BackupID)
-		switch {
-		case errors.Is(err, domain.ErrNotFound):
-			slot.Status, slot.Reason, slot.BackupID = domain.VolumeBackupSlotFailed, "Pantalan stopped before the scheduled capture could start.", ""
-		case err != nil:
+		// Reading history reconciles interrupted workers. Writing a backup
+		// outcome also records the slot's result in the same store write.
+		if _, err := d.VolumeBackup(ctx, slot.AppID, slot.BackupID); !errors.Is(err, domain.ErrNotFound) {
 			return err
-		case b.Status == domain.VolumeBackupProtected:
-			slot.Status = domain.VolumeBackupSlotProtected
-		case b.Phase == domain.VolumeBackupRecovering:
-			slot.Status, slot.Reason = domain.VolumeBackupSlotFailed, b.RecoveryError
-		case b.Status == domain.VolumeBackupRunning:
-			return nil
-		case b.Error == volumeBackupWindowMissedMessage:
-			slot.Status, slot.Reason = domain.VolumeBackupSlotMissed, b.Error
-		default:
-			slot.Status, slot.Reason = domain.VolumeBackupSlotFailed, b.Error
-			if slot.Reason == "" {
-				slot.Reason = "The scheduled Volume Backup did not produce a confirmed off-Node copy."
-			}
 		}
-		if err := store.FinishVolumeBackupSlot(ctx, slot); err != nil {
+		slot.Status, slot.Reason = domain.VolumeBackupSlotFailed, "The scheduled capture was reserved but did not start."
+		changed, err := store.FailInterruptedVolumeBackupSlot(ctx, slot)
+		if err != nil || !changed {
 			return err
 		}
 	}
@@ -322,6 +317,9 @@ func (d *Deployer) checkVolumeBackupCaptureWindow(ctx context.Context, s *schedu
 	if current.Revision != s.schedule.Revision || !current.Enabled {
 		return errVolumeBackupSlotChanged
 	}
+	if current.AwaitingService {
+		return errVolumeBackupAwaitingApp
+	}
 	if !d.deps.Now().Before(deadline) {
 		return ErrVolumeBackupWindowMissed
 	}
@@ -338,10 +336,22 @@ func volumeBackupScheduleReason(err error) string {
 		return "The Volume Backup schedule changed before capture."
 	case errors.Is(err, errVolumeBackupOutstanding):
 		return "Wait for the current Volume Backup or resolve its staged data by retrying or discarding it."
+	case errors.Is(err, errVolumeBackupAwaitingApp):
+		return "Explicitly return the restored App to service before scheduled Volume Backups resume."
+	case errors.Is(err, ErrVolumeSetReconcile):
+		return "Reconcile the unfinished Volume Restore before scheduled Volume Backups resume."
 	case errors.Is(err, ErrAppVolumeOperation):
 		return "Resolve the App's Volume operation before taking a Volume Backup."
 	case errors.Is(err, errNotLive):
 		return "Deploy the App before taking a Volume Backup."
+	case errors.Is(err, errVolumeBackupDestination):
+		return "Configure an S3 Backup destination before the next window."
+	case errors.Is(err, errNodeMovePending):
+		return "Wait for the App's move to finish."
+	case errors.Is(err, errNodeBusy):
+		return "The App Node is busy with other work."
+	case errors.Is(err, errVolumeCaptureWindowUnsupported):
+		return "Update the App Node before allowing scheduled downtime."
 	case errors.Is(err, errUpgrading):
 		return "An Upgrade is running."
 	default:
@@ -351,16 +361,28 @@ func volumeBackupScheduleReason(err error) string {
 
 // The capture turn never waits; a scheduled App waits in its durable window,
 // not in a worker. Prior-state handling keeps the turn, uploading does not.
-func (d *Deployer) takeVolumeCaptureTurn(node string) (func(), error) {
+func (d *Deployer) takeVolumeCaptureTurn(ctx context.Context, node string) (func(), error) {
 	d.volumeCaptureMu.Lock()
-	defer d.volumeCaptureMu.Unlock()
 	if len(d.volumeCaptureNodes) >= maxVolumeCaptures || d.volumeCaptureNodes[node] {
+		d.volumeCaptureMu.Unlock()
 		return nil, errVolumeCaptureBusy
 	}
 	d.volumeCaptureNodes[node] = true
-	return func() {
+	d.volumeCaptureMu.Unlock()
+	release := func() {
 		d.volumeCaptureMu.Lock()
 		delete(d.volumeCaptureNodes, node)
 		d.volumeCaptureMu.Unlock()
-	}, nil
+	}
+	pending, err := d.deps.VolumeCaptures.PendingVolumeCaptures(ctx, node)
+	if err != nil {
+		release()
+		return nil, err
+	}
+	if len(pending) != 0 {
+		// After link loss a previous capture may still own the App Node.
+		release()
+		return nil, errVolumeCaptureBusy
+	}
+	return release, nil
 }

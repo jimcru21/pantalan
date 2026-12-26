@@ -28,10 +28,10 @@ type VolumeBackupSlot struct {
 
 // VolumeBackupSchedule reports daily downtime consent and protection health independently of backup history.
 type VolumeBackupSchedule struct {
-	VolumeBackupScheduleConfig
-	NextSlotAt      *time.Time        `json:"next_slot_at,omitempty"`
-	LastSlot        *VolumeBackupSlot `json:"last_slot,omitempty"`
-	BlockedReason   string            `json:"blocked_reason,omitempty"`
-	LastProtectedAt *time.Time        `json:"last_protected_at,omitempty"`
-	Stale           bool              `json:"stale"`
+	VolumeBackupScheduleConfig `tstype:",extends"`
+	NextSlotAt                 *time.Time        `json:"next_slot_at,omitempty"`
+	LastSlot                   *VolumeBackupSlot `json:"last_slot,omitempty"`
+	BlockedReason              string            `json:"blocked_reason,omitempty"`
+	LastProtectedAt            *time.Time        `json:"last_protected_at,omitempty"`
+	Stale                      bool              `json:"stale"`
 }

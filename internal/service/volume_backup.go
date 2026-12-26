@@ -11,7 +11,10 @@ import (
 	"github.com/pantalan/pantalan/internal/domain"
 )
 
-var errVolumeBackupOutstanding = fmt.Errorf("%w: resolve the outstanding Volume Backup before taking another or deleting the App", domain.ErrConflict)
+var (
+	errVolumeBackupOutstanding = fmt.Errorf("%w: resolve the outstanding Volume Backup before taking another or deleting the App", domain.ErrConflict)
+	errVolumeBackupDestination = fmt.Errorf("%w: configure an S3 Backup destination before uploading a Volume Backup", domain.ErrConflict)
+)
 
 type VolumeBackupOptions struct {
 	AllowDowntime  bool
@@ -51,6 +54,11 @@ func (d *Deployer) StartVolumeBackup(ctx context.Context, app string, opts Volum
 	if err := d.checkAppVolumeOperation(ctx, app); err != nil {
 		return domain.VolumeBackup{}, err
 	}
+	if s := opts.schedule; s != nil {
+		if err := d.checkVolumeBackupCaptureWindow(ctx, s, s.slot.ScheduledAt.Add(volumeBackupWindow)); err != nil {
+			return domain.VolumeBackup{}, err
+		}
+	}
 	cfg, err := d.volumeBackupDestination(ctx)
 	if err != nil {
 		return domain.VolumeBackup{}, err
@@ -59,20 +67,20 @@ func (d *Deployer) StartVolumeBackup(ctx context.Context, app string, opts Volum
 	if err != nil {
 		return domain.VolumeBackup{}, err
 	}
-	release, err := d.takeVolumeCaptureTurn(plan.NodeID)
+	release, err := d.takeVolumeCaptureTurn(ctx, plan.NodeID)
 	if err != nil {
 		return domain.VolumeBackup{}, err
 	}
 	if s := opts.schedule; s != nil {
-		if !d.deps.Now().Before(s.slot.ScheduledAt.Add(volumeBackupWindow)) {
-			release()
-			return domain.VolumeBackup{}, ErrVolumeBackupWindowMissed
-		}
 		s.slot.Status, s.slot.BackupID = domain.VolumeBackupSlotRunning, plan.ID
 		claimed, err := d.deps.VolumeBackupSchedules.ClaimVolumeBackupSlot(ctx, s.schedule, s.slot)
-		if err != nil || !claimed {
+		if err != nil {
 			release()
-			return domain.VolumeBackup{}, errors.Join(errVolumeBackupSlotChanged, err)
+			return domain.VolumeBackup{}, err
+		}
+		if !claimed {
+			release()
+			return domain.VolumeBackup{}, errVolumeBackupSlotChanged
 		}
 	}
 	dest := cfg.Destination
@@ -99,8 +107,15 @@ func (d *Deployer) StartVolumeBackup(ctx context.Context, app string, opts Volum
 		if b.StagedBytes == 0 {
 			b.Status, b.Phase = domain.VolumeBackupFailed, domain.VolumeBackupDone
 			b.Error = "The App Node did not finish staging the encrypted Volume Backup. Check the original Deployment and space on the App Node."
-			if errors.Is(captureErr, ErrVolumeBackupWindowMissed) || errors.Is(captureErr, errVolumeBackupSlotChanged) || errors.Is(captureErr, ErrAppVolumeOperation) {
-				b.Error = volumeBackupScheduleReason(captureErr)
+			if opts.schedule != nil {
+				switch {
+				case errors.Is(captureErr, ErrVolumeBackupWindowMissed):
+					b.Status, b.Error = domain.VolumeBackupMissed, volumeBackupWindowMissedMessage
+				case errors.Is(captureErr, errVolumeCaptureTimeout):
+					b.Error = errVolumeCaptureTimeout.Error()
+				case errors.Is(captureErr, domain.ErrConflict):
+					b.Status, b.Error = domain.VolumeBackupSkipped, volumeBackupScheduleReason(captureErr)
+				}
 			}
 			d.completeVolumeBackup(ctx, &b)
 			return
@@ -315,7 +330,7 @@ func (d *Deployer) allowVolumeBackup() error {
 func (d *Deployer) volumeBackupDestination(ctx context.Context) (domain.BackupDestinationConfig, error) {
 	cfg, err := d.deps.BackupDestinations.BackupDestination(ctx)
 	if errors.Is(err, domain.ErrNotFound) {
-		return cfg, fmt.Errorf("%w: configure an S3 Backup destination before uploading a Volume Backup", domain.ErrConflict)
+		return cfg, errVolumeBackupDestination
 	}
 	return cfg, err
 }

@@ -5,6 +5,7 @@ CREATE TABLE volume_backup_schedules (
     capture_timeout_minutes INTEGER NOT NULL DEFAULT 30,
     configured_at INTEGER NOT NULL DEFAULT 0,
     revision INTEGER NOT NULL DEFAULT 0,
+    awaiting_service INTEGER NOT NULL DEFAULT 0 CHECK (awaiting_service IN (0, 1)),
     last_protected_at INTEGER NOT NULL DEFAULT 0,
     stale_notified INTEGER NOT NULL DEFAULT 0 CHECK (stale_notified IN (0, 1))
 );
@@ -20,6 +21,22 @@ CREATE TABLE volume_backup_slots (
     PRIMARY KEY (app_id, utc_day)
 );
 CREATE INDEX volume_backup_slots_pending ON volume_backup_slots (app_id, utc_day) WHERE notified = 0;
+CREATE INDEX volume_backup_slots_running ON volume_backup_slots (backup_id) WHERE status = 'running';
+
+-- Keep the capture's first outcome even if the Admin retries or deletes its history before the next tick.
+CREATE TRIGGER volume_backup_slot_outcome AFTER UPDATE OF record ON volume_backups
+WHEN json_extract(NEW.record, '$.origin') = 'scheduled'
+    AND (json_extract(NEW.record, '$.status') != 'running' OR json_extract(NEW.record, '$.phase') = 'recovering')
+BEGIN
+    UPDATE volume_backup_slots SET
+        status = CASE json_extract(NEW.record, '$.status')
+            WHEN 'protected' THEN 'protected'
+            WHEN 'missed' THEN 'missed'
+            WHEN 'skipped' THEN 'skipped'
+            ELSE 'failed' END,
+        reason = coalesce(json_extract(NEW.record, '$.error'), json_extract(NEW.record, '$.recovery_error'), '')
+    WHERE backup_id = NEW.id AND status = 'running';
+END;
 
 -- A successful receipt remains evidence after the Admin removes its history entry.
 INSERT INTO volume_backup_schedules (app_id, last_protected_at)

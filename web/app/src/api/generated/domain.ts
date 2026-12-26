@@ -1732,6 +1732,8 @@ export const VolumeBackupRunning: VolumeBackupStatus = "running";
 export const VolumeBackupUnprotected: VolumeBackupStatus = "unprotected";
 export const VolumeBackupProtected: VolumeBackupStatus = "protected";
 export const VolumeBackupFailed: VolumeBackupStatus = "failed";
+export const VolumeBackupMissed: VolumeBackupStatus = "missed";
+export const VolumeBackupSkipped: VolumeBackupStatus = "skipped";
 export const VolumeBackupDiscarded: VolumeBackupStatus = "discarded";
 export type VolumeBackupPhase = string;
 export const VolumeBackupCapturing: VolumeBackupPhase = "capturing";
@@ -1798,8 +1800,7 @@ export interface VolumeBackupSlot {
 /**
  * VolumeBackupSchedule reports daily downtime consent and protection health independently of backup history.
  */
-export interface VolumeBackupSchedule {
-  VolumeBackupScheduleConfig: VolumeBackupScheduleConfig;
+export interface VolumeBackupSchedule extends VolumeBackupScheduleConfig {
   next_slot_at?: string /* RFC 3339 */;
   last_slot?: VolumeBackupSlot;
   blocked_reason?: string;

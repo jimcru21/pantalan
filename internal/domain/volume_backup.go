@@ -16,6 +16,8 @@ const (
 	VolumeBackupUnprotected VolumeBackupStatus = "unprotected"
 	VolumeBackupProtected   VolumeBackupStatus = "protected"
 	VolumeBackupFailed      VolumeBackupStatus = "failed"
+	VolumeBackupMissed      VolumeBackupStatus = "missed"
+	VolumeBackupSkipped     VolumeBackupStatus = "skipped"
 	VolumeBackupDiscarded   VolumeBackupStatus = "discarded"
 )
 

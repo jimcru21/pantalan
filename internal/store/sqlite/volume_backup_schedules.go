@@ -10,7 +10,7 @@ import (
 	"github.com/pantalan/pantalan/internal/service"
 )
 
-const volumeBackupScheduleColumns = `app_id, enabled, time_utc, capture_timeout_minutes, configured_at, revision, last_protected_at, stale_notified`
+const volumeBackupScheduleColumns = `app_id, enabled, time_utc, capture_timeout_minutes, configured_at, revision, awaiting_service, last_protected_at, stale_notified`
 
 func (s *Store) GetVolumeBackupSchedule(ctx context.Context, app string) (service.VolumeBackupScheduleRecord, error) {
 	return scanBackupSchedule(s.db.QueryRowContext(ctx, `SELECT `+volumeBackupScheduleColumns+` FROM volume_backup_schedules WHERE app_id = ?`, app))
@@ -35,7 +35,7 @@ func (s *Store) ListVolumeBackupSchedules(ctx context.Context) ([]service.Volume
 
 func scanBackupSchedule(row scanner) (r service.VolumeBackupScheduleRecord, err error) {
 	var configured, protected int64
-	err = row.Scan(&r.AppID, &r.Enabled, &r.TimeUTC, &r.CaptureTimeoutMinutes, &configured, &r.Revision, &protected, &r.StaleNotified)
+	err = row.Scan(&r.AppID, &r.Enabled, &r.TimeUTC, &r.CaptureTimeoutMinutes, &configured, &r.Revision, &r.AwaitingService, &protected, &r.StaleNotified)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = domain.ErrNotFound
 	}
@@ -55,6 +55,16 @@ func (s *Store) SaveVolumeBackupSchedule(ctx context.Context, app string, cfg do
  stale_notified = CASE WHEN enabled != excluded.enabled THEN 0 ELSE stale_notified END
  WHERE enabled != excluded.enabled OR time_utc != excluded.time_utc OR capture_timeout_minutes != excluded.capture_timeout_minutes`,
 		app, cfg.Enabled, cfg.TimeUTC, cfg.CaptureTimeoutMinutes, now.UnixNano())
+	return err
+}
+
+func (s *Store) SetVolumeBackupScheduleHold(ctx context.Context, app string, awaitingService bool) error {
+	if !awaitingService {
+		_, err := s.execDurableBackup(ctx, `UPDATE volume_backup_schedules SET awaiting_service = 0, revision = revision + 1 WHERE app_id = ? AND awaiting_service`, app)
+		return err
+	}
+	_, err := s.execDurableBackup(ctx, `INSERT INTO volume_backup_schedules (app_id, awaiting_service) VALUES (?, 1)
+		ON CONFLICT(app_id) DO UPDATE SET awaiting_service = 1, revision = revision + 1 WHERE NOT awaiting_service`, app)
 	return err
 }
 
@@ -111,9 +121,14 @@ func scanBackupSlot(row scanner) (r service.VolumeBackupSlotRecord, err error) {
 	return r, err
 }
 
-func (s *Store) FinishVolumeBackupSlot(ctx context.Context, r service.VolumeBackupSlotRecord) error {
-	_, err := s.execDurableBackup(ctx, `UPDATE volume_backup_slots SET status = ?, reason = ?, backup_id = ? WHERE app_id = ? AND scheduled_at = ? AND status = 'running'`, r.Status, r.Reason, r.BackupID, r.AppID, r.ScheduledAt.Unix())
-	return err
+func (s *Store) FailInterruptedVolumeBackupSlot(ctx context.Context, r service.VolumeBackupSlotRecord) (bool, error) {
+	res, err := s.execDurableBackup(ctx, `UPDATE volume_backup_slots SET status = 'failed', reason = ?, backup_id = ''
+		WHERE app_id = ? AND scheduled_at = ? AND status = 'running'`, r.Reason, r.AppID, r.ScheduledAt.Unix())
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n > 0, err
 }
 
 func (s *Store) MarkVolumeBackupSlotNotified(ctx context.Context, r service.VolumeBackupSlotRecord) error {
