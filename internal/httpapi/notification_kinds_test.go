@@ -115,7 +115,7 @@ func TestAScheduledBackupCutOffByARestartNotifiesButOneTheAdminAskedForDoesNot(t
 	held := s.runtime.holdStreams()
 	s.backUp(manual)
 	<-held.logs
-	s.backupTicks <- time.Time{}
+	s.backupTicks <- s.clock.Now()
 	<-held.logs // the scheduled Backup of the other runs
 
 	s.killAndRestart()

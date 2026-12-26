@@ -1392,6 +1392,17 @@ export const MaxUploadLimitMB = 10240;
 // source: recovery.go
 
 /**
+ * RecoveryResolutionPrefix identifies a namespace in the persisted checklist.
+ */
+export type RecoveryResolutionPrefix = string;
+export const RecoveryNodePrefix: RecoveryResolutionPrefix = "node/";
+export const RecoveryAppPrefix: RecoveryResolutionPrefix = "app/";
+export const RecoveryDatabasePrefix: RecoveryResolutionPrefix = "database/";
+export const RecoveryDomainPrefix: RecoveryResolutionPrefix = "domain/";
+export const RecoveryRoutesPrefix: RecoveryResolutionPrefix = "routes/";
+export const RecoveryDNSPrefix: RecoveryResolutionPrefix = "dns/";
+export const RecoveryCertificatePrefix: RecoveryResolutionPrefix = "certificate/";
+/**
  * RecoveryState records decisions made for this restoration, not the current
  * inventory. Workload grants must still be checked against the live Node.
  */

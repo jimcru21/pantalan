@@ -303,13 +303,13 @@ func (c *CertificateService) recoverCertificate(ctx context.Context, node string
 	if err != nil {
 		return p, err
 	}
+	if c.noHTTPS != nil && domain.IsFirstNode(node) {
+		return p, fmt.Errorf("Pantalan isn't serving HTTPS: %w", c.noHTTPS)
+	}
 	r := &certificateRequest{node: node, authority: d.CertificateAuthority, served: domain.AuthorityNone, gone: make(chan struct{})}
 	if !p.Held || p.Expired {
 		if !reissue {
 			return p, domain.ConflictingField("certificate", "the owner has no usable Certificate")
-		}
-		if c.noHTTPS != nil && domain.IsFirstNode(node) {
-			return p, fmt.Errorf("Pantalan isn't serving HTTPS: %w", c.noHTTPS)
 		}
 		// Temporarily authorize only this hostname's challenge on its owner.
 		r.cert.Status = domain.CertificatePending

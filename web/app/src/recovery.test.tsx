@@ -1,11 +1,18 @@
 import { screen, within } from "@testing-library/react";
 import { createAgent } from "@ui-sdk/react/agent";
 import { expect, test } from "vitest";
+import {
+  RecoveryAppPrefix,
+  RecoveryCertificatePrefix,
+  RecoveryDNSPrefix,
+  RecoveryNodePrefix,
+} from "@/api/generated/domain";
 import type { RecoveryChecklistResponse } from "@/api/generated/httpapi";
-import type {
-  RecoveryChecklist,
-  RecoveryDecision,
-  RecoveryDomainReview,
+import {
+  RecoveryAcknowledged,
+  type RecoveryChecklist,
+  type RecoveryDecision,
+  type RecoveryDomainReview,
 } from "@/api/generated/service";
 import { json, status } from "@/test/network";
 import { renderApp } from "@/test/render";
@@ -76,7 +83,7 @@ test("gates activation, reports failed decisions, and reloads acknowledged block
           case "confirm-public-ip":
             if (decision.public_ip !== "203.0.113.10") {
               return json(
-                { error: "Give the replacement Node's Public IPv4 address" },
+                { error: "Give the replacement Node's Public IPv4 address", field: "public_ip" },
                 { status: 400 },
               );
             }
@@ -86,8 +93,10 @@ test("gates activation, reports failed decisions, and reloads acknowledged block
             value.state.activated = true;
             break;
           case "acknowledge-node":
+            value.state.resolutions[RecoveryNodePrefix + decision.id] = RecoveryAcknowledged;
+            break;
           case "acknowledge-app":
-            value.state.resolutions[`${decision.action.slice(12)}/${decision.id}`] = "acknowledged";
+            value.state.resolutions[RecoveryAppPrefix + decision.id] = RecoveryAcknowledged;
             break;
           case "complete":
             value.state.partially_complete = true;
@@ -118,11 +127,13 @@ test("gates activation, reports failed decisions, and reloads acknowledged block
   });
   expect(edit.ok, edit.error?.message).toBe(true);
   await user.click(namedButton("Confirm Public IP"));
-  expect(await screen.findByRole("alert")).toHaveTextContent(
-    "Give the replacement Node's Public IPv4 address",
-  );
-  expect(namedButton("Activate resolved resources")).toBeDisabled();
+  const message = "Give the replacement Node's Public IPv4 address";
+  await screen.findByText(message);
   const input = screen.getByRole("textbox", { name: "Replacement Public IPv4" });
+  expect(input).toHaveFocus();
+  expect(input).toBeInvalid();
+  expect(input).toHaveAccessibleDescription(message);
+  expect(namedButton("Activate resolved resources")).toBeDisabled();
   await user.clear(input);
   await user.type(input, "203.0.113.10");
   await user.click(namedButton("Confirm Public IP"));
@@ -225,15 +236,17 @@ test("rechecks previously approved DNS and Certificates on reload without offeri
   value.state.public_ip = "203.0.113.10";
   const hostname = "dash.example.test";
   value.domains.push({ hostname, node_id: "node", dashboard: true, authority: "letsencrypt" });
-  value.state.resolutions[`dns/${hostname}`] = "approved-dns";
-  value.state.resolutions[`certificate/${hostname}`] = "node";
+  value.state.resolutions[RecoveryDNSPrefix + hostname] = "approved-dns";
+  value.state.resolutions[RecoveryCertificatePrefix + hostname] = "node";
 
+  const liveCheck = Promise.withResolvers<void>();
   let drifted = false;
   const { user, reload } = renderApp("/recovery", {
     api: {
       [`GET ${path}`]: () => respond(value),
-      [`GET ${path}/domains/${hostname}`]: () =>
-        json<RecoveryDomainReview>({
+      [`GET ${path}/domains/${hostname}`]: async () => {
+        await liveCheck.promise;
+        return json<RecoveryDomainReview>({
           dns: {
             hostname,
             node_id: "node",
@@ -264,12 +277,17 @@ test("rechecks previously approved DNS and Certificates on reload without offeri
             held: true,
             expired: false,
           },
-        }),
+        });
+      },
     },
   });
   const dnsSection = () => within(screen.getByRole("region", { name: "Public IP and DNS" }));
   await screen.findByRole("region", { name: "Public IP and DNS" });
+  const checking = await dnsSection().findByText("Checking live status…");
+  expect(within(checking).getByRole("img", { name: "In progress" })).toBeVisible();
+  liveCheck.resolve();
   expect(await dnsSection().findByText("Verified")).toBeVisible();
+  expect(dnsSection().queryByText("Checking live status…")).not.toBeInTheDocument();
 
   drifted = true;
   reload();

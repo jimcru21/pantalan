@@ -83,6 +83,15 @@ func (s *seam) wantScheduled(id, when string, want ...string) {
 	}
 }
 
+func TestWaitingForTheBackupSchedulerDoesNotStartABackup(t *testing.T) {
+	s := newSeam(t)
+	id := s.runningDatabaseID("main")
+
+	s.backupTicks <- time.Time{}
+	s.backupTicks <- time.Time{}
+	s.wantScheduled(id, "after waiting without a real tick")
+}
+
 func TestTheDailyBackupIsTakenAt0200OnceADay(t *testing.T) {
 	s := newSeam(t)
 	id := s.runningDatabaseID("main") // at 03:04 on the 2nd
@@ -117,7 +126,6 @@ func TestADailyBackupMissedWhilePantalanWasDownIsTakenAtItsStart(t *testing.T) {
 
 	s.advanceTo(3, 5, 0)
 	s.restart()
-	tick(s.backupTicks)
 	s.wantScheduled(id, "at the start after 02:00", "2026-01-03T05:00:00Z done", first)
 
 	s.stop()

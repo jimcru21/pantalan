@@ -80,7 +80,7 @@ export function InstallationBackupsPanel() {
             <div className="flex items-center justify-between gap-4">
               <div className="grid gap-1">
                 <label htmlFor="daily-installation-backup" className="font-semibold">
-                  Daily S3 backup
+                  Daily Installation Backup to S3
                 </label>
                 <p id="installation-backup-schedule" className="m-0 text-muted-foreground">
                   Runs daily at <time dateTime="02:00">02:00 UTC</time>, separately from Database

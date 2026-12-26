@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	"github.com/pantalan/pantalan/internal/domain"
+	"github.com/pantalan/pantalan/internal/service"
 )
 
 // CloudflareConnection is the body of every answer of
@@ -36,7 +37,7 @@ func (h *handler) checkCloudflareToken(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, err)
 		return
 	}
-	c, err := h.deps.Cloudflare.Check(r.Context(), req.Token)
+	c, err := h.cloudflareToken(r, req.Token, false)
 	if err != nil {
 		h.writeError(w, err)
 		return
@@ -50,8 +51,34 @@ func (h *handler) saveCloudflareConnection(w http.ResponseWriter, r *http.Reques
 		h.writeError(w, err)
 		return
 	}
-	c, err := h.deps.Cloudflare.Save(r.Context(), req.Token)
+	c, err := h.cloudflareToken(r, req.Token, true)
 	h.writeCloudflareConnection(w, r, c, true, err)
+}
+
+func (h *handler) cloudflareToken(r *http.Request, token string, save bool) (domain.CloudflareConnection, error) {
+	ctx := r.Context()
+	cf := h.deps.Cloudflare
+	apply := cf.Check
+	if save {
+		apply = cf.Save
+	}
+	if h.deps.Recovery == nil {
+		return apply(ctx, token)
+	}
+	var c domain.CloudflareConnection
+	err := h.deps.Recovery.AfterActivation(ctx, func() error {
+		_, exists, err := cf.Get(ctx)
+		if err != nil {
+			return err
+		}
+		if !exists {
+			return service.ErrRecoveryConflict
+		}
+		// DNSService.KeepAll is suspended until recovery has completed.
+		c, err = apply(ctx, token)
+		return err
+	})
+	return c, err
 }
 
 func (h *handler) refreshCloudflareConnection(w http.ResponseWriter, r *http.Request) {

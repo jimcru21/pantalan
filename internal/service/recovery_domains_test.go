@@ -178,6 +178,22 @@ func (o *recoveryCertificateOwner) Obtain(_ context.Context, host string, author
 	return o.expires, nil
 }
 
+func TestRecoveryCertificateNeedsLocalHTTPSListener(t *testing.T) {
+	now := time.Now()
+	owner := &recoveryCertificateOwner{expires: now.Add(time.Hour)}
+	nodes := NewAppNodes(AppNodeDeps{Certificates: owner})
+	unbound := errors.New("listener unavailable")
+	c := NewCertificateService(CertificateDeps{RecoveryMode: true, AppNodes: nodes, NoHTTPS: unbound, Now: func() time.Time { return now }})
+	d := domain.Domain{Hostname: "app.example.com", Enabled: true, CertificateAuthority: domain.AuthorityLetsEncrypt}
+	if _, err := c.UseRecoveryCertificate(t.Context(), domain.FirstNodeID, d, true); !errors.Is(err, unbound) || c.DashboardServed(d.Hostname) {
+		t.Fatalf("adopt without HTTPS: %v", err)
+	}
+	owner.expires = time.Time{}
+	if _, err := c.ReissueRecoveryCertificate(t.Context(), domain.FirstNodeID, d); !errors.Is(err, unbound) || owner.requests != 0 {
+		t.Fatalf("reissue without HTTPS: %v; requests %d", err, owner.requests)
+	}
+}
+
 func TestRecoveryCertificatesReadOwnerAndIssueOnlyExplicitly(t *testing.T) {
 	ctx := t.Context()
 	now := time.Date(2026, 12, 26, 0, 0, 0, 0, time.UTC)

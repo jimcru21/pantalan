@@ -36,7 +36,7 @@ func TestServingRetriesTheCurrentRouteTableOnAConnectedNode(t *testing.T) {
 		store := &pollingUsageStore{nodes: []domain.Node{appNode}}
 		nodes := service.NewNodeService(store, service.NodeAgentVersion{}, nil, nil)
 		link := &routeRetryLink{done: ctx.Done(), tries: make(chan []service.NodeDomain, 6), failures: 2}
-		if err := nodes.Connect(ctx, appNode.ID, appNode.ID, "", link); err != nil {
+		if err := nodes.Connect(ctx, appNode.ID, "", appNode.ID, "", link); err != nil {
 			t.Fatal(err)
 		}
 		log := slog.New(slog.DiscardHandler)

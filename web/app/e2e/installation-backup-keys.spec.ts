@@ -14,7 +14,7 @@ test("manages Recovery Kits, encrypted local copies and scheduled S3 protection"
   await page.setViewportSize({ width: 390, height: 844 });
   const panel = page.getByRole("region", { name: "Installation Backup keys" });
   const backups = page.getByRole("region", { name: "Installation Backups", exact: true });
-  const daily = backups.getByRole("switch", { name: /Daily S3 backup/ });
+  const daily = backups.getByRole("switch", { name: /Daily Installation Backup to S3/ });
   const create = backups.getByRole("button", { name: "Create local copy" });
   await expect(create).toBeDisabled();
   await expect(daily).toBeDisabled();

@@ -149,7 +149,7 @@ func (e Endpoint) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		e.Log.Warn("a Node agent's link failed", "node", node.ID, "err", err)
 		return
 	}
-	if err := e.Nodes.Connect(r.Context(), node.ID, r.Header.Get(HostnameHeader), r.Header.Get(VersionHeader), link); err != nil {
+	if err := e.Nodes.Connect(r.Context(), node.ID, secret, r.Header.Get(HostnameHeader), r.Header.Get(VersionHeader), link); err != nil {
 		e.Log.Error("connect a Node agent", "node", node.ID, "err", err)
 		link.Close()
 		return

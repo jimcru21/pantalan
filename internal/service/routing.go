@@ -26,6 +26,20 @@ func appWithDomain(ctx context.Context, apps AppRepository, hostname string) (do
 	return domain.App{}, domain.Domain{}, fmt.Errorf("domain %s: %w", hostname, domain.ErrNotFound)
 }
 
+func (s *Serving) routeBanPolicies(table []NodeDomain, now time.Time) map[string]domain.AppBanPolicy {
+	var policies map[string]domain.AppBanPolicy
+	for _, d := range table {
+		if _, found := policies[d.AppID]; found || d.Upstream == "" || !d.IPBanRevision.Enabled() {
+			continue
+		}
+		if policies == nil {
+			policies = make(map[string]domain.AppBanPolicy)
+		}
+		policies[d.AppID] = s.banPolicy(s.apps[d.AppID], now)
+	}
+	return policies
+}
+
 // liveRoute is where an App's Domains route: its live Deployment's
 // upstream, on App Node node.
 type liveRoute struct {
@@ -76,25 +90,15 @@ func (s *Serving) handOver(ctx context.Context, node string) {
 	}
 	// As in readApps, ctx may have ended.
 	table := s.table(context.WithoutCancel(ctx), node)
-	var policies map[string]domain.AppBanPolicy
 	now := time.Now()
-	addPolicy := func(app string, policy domain.AppBanPolicy) {
-		if policies == nil {
-			policies = make(map[string]domain.AppBanPolicy)
-		}
-		policies[app] = policy
-	}
-	for _, d := range table {
-		if d.Upstream != "" && d.IPBanRevision.Enabled() {
-			if _, found := policies[d.AppID]; !found {
-				addPolicy(d.AppID, s.banPolicy(s.apps[d.AppID], now))
-			}
-		}
-	}
+	policies := s.routeBanPolicies(table, now)
 	for id := range s.bans.Retired {
 		if _, serving := policies[id]; !serving {
 			if policy, ok := s.retiredBanPolicy(s.apps[id], node, now); ok {
-				addPolicy(id, policy)
+				if policies == nil {
+					policies = make(map[string]domain.AppBanPolicy)
+				}
+				policies[id] = policy
 			}
 		}
 	}

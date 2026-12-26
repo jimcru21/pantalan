@@ -65,23 +65,22 @@ func (r *RecoveryMode) resolveDomain(ctx context.Context, s *domain.RecoveryStat
 			return err
 		}
 		a := inspectedApp(i, ref.AppID)
-		if !usableApp(a) || s.Resolutions["app/"+a.AppID] != RecoveryAdoptedPrefix+a.SavedContainerID {
+		if !reviewedApp(*s, a) {
 			return recoveryBlocked("verify the Domain's App and its serving Node first")
 		}
-		if !domain.IsFirstNode(ref.NodeID) && s.Resolutions["routes/"+ref.NodeID] != RecoveryRoutesReviewed {
+		if !domain.IsFirstNode(ref.NodeID) && s.Resolution(domain.RecoveryRoutesPrefix, ref.NodeID) != RecoveryRoutesReviewed {
 			return recoveryBlocked("review and publish the serving App Node's routes first")
 		}
 	}
-	dnsKey, certKey := "dns/"+d.Hostname, "certificate/"+d.Hostname
 	if action.Action == RecoveryApplyDNS {
 		plan, err := r.serving.dns.ApplyRecoveryDomain(ctx, ref.NodeID, d, s.PublicIP, action.Token)
 		if err != nil {
 			return err
 		}
-		s.Resolutions[dnsKey] = plan.Token
+		s.SetResolution(domain.RecoveryDNSPrefix, d.Hostname, plan.Token)
 		return nil
 	}
-	if err := r.serving.dns.CheckRecoveryDNS(ctx, ref.NodeID, d, s.PublicIP, s.Resolutions[dnsKey]); err != nil {
+	if err := r.serving.dns.CheckRecoveryDNS(ctx, ref.NodeID, d, s.PublicIP, s.Resolution(domain.RecoveryDNSPrefix, d.Hostname)); err != nil {
 		return err
 	}
 	if action.Action == RecoveryReissueCertificate {
@@ -92,7 +91,7 @@ func (r *RecoveryMode) resolveDomain(ctx context.Context, s *domain.RecoveryStat
 	if _, err := r.serving.certs.UseRecoveryCertificate(ctx, ref.NodeID, d, ref.Dashboard); err != nil {
 		return err
 	}
-	s.Resolutions[certKey] = ref.NodeID
+	s.SetResolution(domain.RecoveryCertificatePrefix, d.Hostname, ref.NodeID)
 	if ref.Dashboard {
 		r.nodes.local.router.ServeDashboard(ref.Hostname)
 		return nil
@@ -109,7 +108,7 @@ func (r *RecoveryMode) loadRecoveryCertificates(ctx context.Context, s domain.Re
 		return err
 	}
 	for _, d := range domains {
-		if d.NodeID != node || s.Resolutions["certificate/"+d.Hostname] != node {
+		if d.NodeID != node || s.Resolution(domain.RecoveryCertificatePrefix, d.Hostname) != node {
 			continue
 		}
 		_, definition, err := r.recoveryDomain(ctx, d.Hostname)
@@ -137,12 +136,12 @@ func (r *RecoveryMode) checkCompleteDomain(ctx context.Context, s domain.Recover
 	if err != nil {
 		return err
 	}
-	if err := r.serving.dns.CheckRecoveryDNS(ctx, ref.NodeID, d, s.PublicIP, s.Resolutions["dns/"+d.Hostname]); err != nil {
+	if err := r.serving.dns.CheckRecoveryDNS(ctx, ref.NodeID, d, s.PublicIP, s.Resolution(domain.RecoveryDNSPrefix, d.Hostname)); err != nil {
 		return recoveryBlocked(fmt.Sprintf("DNS for %s is not reconciled", d.Hostname))
 	}
 	if d.GetsCertificate() {
 		cert, err := r.serving.certs.ReviewRecoveryCertificate(ctx, ref.NodeID, d)
-		if err != nil || !cert.Held || cert.Expired || s.Resolutions["certificate/"+d.Hostname] != ref.NodeID {
+		if err != nil || !cert.Held || cert.Expired || s.Resolution(domain.RecoveryCertificatePrefix, d.Hostname) != ref.NodeID {
 			return recoveryBlocked(fmt.Sprintf("Certificate for %s is not reconciled", d.Hostname))
 		}
 	}

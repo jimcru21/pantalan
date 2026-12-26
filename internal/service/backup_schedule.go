@@ -16,10 +16,17 @@ const backupHour = 2
 // on each tick (once a minute). Databases due are backed up one after
 // another.
 func (s *DatabaseService) RunSchedule(ctx context.Context, ticks <-chan time.Time) {
+	s.backUpDue(ctx)
 	for {
-		s.backUpDue(ctx)
 		select {
-		case <-ticks:
+		case at, ok := <-ticks:
+			if !ok {
+				return
+			}
+			// A zero tick lets callers wait for an in-flight check without starting another.
+			if !at.IsZero() {
+				s.backUpDue(ctx)
+			}
 		case <-ctx.Done():
 			return
 		}

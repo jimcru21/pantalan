@@ -187,7 +187,7 @@ func connectPollingNodes(t *testing.T, s *seam, ids []string, read func(string, 
 		link := &pollingNodeLink{done: done, read: func(ctx context.Context) (service.NodeAgentReading, error) {
 			return read(id, ctx)
 		}}
-		if err := s.nodes.Connect(t.Context(), id, id, s.edges.Version, link); err != nil {
+		if err := s.nodes.Connect(t.Context(), id, "", id, s.edges.Version, link); err != nil {
 			t.Fatal(err)
 		}
 	}

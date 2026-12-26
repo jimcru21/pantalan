@@ -35,7 +35,7 @@ func TestUsageRecordsHealthySubjectsBeforeTheNextMinuteWithSixStalledDatabases(t
 			if n.ID != appNode.ID {
 				link.stallRead = waitForReadTimeout
 			}
-			if err := nodes.Connect(ctx, n.ID, n.ID, "", link); err != nil {
+			if err := nodes.Connect(ctx, n.ID, "", n.ID, "", link); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -130,7 +130,7 @@ func TestUsageSharesOneCapAcrossMultipleWavesWithoutPhasingHealthyReads(t *testi
 			} else {
 				link.stallRead, link.stallTraffic = stall, stall
 			}
-			if err := nodes.Connect(ctx, n.ID, n.ID, "", link); err != nil {
+			if err := nodes.Connect(ctx, n.ID, "", n.ID, "", link); err != nil {
 				t.Fatal(err)
 			}
 		}
