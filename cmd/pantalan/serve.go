@@ -47,12 +47,25 @@ import (
 // serveCmd runs the service until ctx is cancelled. Logs go to stdout, which
 // systemd captures into the journal.
 func serveCmd(ctx context.Context, inv invocation) int {
-	logs, flush := startSentry(inv.getenv, slog.NewTextHandler(inv.stdio.Out, nil))
+	output := slog.NewTextHandler(inv.stdio.Out, nil)
+	cfg, err := config.Load(inv.getenv)
+	if err != nil {
+		slog.New(output).Error("pantalan exited", "err", err)
+		return 1
+	}
+	store, err := openNormalStore(ctx, cfg.DataDir)
+	if err != nil {
+		slog.New(output).Error("pantalan exited", "err", err)
+		return 1
+	}
+	defer store.Close()
+
+	logs, flush := startSentry(inv.getenv, output)
 	defer flush()
 	log := slog.New(logs)
 	bin := buildInfo()
 	log.Info("starting", "version", bin.Version, "revision", bin.Revision, "go", bin.GoVersion)
-	if err := serve(ctx, log, inv.getenv, inv.world, bin); err != nil {
+	if err := serve(ctx, log, cfg, store, inv.getenv, inv.world, bin); err != nil {
 		log.Error("pantalan exited", "err", err)
 		return 1
 	}
@@ -70,21 +83,7 @@ func (l *certificatesLater) hasCertificate(host string) bool {
 	return ok
 }
 
-func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, world World, bin binary) error {
-	cfg, err := config.Load(getenv)
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(cfg.DataDir, 0o750); err != nil {
-		return err
-	}
-
-	store, err := sqlite.Open(ctx, cfg.DataDir)
-	if err != nil {
-		return err
-	}
-	defer store.Close()
-
+func serve(ctx context.Context, log *slog.Logger, cfg config.Config, store *sqlite.Store, getenv func(string) string, world World, bin binary) error {
 	// HTTPS is optional: without it Apps are served over plain HTTP, and
 	// no Domain can get a Certificate, so it is bound before they start.
 	httpsListener, noHTTPS := net.Listen("tcp", cfg.ProxyTLSAddr)
@@ -112,7 +111,7 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 	certificates := &certificatesLater{}
 	router := proxy.New(log, certificates.hasCertificate)
 	router.PersistAppBans(filepath.Join(cfg.DataDir, "app-bans"))
-	authorities := letsencrypt.New(filepath.Join(cfg.DataDir, "certs"), certificates)
+	authorities := letsencrypt.New(cfg.DataDir, certificates)
 	runtime := docker.New()
 	dockerAPI := nodeinfo.NewDocker(world.DockerSocket, world.Statfs, world.now)
 	sampler := nodeinfo.NewSampler(nodeinfo.Host{ProcRoot: world.ProcRoot, CgroupRoot: world.CgroupRoot, Statfs: world.Statfs}, log, world.now)
@@ -274,7 +273,7 @@ func serve(ctx context.Context, log *slog.Logger, getenv func(string) string, wo
 	}()
 
 	var generated bool
-	certs, generated, err = dashtls.Open(tlsDir(cfg.DataDir), time.Now())
+	certs, generated, err = dashtls.Open(ctx, cfg.DataDir, time.Now())
 	if err != nil {
 		return err
 	}

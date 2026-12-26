@@ -773,12 +773,45 @@ current revision and fingerprints. To replace an external recipient, pass the
 current revision after the new public recipient.
 
 Replacement changes only future recipients and requires confirming safekeeping
-again. Take a fresh Installation Backup when capture becomes available; keep
-old keys for older copies. If you lose both the installation and the key
-needed for a copy, Pantalan cannot recover it. The signing identity is
-independent of both the recipient and Dashboard TLS.
+again. Take a fresh Installation Backup after rotation and keep old keys for
+older copies. If you lose both the installation and the key needed for a
+copy, Pantalan cannot recover it. The signing identity is independent of
+both the recipient and Dashboard TLS.
 
-This setup does not create, schedule, or restore Installation Backups.
+### Create and verify an Installation Backup
+
+Create the copy at a new path in a private directory writable by `pantalan`,
+the service user. The CLI will not replace an existing file.
+
+```sh
+sudo install -d -m 0700 -o pantalan -g pantalan /var/lib/pantalan/installation-backups
+sudo pantalan installation-backup create /var/lib/pantalan/installation-backups/node.pantalan-backup
+```
+
+The artifact is signed and encrypted and contains a consistent copy of SQLite
+state and history, portable settings, Dashboard TLS identity, and Certificates
+and account keys held on the installation Node. It does not contain App Volume
+files, Database contents or local Database Backup files, Docker state, standalone
+logs, host security settings, or keys held only by added Nodes. Copy the
+artifact off-Node; keep it separate from the Recovery Kit and Recovery Key.
+
+For an installation that supplies service settings outside the installer's
+`/etc/pantalan/pantalan.env`, run `create --from-env` with the same environment
+as the service, including its Admin Token. Finish manual configuration edits
+before capturing. Do not pass secrets as command-line arguments.
+
+Verify offline with the Dashboard's downloaded kit, or with the saved JSON kit
+and private key file for an external recipient:
+
+```sh
+pantalan installation-backup verify node.pantalan-backup pantalan-recovery.txt
+pantalan installation-backup verify node.pantalan-backup recovery-kit.json age-key.txt
+```
+
+Use the same or a newer compatible Release. Verification reports expired
+Certificates separately from invalid keys and does not modify the installation
+or extract plaintext. It is not a recovery drill. Installation Backup
+scheduling and installer restore are not available through these commands.
 
 ## Database Backup destination
 

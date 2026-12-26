@@ -32,6 +32,7 @@ import (
 	"golang.org/x/crypto/acme/autocert"
 
 	"github.com/pantalan/pantalan/internal/domain"
+	"github.com/pantalan/pantalan/internal/installationstate"
 )
 
 const stagingDirectory = "https://acme-staging-v02.api.letsencrypt.org/directory"
@@ -49,6 +50,7 @@ type Domains interface {
 // Authorities is Let's Encrypt, its staging environment, and the files
 // of Cloudflare Origin CA.
 type Authorities struct {
+	dataDir  string
 	managers map[domain.CertificateAuthority]*autocert.Manager
 	origin   autocert.DirCache
 	domains  Domains
@@ -62,18 +64,18 @@ type Authorities struct {
 // "missing certificate", without asking the authority again.
 const failureRemembered = time.Minute + time.Second
 
-// New keeps each authority's files under dir/<authority>, and asks domains
-// which hostnames it may request and serve a Certificate for.
-func New(dir string, domains Domains) *Authorities {
-	a := &Authorities{managers: map[domain.CertificateAuthority]*autocert.Manager{}, domains: domains, failedAt: map[string]time.Time{}, served: map[string]*tls.Certificate{},
-		origin: autocert.DirCache(filepath.Join(dir, string(domain.AuthorityCloudflareOriginCA)))}
+// New keeps each authority's files under dataDir/certs/<authority>, and asks
+// domains which hostnames it may request and serve a Certificate for.
+func New(dataDir string, domains Domains) *Authorities {
+	a := &Authorities{dataDir: dataDir, managers: map[domain.CertificateAuthority]*autocert.Manager{}, domains: domains, failedAt: map[string]time.Time{}, served: map[string]*tls.Certificate{}}
+	a.origin = a.cache(domain.AuthorityCloudflareOriginCA)
 	for authority, url := range map[domain.CertificateAuthority]string{
 		domain.AuthorityLetsEncrypt:        autocert.DefaultACMEDirectory,
 		domain.AuthorityLetsEncryptStaging: stagingDirectory,
 	} {
 		a.managers[authority] = &autocert.Manager{
 			Prompt: autocert.AcceptTOS, // no contact email: none is sent
-			Cache:  autocert.DirCache(filepath.Join(dir, string(authority))),
+			Cache:  lockedCache{DirCache: a.cache(authority), dataDir: dataDir},
 			HostPolicy: func(_ context.Context, host string) error {
 				if domains.Requested(host) != authority {
 					return fmt.Errorf("%s gets no Certificate from %s", host, authority)
@@ -84,6 +86,35 @@ func New(dir string, domains Domains) *Authorities {
 		} // never its HTTPHandler: that turns http-01 on (see the package doc)
 	}
 	return a
+}
+
+func (a *Authorities) cache(authority domain.CertificateAuthority) autocert.DirCache {
+	return autocert.DirCache(filepath.Join(a.dataDir, "certs", string(authority)))
+}
+
+// lockedCache serializes local mutations, not ACME network activity.
+type lockedCache struct {
+	autocert.DirCache
+	dataDir string
+}
+
+func (c lockedCache) Put(ctx context.Context, key string, data []byte) error {
+	release, err := installationstate.Lock(ctx, c.dataDir)
+	if err != nil {
+		return err
+	}
+	defer release()
+	// DirCache can return on cancellation while its filesystem work is still running.
+	return c.DirCache.Put(context.WithoutCancel(ctx), key, data)
+}
+
+func (c lockedCache) Delete(ctx context.Context, key string) error {
+	release, err := installationstate.Lock(ctx, c.dataDir)
+	if err != nil {
+		return err
+	}
+	defer release()
+	return c.DirCache.Delete(context.WithoutCancel(ctx), key)
 }
 
 // Obtain requests hostname's Certificate from authority, unless it is
@@ -190,9 +221,16 @@ func leafOf(data []byte) (*x509.Certificate, bool) {
 // shortcut: autocert keeps what it has loaded in memory until restart, so
 // hostname added again before that may get it back with no request.
 func (a *Authorities) Forget(ctx context.Context, hostname string) error {
-	for _, m := range a.managers {
+	release, err := installationstate.Lock(ctx, a.dataDir)
+	if err != nil {
+		return err
+	}
+	defer release()
+	ctx = context.WithoutCancel(ctx)
+	for authority := range a.managers {
+		cache := a.cache(authority)
 		for _, key := range []string{hostname, hostname + "+rsa"} {
-			if err := m.Cache.Delete(ctx, key); err != nil {
+			if err := cache.Delete(ctx, key); err != nil {
 				return err
 			}
 		}

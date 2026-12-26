@@ -106,19 +106,22 @@ func (s *InstallationBackupKeyService) storageInstructions(ctx context.Context) 
 
 const recoveryInstructions = `Keep this kit and the matching Recovery Key offline, separate from Pantalan and the backup destination. If you supplied a public recipient, keep the corresponding private key you already hold; Pantalan does not have it. Store destination access separately. Confirm safekeeping before scheduling Installation Backups.
 
-To recover, retrieve the encrypted copy and the kit for its recipient fingerprint. Use a clean supported Node running the same or a newer compatible Pantalan Release. Use that Release's CLI recovery procedure to verify the copy against this kit's installation ID and signing fingerprint and decrypt with the matching Recovery Key before restoring. Never restore over a running installation. Fence the original Node before activating the replacement. This Release does not provide artifact capture or restore through this setup flow.
+To recover, retrieve the encrypted copy and the kit for its recipient fingerprint. Use the same or a newer compatible Pantalan Release to run installation-backup verify with the artifact and this kit. Verify offline before restoring; verification is not a recovery drill. Never restore over a running installation. Fence the original Node before activating the replacement.
 
-After replacing a key, take a fresh Installation Backup once that feature is available. Older copies still require their old Recovery Keys. If both the installation and the matching Recovery Key are lost, the backup cannot be recovered. Pantalan cannot recover your key.`
+After replacing a key, run installation-backup create to take a fresh Installation Backup. Older copies still require their old Recovery Keys. If both the installation and the matching Recovery Key are lost, the backup cannot be recovered. Pantalan cannot recover your key.`
 
 func backupKeyStatus(keys domain.InstallationBackupKeyRecord) domain.InstallationBackupKeys {
 	public := ed25519.NewKeyFromSeed(keys.SigningSeed).Public().(ed25519.PublicKey)
 	return domain.InstallationBackupKeys{
 		InstallationID: keys.InstallationID, Recipient: keys.Recipient, Revision: keys.Revision, Confirmed: keys.Confirmed,
-		RecipientFingerprint: backupKeyFingerprint([]byte(keys.Recipient)), SigningFingerprint: backupKeyFingerprint(public),
+		RecipientFingerprint: InstallationBackupFingerprint([]byte(keys.Recipient)), SigningFingerprint: InstallationBackupFingerprint(public),
 	}
 }
 
-func backupKeyFingerprint(key []byte) string { return fmt.Sprintf("sha256:%x", sha256.Sum256(key)) }
+// InstallationBackupFingerprint identifies a signing key or age recipient in a Recovery Kit.
+func InstallationBackupFingerprint(key []byte) string {
+	return fmt.Sprintf("sha256:%x", sha256.Sum256(key))
+}
 
 // Sign signs the supplied Installation Backup manifest bytes, not a caller's arbitrary digest.
 func (s *InstallationBackupKeyService) Sign(ctx context.Context, manifest []byte) (ed25519.PublicKey, []byte, error) {
@@ -135,5 +138,5 @@ func (s *InstallationBackupKeyService) Sign(ctx context.Context, manifest []byte
 
 // VerifyInstallationBackupSignature checks against the independently trusted kit fingerprint.
 func VerifyInstallationBackupSignature(trustedFingerprint string, public ed25519.PublicKey, manifest, signature []byte) bool {
-	return len(public) == ed25519.PublicKeySize && backupKeyFingerprint(public) == trustedFingerprint && ed25519.Verify(public, manifest, signature)
+	return len(public) == ed25519.PublicKeySize && InstallationBackupFingerprint(public) == trustedFingerprint && ed25519.Verify(public, manifest, signature)
 }

@@ -157,7 +157,7 @@ func TestPlainHTTPWithoutAPortInHostRedirectsToTheListenersPort(t *testing.T) {
 func TestServeRenewsACertificateWithUnder30DaysLeftAndLogsTheNewFingerprint(t *testing.T) {
 	env := serveEnv(t)
 	// 825-day certificate made 800 days ago: 25 days left.
-	old, err := dashtls.Generate(filepath.Join(dataDir(t, env), "tls"), time.Now().Add(-800*24*time.Hour))
+	old, err := dashtls.Generate(t.Context(), dataDir(t, env), time.Now().Add(-800*24*time.Hour))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,7 +180,7 @@ func TestServeRenewsACertificateWithUnder30DaysLeftAndLogsTheNewFingerprint(t *t
 func TestTLSRegenerateReplacesTheCertificateAndSaysToRestart(t *testing.T) {
 	env := serveEnv(t)
 	tlsDir := filepath.Join(dataDir(t, env), "tls")
-	old, err := dashtls.Generate(tlsDir, time.Now())
+	old, err := dashtls.Generate(t.Context(), dataDir(t, env), time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}

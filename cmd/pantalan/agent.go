@@ -30,10 +30,6 @@ import (
 // added Node, readable by root only.
 const agentConfigPath = "/etc/pantalan/agent.conf"
 
-// agentCertsDir is where an App Node's Node agent keeps its Domains'
-// Certificates and private keys, one directory per authority (ADR 0006).
-const agentCertsDir = nodelink.DataDir + "/certs"
-
 // agentCmd is `pantalan agent`: the Node agent (ADR 0012), which runs on
 // an added Node as root and stays connected to Pantalan until stopped.
 // It reads where Pantalan is, the Node's secret and the Dashboard
@@ -98,7 +94,7 @@ func privateRelayCmd(ctx context.Context, inv invocation) int {
 func serveDomains(ctx context.Context, a *nodelink.Agent, cloudflareRangesURL string) {
 	router := proxy.New(a.Log, a.HasCertificate)
 	router.PersistAppBans(nodelink.DataDir + "/app-bans")
-	authorities := letsencrypt.New(agentCertsDir, a)
+	authorities := letsencrypt.New(nodelink.DataDir, a)
 	a.Proxy, a.Certificates, a.Health = router, authorities, health.NewHTTP()
 	go router.RunCloudflareRefresh(ctx, cloudflareRangesURL)
 	for _, s := range []struct {

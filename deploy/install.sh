@@ -916,7 +916,23 @@ wait_for_docker() {
 # ---------------------------------------------------------------------------
 # Step 5: the service user, directories, env file and binary.
 
-setup_files() {
+lock_installation_state() {
+	exec 8<"$DATA_DIR"
+	flock -w 900 8 || die "another operation on $DATA_DIR has not finished; try again"
+	lis_locked=$(stat -Lc '%d:%i' /proc/self/fd/8) || die "could not identify the locked data directory"
+	lis_current=$(stat -Lc '%d:%i' "$DATA_DIR" 2>/dev/null) || lis_current=
+	[ "$lis_current" = "$lis_locked" ] || die "$DATA_DIR changed while waiting for its lock; try again"
+}
+
+refuse_recovery_install() {
+	if [ -e "$DATA_DIR/recovery-mode" ] || [ -L "$DATA_DIR/recovery-mode" ]; then
+		die "this installation is in Recovery Mode; the regular installer cannot change it"
+	fi
+}
+
+# Release the directory flock before running commands that migrate the database
+# or restarting the service, which also takes it during startup.
+setup_files() (
 	if ! getent passwd "$SERVICE_USER" >/dev/null; then
 		useradd --system --user-group --home-dir "$DATA_DIR" --no-create-home \
 			--shell /usr/sbin/nologin --comment "Pantalan service" "$SERVICE_USER"
@@ -925,6 +941,8 @@ setup_files() {
 	# in depth, not a boundary.
 	usermod --append --groups docker "$SERVICE_USER"
 	install -d -m 0750 -o "$SERVICE_USER" -g "$SERVICE_USER" "$DATA_DIR"
+	lock_installation_state
+	refuse_recovery_install
 	install -d -m 0750 -o root -g "$SERVICE_USER" "$CONFIG_DIR"
 	write_env_file
 	add_env_setting PANTALAN_FIREWALL "$FIREWALL_MODE"
@@ -935,7 +953,7 @@ setup_files() {
 	mv -f "$BIN.new" "$BIN"
 	install -m 0755 -o root -g root "$NEW_RAILPACK" "$RAILPACK_BIN.new"
 	mv -f "$RAILPACK_BIN.new" "$RAILPACK_BIN"
-}
+)
 
 # write_env_file writes the service's settings once, with a new Admin Token
 # that is never printed.
@@ -1745,8 +1763,11 @@ remove_service() {
 		say "Stopped and disabled pantalan.service and removed $UNIT_FILE."
 	fi
 	if [ -e "$BIN" ] || [ -e "$BIN.new" ]; then
-		rm -f "$BIN" "$BIN.new"
-		say "Removed $BIN."
+		(
+			[ ! -d "$DATA_DIR" ] || lock_installation_state
+			rm -f "$BIN" "$BIN.new"
+			say "Removed $BIN."
+		)
 	fi
 }
 
@@ -1847,14 +1868,16 @@ remove_apps() {
 	fi
 }
 
-remove_files() {
+remove_files() (
+	[ ! -d "$DATA_DIR" ] || lock_installation_state
 	for rf_path in "$DROPIN_DIR" "$CONFIG_DIR" "$DATA_DIR"; do
 		[ -e "$rf_path" ] || continue
 		rm -rf "$rf_path"
 		say "Removed $rf_path."
 	done
+	exec 8<&-
 	systemctl daemon-reload
-}
+)
 
 remove_service_user() {
 	if getent passwd "$SERVICE_USER" >/dev/null; then
@@ -1945,6 +1968,9 @@ main() {
 	exec </dev/null
 	parse_args "$@"
 	require_root "$@"
+	if [ -z "$OPT_UNINSTALL$OPT_PURGE" ]; then
+		refuse_recovery_install
+	fi
 	if [ -n "$OPT_VERSION" ] && [ "$OPT_VERSION" != "$DEFAULT_VERSION" ]; then
 		resolve_version
 		run_release_installer "$@"

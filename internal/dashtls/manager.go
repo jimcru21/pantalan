@@ -1,32 +1,43 @@
 package dashtls
 
 import (
+	"bytes"
+	"context"
 	"crypto"
 	"crypto/tls"
 	"errors"
+	"path/filepath"
 	"sync/atomic"
 	"time"
+
+	"github.com/pantalan/pantalan/internal/installationstate"
 )
 
 // Manager serves the certificate in a directory and replaces it, without
 // a restart, when it nears expiry.
 type Manager struct {
-	dir string
-	cur atomic.Pointer[Cert]
+	dataDir string
+	cur     atomic.Pointer[Cert]
 }
 
-// Open loads the certificate in dir, generating one first when there is
-// none. generated reports whether it did.
-func Open(dir string, now time.Time) (m *Manager, generated bool, err error) {
-	c, err := Load(dir)
+// Open loads the certificate in dataDir/tls, generating one first when
+// there is none. generated reports whether it did.
+func Open(ctx context.Context, dataDir string, now time.Time) (m *Manager, generated bool, err error) {
+	release, err := installationstate.Lock(ctx, dataDir)
+	if err != nil {
+		return nil, false, err
+	}
+	defer release()
+	dir := filepath.Join(dataDir, "tls")
+	c, err := load(dir)
 	if errors.Is(err, ErrNoCertificate) {
-		c, err = Generate(dir, now)
+		c, err = generateNew(dir, now)
 		generated = true
 	}
 	if err != nil {
 		return nil, false, err
 	}
-	m = &Manager{dir: dir}
+	m = &Manager{dataDir: dataDir}
 	m.cur.Store(c)
 	return m, generated, nil
 }
@@ -44,11 +55,28 @@ func (m *Manager) GetCertificate(*tls.ClientHelloInfo) (*tls.Certificate, error)
 // fewer than RenewWithin remain at now. The new one is for the same key,
 // so the Node agents, which trust the key (KeyPin), keep trusting it. renewed reports whether it did. On
 // error the current certificate stays in service.
-func (m *Manager) RenewIfExpiring(now time.Time) (renewed bool, err error) {
+func (m *Manager) RenewIfExpiring(ctx context.Context, now time.Time) (renewed bool, err error) {
 	if m.Current().Leaf().NotAfter.Sub(now) >= RenewWithin {
 		return false, nil
 	}
-	c, err := generate(m.dir, now, m.Current().tls.PrivateKey.(crypto.Signer))
+	release, err := installationstate.Lock(ctx, m.dataDir)
+	if err != nil {
+		return false, err
+	}
+	defer release()
+	current := m.Current()
+	if current.Leaf().NotAfter.Sub(now) >= RenewWithin {
+		return false, nil
+	}
+	dir := filepath.Join(m.dataDir, "tls")
+	onDisk, err := load(dir)
+	if err != nil {
+		return false, err
+	}
+	if !bytes.Equal(onDisk.Leaf().RawSubjectPublicKeyInfo, current.Leaf().RawSubjectPublicKeyInfo) {
+		return false, errors.New("the Dashboard certificate's key changed on disk; restart Pantalan before renewal")
+	}
+	c, err := generate(dir, now, current.tls.PrivateKey.(crypto.Signer))
 	if err != nil {
 		return false, err
 	}

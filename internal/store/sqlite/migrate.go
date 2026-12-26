@@ -66,12 +66,20 @@ func migrate(ctx context.Context, db *sql.DB, dbPath string, steps []migration) 
 		}
 	}
 
+	return applyMigrations(ctx, db, steps)
+}
+
+// applyMigrations also serves in-memory Installation Backup verification, which
+// must exercise the same migration transaction without taking a disk snapshot.
+func applyMigrations(ctx context.Context, db *sql.DB, steps []migration) error {
+	latest := len(steps)
 	tx, err := db.BeginTx(ctx, nil) // BEGIN IMMEDIATE (see dsn)
 	if err != nil {
 		return fmt.Errorf("begin: %w", err)
 	}
 	defer tx.Rollback()
 	// Another process may have migrated since we looked.
+	var current int
 	if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&current); err != nil {
 		return err
 	}

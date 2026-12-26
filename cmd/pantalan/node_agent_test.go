@@ -41,7 +41,7 @@ func addBuildNode(t *testing.T, s *running) (id, secret string) {
 func agentConfig(t *testing.T, s *running, secret string) string {
 	t.Helper()
 	addr := s.addr(t, "dashboard")
-	cert, err := dashtls.Load(tlsDir(lookupIn(s.env)("PANTALAN_DATA_DIR")))
+	cert, err := dashtls.Load(t.Context(), lookupIn(s.env)("PANTALAN_DATA_DIR"))
 	if err != nil {
 		t.Fatal(err)
 	}

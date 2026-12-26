@@ -148,6 +148,63 @@ func assertPrints(t *testing.T, r decisionResult, call, want string) {
 	}
 }
 
+func TestInstallerLocksConfigurationAndBinaryWritesButNotAdminStartup(t *testing.T) {
+	r := runSourced(t, map[string]string{
+		"in/pantalan": "new binary", "in/railpack": "new railpack",
+	}, `
+DATA_DIR=$HOST_ROOT/data
+CONFIG_DIR=$HOST_ROOT/etc
+ENV_FILE=$CONFIG_DIR/pantalan.env
+BIN=$HOST_ROOT/pantalan
+RAILPACK_BIN=$HOST_ROOT/railpack
+NEW_BIN=$HOST_ROOT/in/pantalan
+NEW_RAILPACK=$HOST_ROOT/in/railpack
+FIREWALL_MODE=off
+getent() { :; }
+usermod() { :; }
+chown() { :; }
+install() {
+	if [ "$1" = -d ]; then mkdir -p "$8"; return; fi
+	if flock -n "$DATA_DIR" true; then die "binary write lacked the installation lock"; fi
+	cp "$7" "$8"
+}
+write_env_file() {
+	if flock -n "$DATA_DIR" true; then die "configuration write lacked the installation lock"; fi
+	echo "PANTALAN_FIREWALL=off" >"$ENV_FILE"
+}
+setup_files
+flock -n "$DATA_DIR" true || die "installation lock held before Admin startup"
+test "$(cat "$BIN")" = "new binary"
+`)
+	assertDecision(t, r, 0)
+}
+
+func TestInstallerRefusesReplacedInstallationDirectory(t *testing.T) {
+	r := runSourced(t, map[string]string{
+		"data/original": "original installation",
+	}, `
+DATA_DIR=$HOST_ROOT/data
+flock() {
+	mv "$DATA_DIR" "$DATA_DIR.old"
+	mkdir "$DATA_DIR"
+}
+lock_installation_state
+`)
+	assertDecision(t, r, 1, "changed while waiting for its lock")
+}
+
+func TestOrdinaryInstallerRefusesRecoveryBeforeSelectingARelease(t *testing.T) {
+	r := runSourced(t, map[string]string{
+		"data/recovery-mode": "pantalan-recovery-v1\n",
+	}, `
+DATA_DIR=$HOST_ROOT/data
+require_root() { :; }
+resolve_version() { echo "not stubbed: resolve_version" >&2; exit 97; }
+main --version v99.0.0
+`)
+	assertDecision(t, r, 1, "Recovery Mode")
+}
+
 func TestExplicitReleaseUsesItsInstallerBeforeChangingTheNode(t *testing.T) {
 	source, err := os.ReadFile(installScript(t))
 	if err != nil {

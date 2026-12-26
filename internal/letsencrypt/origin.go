@@ -16,6 +16,7 @@ import (
 	"golang.org/x/crypto/acme/autocert"
 
 	"github.com/pantalan/pantalan/internal/domain"
+	"github.com/pantalan/pantalan/internal/installationstate"
 )
 
 // Cloudflare Origin CA Certificates are signed through Pantalan (ADR
@@ -46,7 +47,12 @@ func (a *Authorities) Request(ctx context.Context, hostname string, authority do
 	if err != nil {
 		return nil, err
 	}
-	if err := a.origin.Put(ctx, hostname+requestSuffix, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: der})); err != nil {
+	release, err := installationstate.Lock(ctx, a.dataDir)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	if err := a.origin.Put(context.WithoutCancel(ctx), hostname+requestSuffix, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: der})); err != nil {
 		return nil, err
 	}
 	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: csr}), nil
@@ -59,6 +65,12 @@ func (a *Authorities) Install(ctx context.Context, hostname string, authority do
 	if authority != domain.AuthorityCloudflareOriginCA {
 		return time.Time{}, fmt.Errorf("%s installs its own Certificates", authority)
 	}
+	release, err := installationstate.Lock(ctx, a.dataDir)
+	if err != nil {
+		return time.Time{}, err
+	}
+	defer release()
+	ctx = context.WithoutCancel(ctx)
 	keyPEM, err := a.origin.Get(ctx, hostname+requestSuffix)
 	if err != nil {
 		return time.Time{}, fmt.Errorf("the key of %s's Certificate request: %w", hostname, err)
@@ -86,6 +98,12 @@ func (a *Authorities) Discard(ctx context.Context, hostname string, authority do
 	if authority != domain.AuthorityCloudflareOriginCA {
 		return "", fmt.Errorf("%s keeps its own Certificates", authority)
 	}
+	release, err := installationstate.Lock(ctx, a.dataDir)
+	if err != nil {
+		return "", err
+	}
+	defer release()
+	ctx = context.WithoutCancel(ctx)
 	serial := ""
 	if data, err := a.origin.Get(ctx, hostname); err == nil {
 		if leaf, ok := leafOf(data); ok {

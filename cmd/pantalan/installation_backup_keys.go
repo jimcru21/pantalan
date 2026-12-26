@@ -7,7 +7,6 @@ import (
 
 	"github.com/pantalan/pantalan/internal/config"
 	"github.com/pantalan/pantalan/internal/service"
-	"github.com/pantalan/pantalan/internal/store/sqlite"
 )
 
 func installationBackupKeysCmd(ctx context.Context, inv invocation) int {
@@ -27,7 +26,7 @@ func installationBackupKeysCmd(ctx context.Context, inv invocation) int {
 }
 
 func runInstallationBackupKeys(ctx context.Context, inv invocation) error {
-	store, err := sqlite.Open(ctx, config.DataDir(inv.getenv))
+	store, err := openNormalStore(ctx, config.DataDir(inv.getenv))
 	if err != nil {
 		return err
 	}

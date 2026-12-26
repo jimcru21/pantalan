@@ -61,6 +61,13 @@ func (Hasher) NeedsRehash(phc string) bool {
 		len(h.salt) != SaltLen || len(h.key) != KeyLen
 }
 
+// ValidHash checks whether a stored Admin hash can be read without hashing
+// a password or disclosing the stored value to a caller.
+func ValidHash(phc string) bool {
+	h, err := parse(phc)
+	return err == nil && len(h.salt) > 0
+}
+
 // hash is a parsed PHC string.
 type hash struct {
 	memory     uint32
