@@ -9,6 +9,20 @@ import (
 	"github.com/pantalan/pantalan/internal/domain"
 )
 
+// AfterActivation serializes explicit trust repairs with DNS changes and completion.
+func (r *RecoveryMode) AfterActivation(ctx context.Context, change func() error) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	state, err := r.store.RecoveryState(ctx)
+	if err != nil {
+		return err
+	}
+	if !state.Activated || state.Complete {
+		return recoveryBlocked("repair credentials after activation and before completing recovery")
+	}
+	return change()
+}
+
 // startRecoveryDatabase deliberately doesn't use relaunch: the latter may
 // replace a labelled container and wipe the volume of a failed first start.
 func (s *DatabaseService) startRecoveryDatabase(ctx context.Context, db domain.Database) error {
@@ -95,16 +109,7 @@ func (s *Serving) setRecoveryRoutes(ctx context.Context, node string, version ui
 		return nil
 	}
 	table := s.table(ctx, node)
-	var policies map[string]domain.AppBanPolicy
-	now := time.Now()
-	for _, d := range table {
-		if d.Upstream != "" && d.IPBanRevision.Enabled() {
-			if policies == nil {
-				policies = make(map[string]domain.AppBanPolicy)
-			}
-			policies[d.AppID] = s.banPolicy(s.apps[d.AppID], now)
-		}
-	}
+	policies := s.routeBanPolicies(table, time.Now())
 	if len(policies) != 0 {
 		return s.syncAppBans(ctx, n, node, AppBanSync{Policies: policies, Domains: &table})
 	}

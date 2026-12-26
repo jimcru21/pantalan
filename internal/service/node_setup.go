@@ -114,7 +114,8 @@ func (s *NodeSetupService) key(ctx context.Context) ([]byte, error) {
 	s.keyMu.Lock()
 	defer s.keyMu.Unlock()
 	key, err := s.deps.Repo.SSHKey(ctx)
-	if !errors.Is(err, domain.ErrNotFound) {
+	// Recovery may use restored credentials, never provision an unrelated key.
+	if !errors.Is(err, domain.ErrNotFound) || s.deps.Nodes.recoveryLink {
 		return key, err
 	}
 	if key, err = s.deps.SSH.NewKey(); err != nil {
@@ -130,6 +131,9 @@ func (s *NodeSetupService) key(ctx context.Context) ([]byte, error) {
 // the ones the Admin saved, by name.
 func (s *NodeSetupService) SSHKeys(ctx context.Context) ([]domain.SSHKey, error) {
 	public, err := s.PublicKey(ctx)
+	if errors.Is(err, domain.ErrNotFound) {
+		return s.deps.Repo.SavedSSHKeys(ctx)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -195,7 +199,7 @@ func (r *NodeRequest) check() error {
 		return domain.InvalidField("ssh_user", "give the user to sign in as")
 	}
 	host, port, err := net.SplitHostPort(r.AgentAddress)
-	if p, perr := strconv.Atoi(port); err != nil || host == "" || perr != nil || p < 1 || p > 65535 {
+	if p, perr := strconv.Atoi(port); err != nil || host == "" || strings.ContainsAny(host, " \t\r\n\x00") || perr != nil || p < 1 || p > 65535 {
 		return domain.InvalidField("agent_address", "give the host and port the Node agent connects to, such as 203.0.113.7:8443")
 	}
 	return nil
@@ -466,8 +470,7 @@ func (r *setupRun) run(ctx context.Context) error {
 					r.oldConf = old.Bytes()
 				}
 			}
-			r.added = append(r.added, agentConfig)
-			return r.writeConf(ctx, fmt.Appendf(nil, "server=%s\nsecret=%s\ndashboard-key=%s\nrole=%s\n", r.req.AgentAddress, r.secret, r.s.deps.DashboardKey(), r.node.Role))
+			return r.writeAgentConfig(ctx)
 		}},
 		{"Installing and starting the Node agent", func(ctx context.Context) error {
 			r.added = append(r.added, agentUnit)
@@ -637,6 +640,11 @@ func (r *setupRun) remote(ctx context.Context, cmd string, stdin io.Reader) erro
 		return errors.New(strings.TrimPrefix(last, "pantalan-install: "))
 	}
 	return err
+}
+
+func (r *setupRun) writeAgentConfig(ctx context.Context) error {
+	r.added = append(r.added, agentConfig)
+	return r.writeConf(ctx, fmt.Appendf(nil, "server=%s\nsecret=%s\ndashboard-key=%s\nrole=%s\n", r.req.AgentAddress, r.secret, r.s.deps.DashboardKey(), r.node.Role))
 }
 
 // writeConf writes the Node agent's settings, readable by root only.

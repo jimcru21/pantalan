@@ -301,10 +301,25 @@ keep credentials, cookies, keys or copies of the encrypted artifact in the
 report. Offline verification and API or browser tests with fakes are not
 substitutes for the drill.
 
+After proving reconnection with the original trust, the drill simulates
+a lost agent secret during partial completion. It re-enrolls the surviving
+Node over SSH with an independently checked host key, then checks the
+running Redis container and its newer data again.
+
+`TestCleanNodeRecoveryDrill` checks two separate Deployments on the
+replacement. The first runs after activation while still in Recovery Mode.
+After full completion and a restart confirm that Recovery Mode has ended,
+the drill commits and deploys a new revision. It checks for a different
+Deployment ID and verifies the new HTTP response before and after another
+service restart.
+
 See the [operator runbook](administration.md#installation-backup-keys) for
 disaster recovery and planned migration.
 
-#### Acceptance record for #628
+#### Historical acceptance record for #628
+
+This run predates the separate post-recovery Deployment check. It verified
+that the Deployment made during recovery survived the return to normal mode.
 
 Both named tests passed on Linux amd64 with Debian 12 systemd Nodes,
 Docker 29.10, Garage 2.6.0, Go 1.26.11, Node 24.22.2 and Chromium

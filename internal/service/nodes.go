@@ -129,7 +129,7 @@ func (s *NodeService) Authenticate(ctx context.Context, secret string) (domain.N
 	id := ""
 	for nodeID, p := range s.pending {
 		if subtle.ConstantTimeCompare([]byte(p.sha256), []byte(sum)) == 1 {
-			p.proved, id = true, nodeID
+			id = nodeID
 		}
 	}
 	s.mu.Unlock()
@@ -143,10 +143,13 @@ func (s *NodeService) Authenticate(ctx context.Context, secret string) (domain.N
 // Its Node agent may prove itself with it, as with the old one, until
 // the setup ends: setUp keeps it, dropNewSecret forgets it.
 func (s *NodeService) newSecret(id string) string {
-	secret := rand.Text()
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.recoveryLink && s.links[id] != nil {
+		return ""
+	}
+	secret := rand.Text()
 	s.pending[id] = &pendingSecret{sha256: secretSHA256(secret)}
-	s.mu.Unlock()
 	return secret
 }
 
@@ -232,14 +235,30 @@ func (s *NodeService) PreserveRecoveryLinks() {
 // reporting hostname and version, until link is done. A link it had
 // before is closed. One of another version than Pantalan's is sent
 // Pantalan's binary to replace itself with.
-func (s *NodeService) Connect(ctx context.Context, id, hostname, version string, link NodeLink) error {
+func (s *NodeService) Connect(ctx context.Context, id, secret, hostname, version string, link NodeLink) error {
 	if !s.recoveryLink {
 		if err := s.nodes.SetNodeHostname(ctx, id, hostname); err != nil {
 			return err
 		}
 	}
-	linked, unlinked := context.WithCancel(context.Background())
 	s.mu.Lock()
+	// Authentication precedes the HTTP upgrade. Don't let a stale handshake
+	// replace a re-enrolled link, or count a non-link request as proof.
+	if p := s.pending[id]; p != nil {
+		proved := subtle.ConstantTimeCompare([]byte(p.sha256), []byte(secretSHA256(secret))) == 1
+		if s.recoveryLink && !proved {
+			s.mu.Unlock()
+			return domain.ErrNotFound
+		}
+		p.proved = proved
+	} else if s.recoveryLink {
+		n, err := s.nodes.NodeBySecret(ctx, secretSHA256(secret))
+		if err != nil || n.ID != id {
+			s.mu.Unlock()
+			return domain.ErrNotFound
+		}
+	}
+	linked, unlinked := context.WithCancel(context.Background())
 	old := s.links[id]
 	s.links[id] = link
 	if !s.recoveryLink {

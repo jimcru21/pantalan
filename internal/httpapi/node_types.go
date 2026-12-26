@@ -105,6 +105,14 @@ type AddNode struct {
 	SSHKeyID string `json:"ssh_key_id,omitempty"`
 }
 
+// ReenrollNodeRequest repairs trust at the registered SSH endpoint only.
+type ReenrollNodeRequest struct {
+	AgentAddress string `json:"agent_address"`
+	HostKey      string `json:"host_key"`
+	SSHKeyID     string `json:"ssh_key_id,omitempty"`
+	PrivateKey   string `json:"private_key,omitempty"`
+}
+
 // NodeSettings is PUT /api/v1/nodes/{id}: the Node's new Node name,
 // unique among Nodes without regard to case and not empty, with its
 // leading and trailing spaces trimmed. It answers 200 with the Node.

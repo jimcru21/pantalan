@@ -73,7 +73,11 @@ it("creates local and S3 copies, exposes only the encrypted local download, and 
     .filter((entry) => !entry.offPage)
     .map((entry) => entry.label);
   expect(labels).toEqual(
-    expect.arrayContaining(["Daily S3 backup", "Create local copy", "Upload to S3"]),
+    expect.arrayContaining([
+      "Daily Installation Backup to S3",
+      "Create local copy",
+      "Upload to S3",
+    ]),
   );
   expect((await agent.act({ steps: [{ ref: "Create local copy", action: "press" }] })).ok).toBe(
     true,
@@ -153,7 +157,7 @@ it("uses the keyboard to enable the schedule, then lets the Admin disable it whi
     },
   });
   const panel = await installationPanel();
-  const control = await panel.findByRole("switch", { name: "Daily S3 backup" });
+  const control = await panel.findByRole("switch", { name: "Daily Installation Backup to S3" });
   expect(control).not.toBeChecked();
   expect(control).toHaveAccessibleDescription(/02:00 UTC/);
   control.focus();
@@ -191,7 +195,7 @@ it("refreshes schedule readiness immediately after Recovery Kit confirmation", a
     },
   });
   const panel = await installationPanel();
-  const control = await panel.findByRole("switch", { name: "Daily S3 backup" });
+  const control = await panel.findByRole("switch", { name: "Daily Installation Backup to S3" });
   expect(control).toBeDisabled();
   await user.click(
     await screen.findByRole("button", { name: "I’ve stored the kit and key offline" }),

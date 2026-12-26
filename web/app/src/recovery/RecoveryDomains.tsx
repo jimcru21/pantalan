@@ -18,6 +18,13 @@ import { ReadError } from "@/components/read-error";
 import { Button } from "@/components/ui/button";
 import { NodeName, Row, Rows, appAcknowledged, appVerified } from "@/recovery/RecoveryInventory";
 import { RecoveryActions } from "@/recovery/RecoveryActions";
+import {
+  certificateResolution,
+  dnsResolution,
+  domainResolution,
+  nodeResolution,
+  routesResolution,
+} from "@/recovery/resolutions";
 import { formatUTCDateTime } from "@/lib/format";
 
 export function RecoveryDomains({
@@ -65,8 +72,8 @@ function DomainRow({
 }) {
   const id = domain.hostname;
   const [review, setReview] = useState(false);
-  const approvedDNS = state.resolutions[`dns/${id}`];
-  const approvedCertificate = state.resolutions[`certificate/${id}`];
+  const approvedDNS = dnsResolution(state, id);
+  const approvedCertificate = certificateResolution(state, id);
   const previouslyApproved = !!(approvedDNS || approvedCertificate);
   const query = useRecoveryDomain(id, review || previouslyApproved);
   const checking = (review || previouslyApproved) && query.isPending;
@@ -74,15 +81,15 @@ function DomainRow({
   const cert = query.data?.certificate;
   const acknowledged =
     appHeld ||
-    state.resolutions[`domain/${id}`] === RecoveryAcknowledged ||
-    state.resolutions[`node/${domain.node_id}`] === RecoveryAcknowledged;
+    domainResolution(state, id) === RecoveryAcknowledged ||
+    nodeResolution(state, domain.node_id) === RecoveryAcknowledged;
   const dnsReady =
     !!dns?.reconciled && dns.token === approvedDNS && dns.replacement_ip === state.public_ip;
   const wantsCert = domain.authority !== AuthorityNone;
   const certReady = !!cert?.held && !cert.expired && approvedCertificate === domain.node_id;
   const routesReady =
     domain.node_id === FirstNodeID ||
-    state.resolutions[`routes/${domain.node_id}`] === RecoveryRoutesReviewed;
+    routesResolution(state, domain.node_id) === RecoveryRoutesReviewed;
   const verified =
     appReady && routesReady && query.isSuccess && dnsReady && (!wantsCert || certReady);
   const gate = !state.public_ip

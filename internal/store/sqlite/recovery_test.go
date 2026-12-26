@@ -126,7 +126,8 @@ func TestBeginRecoveryInterruptsWorkWithoutDiscardingResources(t *testing.T) {
 		t.Error("Recovery changed an incomplete Setup's plan")
 	}
 
-	state := domain.RecoveryState{AccessReviewed: true, OriginalFenced: true, Activated: true, PublicIP: "192.0.2.1", Resolutions: map[string]string{"app:web": "approved"}}
+	state := domain.RecoveryState{AccessReviewed: true, OriginalFenced: true, Activated: true, PublicIP: "192.0.2.1"}
+	state.SetResolution(domain.RecoveryAppPrefix, "web", "approved")
 	must(s.SaveRecoveryState(ctx, state))
 	session("new")
 	must(s.SaveDeployment(ctx, domain.Deployment{ID: "fresh", AppID: "web", CreatedAt: at, Status: domain.DeploymentStarting}))

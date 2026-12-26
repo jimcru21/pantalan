@@ -31,20 +31,34 @@ import {
   type RecoveryInspection,
   type RecoveryObservedContainer,
 } from "@/api/generated/service";
-import { idle, pillClass } from "@/components/status-pill";
+import { Spinner } from "@/components/spinner";
+import { idle, pillClass, spinning } from "@/components/status-pill";
 import { RecoveryActions } from "@/recovery/RecoveryActions";
+import { ReenrollNode } from "@/recovery/ReenrollNode";
+import {
+  appResolution,
+  databaseResolution,
+  nodeResolution,
+  routesResolution,
+} from "@/recovery/resolutions";
 import { cn } from "@/lib/utils";
 
 const reviewStatus = {
   verified: ["Verified", "text-ok"],
   required: ["Action required", "text-warn"],
   acknowledged: ["Acknowledged · still blocked", idle],
-  checking: ["Checking live status…", idle],
+  checking: ["Checking live status…", "text-progress"],
 };
 
 function RecoveryStatus({ state }: { state: keyof typeof reviewStatus }) {
   const [label, tone] = reviewStatus[state];
-  return <span className={cn(pillClass, "whitespace-normal", tone)}>{label}</span>;
+  const checking = state === "checking";
+  return (
+    <span className={cn(pillClass, "whitespace-normal", tone, checking && spinning)}>
+      {checking && <Spinner className="size-3" />}
+      {label}
+    </span>
+  );
 }
 
 export function Rows({ children }: { children: ReactNode }) {
@@ -107,13 +121,13 @@ export function RecoveryNodes({
         const orphans = inventory.orphans.filter((o) => o.node_id === id);
         const volumes = inventory.orphan_volumes.filter((v) => v.node_id === id);
         const unresolved = !connected || !!(orphans.length || volumes.length);
-        const acknowledged = state.resolutions[`node/${id}`] === RecoveryAcknowledged;
+        const acknowledged = nodeResolution(state, id) === RecoveryAcknowledged;
         const canPublish =
           id !== FirstNodeID &&
           node.role === NodeRoleApp &&
           !unresolved &&
           state.activated &&
-          state.resolutions[`routes/${id}`] !== RecoveryRoutesReviewed;
+          routesResolution(state, id) !== RecoveryRoutesReviewed;
         return (
           <Row
             key={id}
@@ -144,6 +158,9 @@ export function RecoveryNodes({
                 Inspect these on the Node before continuing. Pantalan does not take them over or
                 remove them.
               </p>
+            )}
+            {id !== FirstNodeID && node.status === RecoveryUnreachable && (
+              <ReenrollNode node={node} disabled={disabled || !state.activated} />
             )}
             <RecoveryActions
               disabled={disabled}
@@ -191,15 +208,15 @@ export function RecoveryNodes({
 export function appVerified(a: RecoveryAppInspection, state: RecoveryState) {
   return (
     appCanAdopt(a) &&
-    state.resolutions[`app/${a.app_id}`] === RecoveryAdoptedPrefix + a.saved_container_id
+    appResolution(state, a.app_id) === RecoveryAdoptedPrefix + a.saved_container_id
   );
 }
 
 export function appAcknowledged(app: RecoveryAppInspection, state: RecoveryState) {
   return (
-    state.resolutions[`app/${app.app_id}`] === RecoveryAcknowledged ||
-    state.resolutions[`node/${app.node_id}`] === RecoveryAcknowledged ||
-    (!!app.saved_node_id && state.resolutions[`node/${app.saved_node_id}`] === RecoveryAcknowledged)
+    appResolution(state, app.app_id) === RecoveryAcknowledged ||
+    nodeResolution(state, app.node_id) === RecoveryAcknowledged ||
+    (!!app.saved_node_id && nodeResolution(state, app.saved_node_id) === RecoveryAcknowledged)
   );
 }
 
@@ -223,7 +240,7 @@ export function AppRecovery({
   disabled: boolean;
 }) {
   const id = app.app_id;
-  const resolution = state.resolutions[`app/${id}`];
+  const resolution = appResolution(state, id);
   const verified = appVerified(app, state);
   const acknowledged = appAcknowledged(app, state);
   const absent =
@@ -254,7 +271,8 @@ export function AppRecovery({
       </p>
       {app.saved_deployment_id && (
         <p className="m-0 text-meta text-muted-foreground">
-          Backup recorded Deployment <code className="font-mono">{app.saved_deployment_id}</code> on{" "}
+          The Installation Backup recorded Deployment{" "}
+          <code className="font-mono">{app.saved_deployment_id}</code> on{" "}
           <NodeName id={app.saved_node_id ?? app.node_id} />
           {app.saved_container_id && (
             <>
@@ -384,11 +402,11 @@ export function DatabaseRecovery({
     db.status === RecoveryUnverified &&
     container?.state === RecoveryContainerRunning &&
     (!db.volume_name || db.volume_present);
-  const verified =
-    canAdopt && state.resolutions[`database/${id}`] === RecoveryAdoptedPrefix + container.id;
+  const resolution = databaseResolution(state, id);
+  const verified = canAdopt && resolution === RecoveryAdoptedPrefix + container.id;
   const acknowledged =
-    state.resolutions[`database/${id}`] === RecoveryAcknowledged ||
-    state.resolutions[`node/${db.node_id}`] === RecoveryAcknowledged;
+    resolution === RecoveryAcknowledged ||
+    nodeResolution(state, db.node_id) === RecoveryAcknowledged;
   const canStart = db.status === RecoveryMissing && !db.observed.length;
   const empty = !!db.volume_name && !db.volume_present;
   const label = empty

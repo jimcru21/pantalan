@@ -45,7 +45,8 @@ func TestCleanNodeRecoveryDrill(t *testing.T) {
 	}
 	survivor := substrate.Boot(t, d, DockerOK)
 	trustPantalan(t, survivor, "root", source.publicKey(t), false)
-	if _, done := source.addNode(t, survivor, "app", "root", ""); done != "ready" {
+	setupLog, done := source.addNode(t, survivor, "app", "root", "")
+	if done != "ready" {
 		t.Fatalf("added App Node setup = %q", done)
 	}
 	nodes := source.addedNodes(t)
@@ -238,11 +239,41 @@ func TestCleanNodeRecoveryDrill(t *testing.T) {
 	}
 	browser("partial")
 	sh(t, dest, "systemctl restart pantalan.service")
-	if s := replacement.checklist(t).State; !s.Activated || !s.PartiallyComplete || s.Complete || s.Resolutions["database/"+cache] != "acknowledged" {
+	if s := replacement.checklist(t).State; !s.Activated || !s.PartiallyComplete || s.Complete || s.Resolution(domain.RecoveryDatabasePrefix, cache) != service.RecoveryAcknowledged {
 		t.Fatalf("partial activation did not persist across restart: %+v", s)
 	}
 	replacement.request(t, "POST", "/api/v1/databases/"+cache+"/start", nil, nil, 409)
 	assertRecoveryHTTP(t, dest, "drill response from a new Deployment")
+	// Prove the separate repair path too, after verifying normal reconnection
+	// with the original identity. Get the host pin from the survivor's console.
+	sh(t, survivor, `systemctl stop pantalan-agent.service
+		sed -i 's/^secret=.*/secret=lost/' /etc/pantalan/agent.conf`)
+	awaitRecovery(t, "survivor disconnected for trust repair", func() bool {
+		return slices.ContainsFunc(replacement.checklist(t).Inventory.Nodes, func(n service.RecoveryNodeInspection) bool {
+			return n.NodeID == nodeID && n.Status == service.RecoveryUnreachable
+		})
+	})
+	pins := sh(t, survivor, `for key in /etc/ssh/ssh_host_*_key.pub; do ssh-keygen -lf "$key" | cut -d' ' -f2; done`)
+	var hostKey string
+	for _, pin := range strings.Fields(pins) {
+		if strings.Contains(setupLog, "fingerprint is "+pin+".") {
+			hostKey = pin
+			break
+		}
+	}
+	if hostKey == "" {
+		t.Fatal("survivor SSH identity no longer matches setup")
+	}
+	repair := replacement
+	repair.client = pinned(tlsFP)
+	repair.client.Timeout = 2 * time.Minute
+	repair.request(t, "POST", "/api/v1/recovery/nodes/"+nodeID+"/reenroll", httpapi.ReenrollNodeRequest{
+		AgentAddress: replacement.addr, HostKey: hostKey,
+	}, nil, http.StatusNoContent)
+	if dockerState() != before || redis("GET revision") != "after-capture" || sh(t, survivor, "sed '/^server=/d' "+agentConfig+" | sha256sum") == agentTrust {
+		t.Fatal("re-enrollment did not rotate trust while preserving the newer workload")
+	}
+	t.Log("re-enrolled disconnected survivor with verified SSH host key; running Redis and newer data unchanged")
 	browser("complete")
 	if !replacement.checklist(t).State.Complete {
 		t.Fatal("Dashboard did not save full recovery completion")
@@ -257,6 +288,24 @@ func TestCleanNodeRecoveryDrill(t *testing.T) {
 	if latest.Status != "live" || dockerState() != before || redis("GET revision") != "after-capture" {
 		t.Fatal("normal restart lost the recovered Deployment or changed the surviving workload")
 	}
+	const normalResponse = "drill response after Recovery Mode"
+	sh(t, dest, `runuser -u pantalan -- sh -ec '
+		cd /var/lib/pantalan/drill-app
+		sed -i "s/drill response from a new Deployment/`+normalResponse+`/" Dockerfile
+		git -c user.name=drill -c user.email=drill@example.test commit -qm post-recovery -- Dockerfile'`)
+	normalDeployment := replacement.deploy(t, appPath)
+	if normalDeployment == newDeployment {
+		t.Fatal("normal deployment reused the recovery Deployment ID")
+	}
+	assertRecoveryHTTP(t, dest, normalResponse)
+	sh(t, dest, "systemctl restart pantalan.service")
+	var persisted deployment
+	mustJSON(t, replacement.request(t, "GET", appPath+"/deployments/"+normalDeployment, nil, nil, 200), &persisted)
+	if replacement.recovery(t).RecoveryMode || persisted.Status != "live" {
+		t.Fatal("restart did not preserve normal mode and the post-recovery Deployment")
+	}
+	assertRecoveryHTTP(t, dest, normalResponse)
+	t.Log("a new revision deployed after exit from Recovery Mode and served its distinct HTTP response before and after restart")
 	if s3Requests.Load() != afterRead {
 		t.Fatal("recovery unexpectedly contacted the S3 provider")
 	}

@@ -108,6 +108,7 @@ func NewHandler(deps Deps) http.Handler {
 	api.HandleFunc("GET /api/v1/recovery", h.recoveryChecklist)
 	api.HandleFunc("GET /api/v1/recovery/domains/{hostname}", h.reviewRecoveryDomain)
 	api.HandleFunc("POST /api/v1/recovery/actions", h.recoveryAction)
+	api.HandleFunc("POST /api/v1/recovery/nodes/{id}/reenroll", h.reenrollNode)
 	api.HandleFunc("GET /api/v1/bans", h.listBans)
 	api.HandleFunc("GET /api/v1/nodes/{id}/bans", h.nodeBans)
 	api.HandleFunc("DELETE /api/v1/bans/ssh/{ip}", h.liftSharedSSHBan)

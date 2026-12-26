@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router";
 import type { RecoveryState } from "@/api/generated/domain";
@@ -10,9 +10,9 @@ import {
   RecoveryReviewAccess,
 } from "@/api/generated/service";
 import { refreshRecovery, useRecovery, useRecoveryDecision } from "@/api/recovery";
-import { Field, FormAlert, inputClass } from "@/components/form";
+import { errorsFor, Field, focusFieldOf, FormAlert, inputClass } from "@/components/form";
 import { Panel } from "@/components/panel";
-import { explain, ReadError } from "@/components/read-error";
+import { ReadError } from "@/components/read-error";
 import { Loading } from "@/components/spinner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@ui-sdk/react/input";
@@ -55,8 +55,8 @@ export function RecoveryPage() {
         <>
           <p className={guidance}>
             Review what is actually running before bringing this installation back into service.
-            Restored records describe the backup, not current availability. Pantalan does not
-            relocate workloads or restore Volume files or Database contents.
+            Restored records describe the Installation Backup, not current availability. Pantalan
+            does not relocate workloads or restore Volume files or Database contents.
           </p>
           <Panel title="Identity and access">
             <div className={body}>
@@ -124,9 +124,9 @@ export function RecoveryPage() {
                 that Node and refresh this inspection.
               </p>
               <p className={guidance}>
-                If the agent identity no longer matches, the Node needs re-enrollment; leave it
-                blocked rather than clearing its registration or moving its workloads. An
-                unavailable Node is not evidence that its workloads or data are missing.
+                If the agent identity no longer matches, verify the surviving Node independently and
+                re-enroll it after activation. Keep unverified Nodes blocked. An unavailable Node is
+                not evidence that its workloads or data are missing.
               </p>
             </div>
             <RecoveryNodes inventory={inventory} state={state} disabled={disabled} />
@@ -167,11 +167,12 @@ export function RecoveryPage() {
               </p>
               <p className={guidance}>
                 Review restored <Link to="/github-connections">GitHub connections</Link>, the{" "}
-                <Link to="/dns">Cloudflare Connection</Link>, and the{" "}
+                <Link to="/settings#cloudflare">Cloudflare Connection</Link>, and the{" "}
                 <Link to="/settings#backup-destination">S3 Backup destination</Link>. Restored
                 credentials are not proof that the providers still accept them. Verify and revoke or
-                update credentials at the provider as needed; ordinary Dashboard changes remain
-                restricted in Recovery Mode.
+                update credentials at the provider as needed. After activation, use Replace token on
+                the existing Cloudflare Connection if needed, then review DNS here. Replacing the
+                token does not change DNS records in Recovery Mode.
               </p>
               <p className={guidance}>
                 Certificate keys stay on their owning Nodes. Review each Domain below to verify its
@@ -264,6 +265,9 @@ export function RecoveryPage() {
 function PublicIP({ state, disabled }: { state: RecoveryState; disabled: boolean }) {
   const [ip, setIP] = useState(state.public_ip);
   const change = useRecoveryDecision();
+  const form = useRef<HTMLFormElement>(null);
+  const { byField, other } = errorsFor(change.error, ["public_ip"]);
+  useEffect(() => focusFieldOf(form.current, change.error), [change.error]);
   return (
     <>
       <p className="m-0" role="status">
@@ -277,6 +281,7 @@ function PublicIP({ state, disabled }: { state: RecoveryState; disabled: boolean
       </p>
       {!state.complete && (
         <form
+          ref={form}
           className="grid max-w-md gap-2"
           onSubmit={(event) => {
             event.preventDefault();
@@ -284,21 +289,24 @@ function PublicIP({ state, disabled }: { state: RecoveryState; disabled: boolean
               change.mutate({ action: RecoveryConfirmPublicIP, public_ip: ip.trim() });
           }}
         >
-          <Field label="Replacement Public IPv4">
+          {other && <FormAlert>{other}</FormAlert>}
+          <Field label="Replacement Public IPv4" error={byField.public_ip}>
             {(control) => (
               <Input
                 {...control}
                 name="public_ip"
                 className={inputClass}
                 value={ip}
-                onValueChange={setIP}
+                onValueChange={(value) => {
+                  if (change.error) change.reset();
+                  setIP(value);
+                }}
                 required
                 autoComplete="off"
                 disabled={disabled || change.isPending}
               />
             )}
           </Field>
-          {change.error && <FormAlert>{explain(change.error)}</FormAlert>}
           <div>
             <Button
               type="submit"

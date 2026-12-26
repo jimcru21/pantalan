@@ -951,19 +951,30 @@ or prove that any workload data is recoverable.
    inspection. A lost or mismatched Node secret or an intentionally
    rotated Dashboard key requires re-enrollment, not a bypass of the
    pin. Leave any unverified Node blocked and keep its registration and
-   workloads in place. Normal [Set up again](#setting-a-node-up-again)
-   uses SSH and issues a new secret; ordinary Node setup writes are
-   blocked during Recovery Mode. Do not remove a Node or relocate its
-   workloads to get past the checklist.
+   workloads in place. After activation, use **Re-enroll** on the
+   disconnected Node in the recovery checklist. Verify the SSH host key
+   fingerprint independently at the surviving Node's console (for example,
+   `ssh-keygen -lf /etc/ssh/ssh_host_ecdsa_key.pub` for ECDSA). Use the
+   negotiated host key, not the public key used to sign in.
+   Supply that fingerprint, SSH credentials for the registered host and
+   the replacement Dashboard's reachable `host:port`. This replaces agent
+   trust and restarts the agent without reinstalling workloads. Restarting
+   the agent interrupts proxy traffic until you review and publish routes.
+   Refresh inspection and review the reconnected Node before adopting
+   anything. Ordinary [Set up again](#setting-a-node-up-again) remains
+   blocked. Do not remove a Node or relocate workloads to bypass review.
 4. **Review connections at their providers.** Restored GitHub,
    Cloudflare and S3 credentials can be reused only if still trusted,
    authorized and valid at the provider. Revoke exposed access at the
    provider and replace it with current least-privilege access; review
    scopes, allowed IPs, endpoints and the Notification Webhook's
    receiver. Do not re-enable a revoked grant to satisfy the checklist.
-   Recovery Mode blocks ordinary connection edits. Keep any affected
-   resource held until it is safe to use, and update connection settings
-   when normal operation resumes. A GitHub Connection does not move its
+   After activation, use **Settings → Cloudflare Connection → Replace token**
+   to check and save a replacement for a restored Connection. Check the
+   account, Zones and permissions before saving. This does not update DNS
+   or SSL settings. Return to the checklist and review each Domain again.
+   Other connection edits remain blocked until normal operation resumes.
+   Keep affected resources held until safe to use. A GitHub Connection does not move its
    webhook URL for you: check whether its Dashboard Domain or IP,
    port, and TLS trust still work. If the URL changes, use **Send pushes
    here** after normal operation resumes; update hand-added hooks at
@@ -1084,7 +1095,7 @@ apply as in the Dashboard.
 ### Schedule off-Node protection
 
 Confirm safekeeping for the current kit and configure the **Backup
-destination**, then enable **Daily S3 backup** in **Installation Backups**.
+destination**, then enable **Daily Installation Backup to S3** in **Installation Backups**.
 Local copies are manual only. The S3 schedule is independent of Database
 Backup schedules. An attempt is due at 02:00 UTC; at startup or after
 enabling the schedule, Pantalan catches up the latest due daily slot.

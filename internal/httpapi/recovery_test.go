@@ -189,7 +189,7 @@ func TestRecoveryModeProtectsSurvivorsAndReleasesOnlyResolvedApps(t *testing.T) 
 	assertProxy("exact.example.test", http.StatusOK)
 	assertProxy("missing.example.test", http.StatusOK)
 	assertProxy("newer.example.test", http.StatusNotFound)
-	if got := s.recoveryChecklist(); !got.State.Activated || got.State.Complete || got.State.Resolutions["node/"+unreachable] != "acknowledged" {
+	if got := s.recoveryChecklist(); !got.State.Activated || got.State.Complete || got.State.Resolution(domain.RecoveryNodePrefix, unreachable) != service.RecoveryAcknowledged {
 		t.Fatalf("partial activation lost: %+v", got.State)
 	}
 	if got := s.get("/api/v1/recovery", withSession(newSession)); got.status != http.StatusOK {
@@ -322,6 +322,53 @@ func TestRecoveryModeDoesNotExposeOriginCAWithoutApprovedCertificate(t *testing.
 	s.proxy.ServeHTTP(got, httptest.NewRequest(http.MethodGet, "http://"+host+"/", nil))
 	if got.Code != http.StatusNotFound {
 		t.Fatalf("unapproved Origin CA route = %d %q", got.Code, got.Body.String())
+	}
+}
+
+func TestRecoveryModeRepairsOnlyAnExistingCloudflareConnection(t *testing.T) {
+	s := newSeam(t)
+	s.cloudflareToken("replacement")
+	app := s.createPrivateApp("managed")
+	if err := s.store.AddDomain(t.Context(), app, domain.Domain{Hostname: "app.example.com", Enabled: true, CertificateAuthority: domain.AuthorityNone}); err != nil {
+		t.Fatal(err)
+	}
+	s.publicIP.set("192.0.2.47")
+	s.enterRecovery("cloudflare-fixture")
+	check := func() response {
+		return s.do(http.MethodPost, "/api/v1/cloudflare-connection/check", `{"token":"replacement"}`, withToken(adminToken))
+	}
+	if err := s.store.SaveCloudflareConnection(t.Context(), domain.CloudflareConnection{Token: "revoked", Zones: aliceZones}); err != nil {
+		t.Fatal(err)
+	}
+	if check().status != http.StatusConflict || s.saveCloudflareToken("replacement").status != http.StatusConflict {
+		t.Fatal("allowed provider access before activation")
+	}
+	s.recoveryAction(http.StatusNoContent, "review-access", "", "")
+	s.recoveryAction(http.StatusNoContent, "fence-original", "", "")
+	s.recoveryAction(http.StatusNoContent, "activate", "", "")
+	if check().status != http.StatusOK || s.saveCloudflareToken("invalid").status != http.StatusBadRequest {
+		t.Fatal("replacement bypassed token validation")
+	}
+	if c, err := s.store.CloudflareConnection(t.Context()); err != nil || c.Token != "revoked" {
+		t.Fatal("checking or refusing a token replaced the restored credential")
+	}
+	if got := s.saveCloudflareToken("replacement"); got.status != http.StatusOK || strings.Contains(got.body, "replacement") {
+		t.Fatal("failed to replace the token privately")
+	}
+	if c, err := s.store.CloudflareConnection(t.Context()); err != nil || c.Token != "replacement" {
+		t.Fatal("new credential not saved")
+	}
+	if len(s.cloudflare.recordsNow()) != 0 {
+		t.Fatal("replacing credentials published DNS without review")
+	}
+	if got := s.do(http.MethodDelete, "/api/v1/cloudflare-connection", "", withToken(adminToken)); got.status != http.StatusConflict {
+		t.Fatal("removal must remain blocked")
+	}
+	if err := s.store.DeleteCloudflareConnection(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if s.saveCloudflareToken("replacement").status != http.StatusConflict {
+		t.Fatal("allowed a new connection during recovery")
 	}
 }
 

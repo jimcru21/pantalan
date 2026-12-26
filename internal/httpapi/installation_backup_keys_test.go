@@ -35,6 +35,11 @@ func TestInstallationBackupRecoveryKitIsDeliveredOnce(t *testing.T) {
 	if strings.Contains(got.body, "fixture-secret-key") || strings.Contains(got.body, "fixture-access-key") || !strings.Contains(kit.Instructions, "shop-backups") {
 		t.Fatal("kit omitted the destination or disclosed credentials")
 	}
+	for _, step := range []string{"installation-backup verify", "install.sh --restore", "--recovery-kit", "--recovery-key", "Recovery Mode"} {
+		if !strings.Contains(kit.Instructions, step) {
+			t.Errorf("missing recovery step %q", step)
+		}
+	}
 	if retry := s.do(http.MethodPost, path, `{"previous_revision":""}`, withToken(adminToken)); retry.status != http.StatusConflict || strings.Contains(retry.body, kit.RecoveryKey) {
 		t.Fatal("retry replaced or redisclosed the kit")
 	}

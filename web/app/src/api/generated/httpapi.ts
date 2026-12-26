@@ -595,6 +595,15 @@ export interface AddNode {
   ssh_key_id?: string;
 }
 /**
+ * ReenrollNodeRequest repairs trust at the registered SSH endpoint only.
+ */
+export interface ReenrollNodeRequest {
+  agent_address: string;
+  host_key: string;
+  ssh_key_id?: string;
+  private_key?: string;
+}
+/**
  * NodeSettings is PUT /api/v1/nodes/{id}: the Node's new Node name,
  * unique among Nodes without regard to case and not empty, with its
  * leading and trailing spaces trimmed. It answers 200 with the Node.

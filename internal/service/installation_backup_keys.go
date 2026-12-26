@@ -106,7 +106,15 @@ func (s *InstallationBackupKeyService) storageInstructions(ctx context.Context) 
 
 const recoveryInstructions = `Keep this kit and the matching Recovery Key offline, separate from Pantalan and the backup destination. If you supplied a public recipient, keep the corresponding private key you already hold; Pantalan does not have it. Store destination access separately. Confirm safekeeping before scheduling Installation Backups.
 
-To recover, retrieve the encrypted copy and the kit for its recipient fingerprint. Use the same or a newer compatible Pantalan Release to run installation-backup verify with the artifact and this kit. Verify offline before restoring; verification is not a recovery drill. Never restore over a running installation. Fence the original Node before activating the replacement.
+Retrieve the encrypted copy (S3 prefix installation-backups/) and the kit for its recipient fingerprint. Keep the files private. Use the same or a newer compatible Pantalan Release. Verify offline before restoring; verification is not a recovery drill.
+  pantalan installation-backup verify node.pantalan-backup pantalan-recovery.txt
+
+Fence the original Node and keep it offline. On a clean supported Node with no Pantalan installation, download and verify install.sh from that Release, then run:
+  sudo sh install.sh --restore node.pantalan-backup --recovery-kit pantalan-recovery.txt
+
+For an external recipient, use recovery-kit.json instead of pantalan-recovery.txt and append age-key.txt to the verify command and --recovery-key age-key.txt to the installer command. Pass file paths, never secret values. Return the key to offline storage.
+
+Sign in directly to the replacement Dashboard with the restored Admin account. In Recovery Mode review access, fencing, Nodes, workload data, Public IP, DNS and Certificates before completing the checklist. Restore Volume files and Database contents separately. Restart pantalan.service after full completion and verify a new Deployment.
 
 After replacing a key, run installation-backup create to take a fresh Installation Backup. Older copies still require their old Recovery Keys. If both the installation and the matching Recovery Key are lost, the backup cannot be recovered. Pantalan cannot recover your key.`
 
