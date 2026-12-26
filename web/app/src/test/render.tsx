@@ -55,6 +55,7 @@ const liveSession: Api = {
   "GET /api/v1/notifications/unseen": () => json<UnseenNotifications>({ count: 0 }),
   "GET /api/v1/notifications": () => json<Notification[]>([]),
   "GET /api/v1/upgrade": () => json<Upgrade>(anUpgrade()),
+  "GET /api/v1/recovery": () => json({ recovery_mode: false }),
   "GET /api/v1/dashboard-domain": () =>
     json<DashboardDomain>({
       hostname: "",

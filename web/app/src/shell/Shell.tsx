@@ -28,6 +28,7 @@ import { useLiveNotifications } from "@/api/notifications";
 import { signOut as endSession, useSessionCheck } from "@/api/sessions";
 import { useUpgrade } from "@/api/upgrade";
 import { NotificationBell } from "@/notifications/NotificationBell";
+import { RecoveryBanner } from "@/shell/RecoveryBanner";
 import { Connection, ConnectionProvider } from "@/shell/Connection";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
@@ -273,6 +274,7 @@ export function Shell({
         >
           <NotificationBell />
         </header>
+        <RecoveryBanner />
         {pending && <pending.Pending mainId={mainId} title={pending.title} />}
         <div hidden={!!pending}>
           <Outlet />
