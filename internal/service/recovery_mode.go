@@ -217,6 +217,18 @@ func volumeConsent(a RecoveryAppInspection) string {
 	return strings.Join(ids, ",")
 }
 
+// CheckVolumeRestore gates explicit storage changes without approving a Deployment.
+func (r *RecoveryMode) CheckVolumeRestore(ctx context.Context) error {
+	s, err := r.store.RecoveryState(ctx)
+	if err != nil {
+		return err
+	}
+	if !s.Activated || s.Complete {
+		return recoveryBlocked("activate the installation before changing App Volume data")
+	}
+	return nil
+}
+
 // CheckDeployment is used both at admission and just before Docker receives a
 // start. A saved decision alone never permits creating newly missing storage.
 func (r *RecoveryMode) CheckDeployment(ctx context.Context, app domain.App) (replaceID string, err error) {

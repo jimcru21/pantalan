@@ -1529,6 +1529,39 @@ export interface VolumeBackupScheduleRequest {
 }
 
 //////////
+// source: volume_restore.go
+
+/**
+ * VolumeRestorePreviewRequest selects history or exact S3 coordinates, never both.
+ */
+export interface VolumeRestorePreviewRequest {
+  backup_id?: string;
+  object?: domain.BackupObject;
+  installation_id: string;
+  signing_fingerprint: string;
+  recovery_key: string;
+  read_credentials?: VolumeRestoreReadCredentials;
+  replacement_node_id?: string;
+  fenced_source_node_id?: string;
+}
+export interface VolumeRestoreReadCredentials {
+  access_key: string;
+  secret_key: string;
+  session_token?: string;
+}
+export interface VolumeRestoreConfirmation {
+  confirmation: string;
+  app_name: string;
+}
+export interface VolumeSetConfirmation {
+  confirm: boolean;
+}
+export interface VolumeRestoreStatus {
+  set: service.VolumeSetStatus;
+  retained_usage_unavailable?: boolean;
+}
+
+//////////
 // source: volumes.go
 
 /**

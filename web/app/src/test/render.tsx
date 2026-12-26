@@ -2,7 +2,7 @@ import { render } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient } from "@tanstack/react-query";
 import { App } from "@/App";
-import type { InstallationBackupStatus, Notification } from "@/api/generated/domain";
+import type { InstallationBackupStatus, Notification, VolumeBackup } from "@/api/generated/domain";
 import type {
   BackupDestinationSettings,
   CloudflareConnection,
@@ -26,7 +26,12 @@ import { aNode } from "./node-fixtures";
  */
 export function renderApp(path: string, { api = {} }: { api?: Api } = {}) {
   window.history.replaceState(null, "", path);
-  const calls = stubFetch(api, liveSession);
+  const emptyAppBackupHistory = Object.fromEntries(
+    Object.keys(api)
+      .filter((key) => /^GET \/api\/v1\/apps\/[^/]+$/.test(key))
+      .map((key) => [`${key}/volume-backups`, () => json<VolumeBackup[]>([])]),
+  );
+  const calls = stubFetch(api, { ...liveSession, ...emptyAppBackupHistory });
   const eventSources = stubEventSource();
   const user = userEvent.setup();
   let view = render(<App queryClient={testQueryClient()} />);

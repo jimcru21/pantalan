@@ -2,13 +2,16 @@ package httpapi_test
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/pantalan/pantalan/internal/domain"
+	"github.com/pantalan/pantalan/internal/httpapi"
 	"github.com/pantalan/pantalan/internal/service"
 )
 
@@ -66,23 +69,54 @@ func TestRecoveredAppServesOnlyAfterExplicitDeployment(t *testing.T) {
 			} else {
 				s.restart() // controller started with the added Node still disconnected
 			}
-			request := service.VolumeRestoreRequest{
-				Object:            domain.BackupObject{Endpoint: "https://s3.example.test", Bucket: "backups", Region: "region-1", Key: "no-history/newer"},
-				Trust:             domain.InstallationBackupTrust{InstallationID: "installation", SigningFingerprint: "fingerprint", RecoveryKey: "independent"},
-				ReadCredentials:   &service.VolumeRestoreCredentials{AccessKey: "test", SecretKey: "test"},
-				ReplacementNodeID: domain.FirstNodeID, FencedSourceNodeID: source,
+			restorePath := appPath + "/volume-restore"
+			post := func(suffix string, body any) response {
+				t.Helper()
+				raw, err := json.Marshal(body)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return s.do(http.MethodPost, restorePath+suffix, string(raw), withToken(adminToken))
 			}
-			p, err := s.volumeRestore.Prepare(ctx, app, request)
-			if err != nil {
-				t.Fatal(err)
+			object := domain.BackupObject{Endpoint: "https://s3.example.test", Bucket: "backups", Region: "region-1", Key: "no-history/newer"}
+			request := httpapi.VolumeRestorePreviewRequest{
+				Object: &object, InstallationID: "installation", SigningFingerprint: "fingerprint", RecoveryKey: "one-use-recovery-key",
+				ReadCredentials:   &httpapi.VolumeRestoreReadCredentials{AccessKey: "one-use-access", SecretKey: "one-use-secret", SessionToken: "one-use-session"},
+				ReplacementNodeID: domain.FirstNodeID,
 			}
-			defer p.Close()
-			if _, err := s.deployer.RestoreVolumes(ctx, p, p.Preview().Confirmation); err != nil {
-				t.Fatal(err)
+			if got := post("/preview", request); got.status != http.StatusBadRequest {
+				t.Fatalf("preview without source fencing = %+v", got)
+			}
+			request.FencedSourceNodeID = source
+			prepare := func() httpapi.VolumeRestoreConfirmation {
+				t.Helper()
+				got := post("/preview", request)
+				if got.status != http.StatusOK || strings.Contains(got.body, "one-use-") {
+					t.Fatalf("preview exposed secrets or failed: %+v", got)
+				}
+				p := decode[service.VolumeRestorePreview](t, got)
+				if p.SourceNodeID != source || p.Target.NodeID != domain.FirstNodeID || p.KeepsExistingData || !p.LeavesAppStopped {
+					t.Fatalf("replacement preview = %+v", p)
+				}
+				return httpapi.VolumeRestoreConfirmation{Confirmation: p.Confirmation, AppName: p.Target.AppName}
+			}
+			cancelled := prepare()
+			if got := post("/preview/cancel", cancelled); got.status != http.StatusNoContent {
+				t.Fatalf("cancel preview = %+v", got)
+			}
+			if got := post("", cancelled); got.status != http.StatusConflict {
+				t.Fatalf("cancelled preview could be confirmed: %+v", got)
+			}
+			confirmed := prepare()
+			if got := post("", httpapi.VolumeRestoreConfirmation{Confirmation: confirmed.Confirmation, AppName: "another app"}); got.status != http.StatusBadRequest {
+				t.Fatalf("restore accepted the wrong App name: %+v", got)
+			}
+			if got := post("", confirmed); got.status != http.StatusNoContent {
+				t.Fatalf("confirm restore: %+v", got)
 			}
 			s.restartWithReopenedStore()
-			if state, err := s.deployer.VolumeSetStatus(ctx, app); err != nil || !state.ActivationRequired {
-				t.Fatalf("restore authorization hold did not survive restart: %+v, %v", state, err)
+			if got := s.get(restorePath, withToken(adminToken)); got.status != http.StatusOK || !decode[httpapi.VolumeRestoreStatus](t, got).Set.ActivationRequired {
+				t.Fatalf("restore authorization hold did not survive restart: %+v", got)
 			}
 			if got := s.throughProxy(host); got != http.StatusNotFound {
 				t.Fatalf("restore or restart published a route without consent: %d", got)

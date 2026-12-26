@@ -12,35 +12,6 @@ import (
 	"github.com/pantalan/pantalan/internal/domain"
 )
 
-type VolumeSetPhase string
-
-const (
-	VolumeSetStaging    VolumeSetPhase = "staging"
-	VolumeSetSwitching  VolumeSetPhase = "switching"
-	VolumeSetRetained   VolumeSetPhase = "retained"
-	VolumeSetDiscarding VolumeSetPhase = "discarding"
-)
-
-// VolumeSetStatus is the durable checkpoint for an App's restore and retained set.
-// A non-retained checkpoint needs explicit reconciliation; it never auto-resumes.
-// Restored identifies the selected set (false selects the pre-restore set).
-type VolumeSetStatus struct {
-	ID           string `json:"id"`
-	AppID        string `json:"app_id"`
-	NodeID       string `json:"node_id"`
-	SourceNodeID string `json:"source_node_id,omitempty"`
-	// FencedSourceNodeIDs require explicit operator reconciliation, not cleanup.
-	FencedSourceNodeIDs []string              `json:"fenced_source_node_ids,omitempty"`
-	ActivationRequired  bool                  `json:"activation_required,omitempty"`
-	Phase               VolumeSetPhase        `json:"phase"`
-	Restored            bool                  `json:"restored"`
-	Sequence            uint64                `json:"sequence"`
-	Volumes             []VolumeRestoreVolume `json:"volumes"`
-	RetainedBytes       int64                 `json:"retained_bytes"`
-	Root                string                `json:"root,omitempty"`
-	Filesystem          [2]int32              `json:"filesystem"`
-}
-
 func (s VolumeSetStatus) Pending() bool { return s.ID != "" && s.Phase != VolumeSetRetained }
 
 type VolumeSetAction string

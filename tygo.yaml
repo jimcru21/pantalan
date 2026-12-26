@@ -72,6 +72,7 @@ packages:
       - usage.go
       - volume_backup.go
       - volume_backup_schedule.go
+      - volume_restore.go
       - volumes.go
       - zones.go
     preserve_comments: types
@@ -80,6 +81,8 @@ packages:
       import type * as service from "./service";
     type_mappings:
       service.RecoveryChecklist: service.RecoveryChecklist
+      service.VolumeSetStatus: service.VolumeSetStatus
+      domain.BackupObject: domain.BackupObject
       domain.CatalogTemplate: domain.CatalogTemplate
       domain.InstallationBackupKeys: domain.InstallationBackupKeys
       domain.InstallationBackupTarget: domain.InstallationBackupTarget
@@ -91,12 +94,14 @@ packages:
       - recovery_domains.go
       - recovery_inventory.go
       - recovery_types.go
+      - volume_restore_types.go
     preserve_comments: types
     frontmatter: |
       import type * as domain from "./domain";
     type_mappings:
       time.Time: string /* RFC 3339 */
       domain.CertificateAuthority: domain.CertificateAuthority
+      domain.BackupObject: domain.BackupObject
       domain.NodeRole: domain.NodeRole
       domain.NodeState: domain.NodeState
       domain.RecoveryContainer: domain.RecoveryContainer

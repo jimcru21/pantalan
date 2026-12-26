@@ -140,6 +140,10 @@ const dashboardPages: DashboardRoute[] = [
       { path: "domains", lazy: loadPage(loadApp, "AppDomainsTab") },
       { path: "volumes", lazy: loadPage(loadApp, "AppVolumesTab") },
       {
+        path: "backups",
+        lazy: loadPage(() => import("@/pages/AppBackupsPage"), "AppBackupsTab"),
+      },
+      {
         path: "settings",
         lazy: loadPage(() => import("@/pages/AppSettingsTab"), "AppSettingsTab"),
       },

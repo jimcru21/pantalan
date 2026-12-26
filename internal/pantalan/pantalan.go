@@ -565,6 +565,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		Databases:              databases,
 		InstallationBackupKeys: backupKeys,
 		InstallationBackups:    installationBackups,
+		VolumeRestore:          r.VolumeRestore,
 		Deployer:               deployer,
 		AppNodes:               appNodes,
 		Serving:                serving,
