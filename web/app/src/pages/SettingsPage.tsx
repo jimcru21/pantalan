@@ -9,6 +9,7 @@ import { useFocusAnchor } from "@/lib/focus-anchor";
 import { BackupDestinationPanel } from "@/settings/BackupDestinationPanel";
 import { CloudflareConnectionPanel } from "@/settings/CloudflareConnectionPanel";
 import { DashboardDomainPanel } from "@/settings/DashboardDomainPanel";
+import { InstallationBackupKeysPanel } from "@/settings/InstallationBackupKeysPanel";
 import { PasswordPanel } from "@/settings/PasswordPanel";
 import { SettingsDraftGuard } from "@/settings/SettingsDraftGuard";
 import { UpgradesPanel } from "@/settings/UpgradesPanel";
@@ -70,6 +71,7 @@ export function SettingsPage() {
               <>
                 <UpgradesPanel />
                 <BackupDestinationPanel />
+                <InstallationBackupKeysPanel />
               </>
             )}
           </SettingsGroup>

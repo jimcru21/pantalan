@@ -20,6 +20,7 @@ packages:
       - firewall.go
       - github.go
       - http_access_log.go
+      - installation_backup_keys.go
       - local_image.go
       - node.go
       - notification.go
@@ -50,6 +51,7 @@ packages:
       - firewall.go
       - github_connections.go
       - http_access_log.go
+      - installation_backup_keys.go
       - node_types.go
       - notifications.go
       - projects.go
@@ -67,4 +69,5 @@ packages:
       import type * as domain from "./domain";
     type_mappings:
       domain.CatalogTemplate: domain.CatalogTemplate
+      domain.InstallationBackupKeys: domain.InstallationBackupKeys
       json.RawMessage: string | number | boolean

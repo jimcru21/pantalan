@@ -38,8 +38,9 @@ type Deps struct {
 	// Node agent connects to it unless the Admin says otherwise.
 	DashboardPort string
 	// Databases runs the Projects' Databases.
-	Databases *service.DatabaseService
-	Deployer  *service.Deployer
+	Databases              *service.DatabaseService
+	InstallationBackupKeys *service.InstallationBackupKeyService
+	Deployer               *service.Deployer
 	// AppNodes reach the App Nodes' Docker, for their containers' stats,
 	// and give each one's Public IP, for its Apps' A records.
 	AppNodes *service.AppNodes
@@ -239,6 +240,9 @@ func NewHandler(deps Deps) http.Handler {
 	api.HandleFunc("GET /api/v1/backup-destination", h.backupDestination)
 	api.HandleFunc("PUT /api/v1/backup-destination", h.saveBackupDestination)
 	api.HandleFunc("DELETE /api/v1/backup-destination", h.removeBackupDestination)
+	api.HandleFunc("GET /api/v1/installation-backup-keys", h.installationBackupKeys)
+	api.HandleFunc("POST /api/v1/installation-backup-keys", h.generateRecoveryKit)
+	api.HandleFunc("POST /api/v1/installation-backup-keys/confirm", h.confirmRecoveryKit)
 	api.HandleFunc("GET /api/v1/cloudflare-connection", h.cloudflareConnection)
 	api.HandleFunc("PUT /api/v1/cloudflare-connection", h.saveCloudflareConnection)
 	api.HandleFunc("DELETE /api/v1/cloudflare-connection", h.removeCloudflareConnection)

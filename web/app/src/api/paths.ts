@@ -142,6 +142,7 @@ export const appPaths = {
 };
 
 export const backupDestinationPath = "/api/v1/backup-destination";
+export const installationBackupKeysPath = "/api/v1/installation-backup-keys";
 
 const databases = "/api/v1/databases";
 const database = (id: string) => `${databases}/${encodeURIComponent(id)}`;

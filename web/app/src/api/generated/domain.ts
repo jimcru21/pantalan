@@ -1037,6 +1037,31 @@ export interface HTTPAccessEntry {
 }
 
 //////////
+// source: installation_backup_keys.go
+
+/**
+ * InstallationBackupKeys is the public status of the current recipient.
+ * An empty revision means no recipient has been set up.
+ */
+export interface InstallationBackupKeys {
+  installation_id: string;
+  recipient: string;
+  recipient_fingerprint: string;
+  signing_fingerprint: string;
+  revision: string;
+  confirmed: boolean;
+}
+/**
+ * InstallationBackupKeyRecord never holds the private Recovery Key.
+ */
+export interface InstallationBackupKeyRecord {
+  InstallationID: string;
+  Recipient: string;
+  Revision: string;
+  Confirmed: boolean;
+}
+
+//////////
 // source: local_image.go
 
 /**

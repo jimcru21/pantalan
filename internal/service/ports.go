@@ -776,6 +776,13 @@ type DashboardDomainSettings interface {
 	FormerDashboardDomains(ctx context.Context) ([]string, error)
 }
 
+// InstallationBackupKeyStore persists the signing identity and current recipient.
+type InstallationBackupKeyStore interface {
+	InstallationBackupKeyRecord(context.Context) (domain.InstallationBackupKeyRecord, error)
+	ReplaceInstallationBackupRecipient(ctx context.Context, previous string, keys domain.InstallationBackupKeyRecord) error
+	ConfirmInstallationBackupRecipient(ctx context.Context, revision string) error
+}
+
 // UpgradeSettings stores whether Pantalan Upgrades itself.
 type UpgradeSettings interface {
 	// AutomaticUpgrades is false until SetAutomaticUpgrades turns them on.
