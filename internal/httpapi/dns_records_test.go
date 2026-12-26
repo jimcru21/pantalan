@@ -290,6 +290,15 @@ func TestAnAddedAppNodesRecordsAreSyncedOnceItsNodeAgentReconnects(t *testing.T)
 
 	s.restart() // node-b's Node agent waits to reconnect
 
+	// Stop with reconnect-triggered DNS reconciliation in flight.
+	release := s.cloudflare.stick("Records")
+	t.Cleanup(release)
+	agent.reconnect()
+	s.cloudflare.waitAsked(t)
+	s.stop()
+	release()
+	s.startAfterRestart()
+
 	if st := dnsRecordOf(t, s.get("/api/v1/apps/"+app, withToken(adminToken)), "shop.example.com"); st != "managed" {
 		t.Errorf("dns record while node-b can't be reached = %q, want managed", st)
 	}

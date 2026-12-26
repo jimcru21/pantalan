@@ -87,9 +87,11 @@ func NewDNSService(deps DNSDeps) *DNSService {
 	if deps.After == nil {
 		deps.After = time.After
 	}
-	return &DNSService{apps: deps.Apps, projects: deps.Projects, connections: deps.Connections, cloudflare: deps.Cloudflare,
+	return &DNSService{
+		apps: deps.Apps, projects: deps.Projects, connections: deps.Connections, cloudflare: deps.Cloudflare,
 		appNodes: deps.AppNodes, serving: deps.Serving, notifications: deps.Notifications, after: deps.After,
-		stopping: deps.Stopping, log: deps.Log, records: map[string]*domain.DNSRecord{}, sslModes: map[string]sslModeRead{}, turns: map[string]chan struct{}{}}
+		stopping: deps.Stopping, log: deps.Log, records: map[string]*domain.DNSRecord{}, sslModes: map[string]sslModeRead{}, turns: map[string]chan struct{}{},
+	}
 }
 
 // Recover rebuilds, at startup, how each Domain's DNS record stands, as
@@ -184,6 +186,13 @@ func (s *DNSService) Conflict(ctx context.Context, app domain.App, hostname stri
 func (s *DNSService) keepAfter(ctx context.Context, hostname string, delay time.Duration, approval *string) *domain.DNSRecord {
 	r, node, held, err := s.keep(ctx, hostname, approval)
 	if err != nil {
+		if errors.Is(err, context.Canceled) {
+			select {
+			case <-s.stopping:
+				return nil // Startup and Node reconnect reconcile the record again.
+			default:
+			}
+		}
 		s.log.Warn("keep a Domain's DNS record", "hostname", hostname, "err", err)
 		if approval != nil && *approval == "" {
 			approval = nil // A failed read can't grant replacement consent on retry.

@@ -439,6 +439,7 @@ func TestTemplateSetupUpgradeAfterQueueAdmissionButBeforeDeploymentWrite(t *test
 		'$.DeploymentID', json_extract(plan, '$.Apps[0].DeploymentID')), '$.Apps') AS BLOB);
 		ALTER TABLE databases DROP COLUMN first_start_pending;
 		ALTER TABLE template_setups DROP COLUMN database_blocker;
+		DROP TABLE installation_backup_keys;
 		PRAGMA user_version = 64`)
 	closeErr := db.Close()
 	if err != nil || closeErr != nil {
@@ -484,7 +485,9 @@ func TestTemplateSetupUpgradeScrubsTheOldAppCheckpointWithoutRecreatingIt(t *tes
 	}
 	_, err = db.ExecContext(t.Context(), `UPDATE template_setups SET step = 0,
 		plan = CAST(json_set(CAST(plan AS TEXT), '$.Apps[0].DomainEnv', json_object('CREDENTIAL', ?)) AS BLOB)
-		WHERE id = ?; PRAGMA user_version = 67`, secret, setupID)
+		WHERE id = ?;
+		DROP TABLE installation_backup_keys;
+		PRAGMA user_version = 67`, secret, setupID)
 	closeErr := db.Close()
 	if err != nil || closeErr != nil {
 		t.Fatalf("write the old App checkpoint: %v; close: %v", err, closeErr)
