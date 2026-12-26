@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
@@ -51,8 +52,9 @@ func CheckInstallationSettings(settings map[string]string) error {
 		{"PANTALAN_PROXY_ADDR", cfg.ProxyAddr},
 		{"PANTALAN_PROXY_TLS_ADDR", cfg.ProxyTLSAddr},
 	} {
-		if _, port, err := net.SplitHostPort(item.address); err != nil || port == "" {
-			return fmt.Errorf("invalid Installation Backup listener address: %s", item.field)
+		_, port, err := net.SplitHostPort(item.address)
+		if _, portErr := strconv.ParseUint(port, 10, 16); err != nil || portErr != nil {
+			return fmt.Errorf("invalid Installation Backup listener address: %s must include a numeric TCP port from 0 to 65535", item.field)
 		}
 	}
 	return nil

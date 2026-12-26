@@ -110,10 +110,10 @@ func copyInstallationSQLite(ctx context.Context, db *sql.DB) ([]byte, error) {
 	return image, err
 }
 
-// CheckInstallation verifies an Installation Backup image entirely in memory.
-// If forward is true, it also exercises pending migrations on a scratch copy.
-// The returned signing identity is from the original, unmigrated image.
-func CheckInstallation(ctx context.Context, image []byte, forward bool) (domain.InstallationBackupKeyRecord, error) {
+// CheckInstallation verifies an Installation Backup image entirely in memory,
+// including pending migrations on a scratch copy. The signing identity comes
+// from the original image, not the migrated scratch database.
+func CheckInstallation(ctx context.Context, image []byte, validAdminHash func(string) bool) (domain.InstallationBackupKeyRecord, error) {
 	var empty domain.InstallationBackupKeyRecord
 	if len(image) > installationImageLimit {
 		return empty, errInstallationImageTooLarge
@@ -126,7 +126,7 @@ func CheckInstallation(ctx context.Context, image []byte, forward bool) (domain.
 	if err != nil {
 		return empty, installationSQLiteError(ctx, "load installation schema migrations")
 	}
-	db, err := sql.Open("sqlite", "file::memory:?_pragma=temp_store(MEMORY)&_pragma=foreign_keys(ON)&_pragma=trusted_schema(OFF)")
+	db, err := sql.Open("sqlite", installationScratchDSN)
 	if err != nil {
 		return empty, installationSQLiteError(ctx, "open the scratch database")
 	}
@@ -157,14 +157,14 @@ func CheckInstallation(ctx context.Context, image []byte, forward bool) (domain.
 		return empty, err
 	}
 	admin, err := getAdmin(ctx, db)
-	if err != nil || strings.TrimSpace(admin.Username) == "" || admin.PasswordHash == "" {
-		return empty, installationSQLiteError(ctx, "read the required Admin credentials from the installation database")
+	if err != nil || strings.TrimSpace(admin.Username) == "" || !validAdminHash(admin.PasswordHash) {
+		return empty, installationSQLiteError(ctx, "validate the required Admin credentials in the installation database")
 	}
 	keys, err := (&Store{db: db}).InstallationBackupKeyRecord(ctx)
 	if err != nil || strings.TrimSpace(keys.InstallationID) == "" || len(keys.SigningSeed) != ed25519.SeedSize {
 		return empty, installationSQLiteError(ctx, "read the required installation signing identity")
 	}
-	if forward && version < len(steps) {
+	if version < len(steps) {
 		if err := applyMigrations(ctx, db, steps); err != nil {
 			return empty, installationSQLiteError(ctx, "migrate the installation SQLite schema on a scratch database")
 		}
@@ -172,10 +172,61 @@ func CheckInstallation(ctx context.Context, image []byte, forward bool) (domain.
 			return empty, err
 		}
 	}
-	if err := ctx.Err(); err != nil {
+	if err := checkInstallationSchema(ctx, db, steps); err != nil {
 		return empty, err
 	}
 	return keys, nil
+}
+
+const installationScratchDSN = "file::memory:?_pragma=temp_store(MEMORY)&_pragma=foreign_keys(ON)&_pragma=trusted_schema(OFF)"
+
+// Integrity checks alone cannot tell an intact but incomplete Pantalan schema
+// from a usable installation. Derive the expected objects and columns from the
+// Release's migrations rather than carrying a second list of required tables.
+func checkInstallationSchema(ctx context.Context, db *sql.DB, steps []migration) error {
+	reference, err := sql.Open("sqlite", installationScratchDSN)
+	if err != nil {
+		return installationSQLiteError(ctx, "open a reference installation schema")
+	}
+	defer reference.Close()
+	reference.SetMaxOpenConns(1)
+	if err := applyMigrations(ctx, reference, steps); err != nil {
+		return installationSQLiteError(ctx, "build a reference installation schema")
+	}
+
+	type object struct{ kind, table, name string }
+	read := func(db *sql.DB, record func(object)) error {
+		rows, err := db.QueryContext(ctx, `
+			SELECT type, tbl_name, name FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'
+			UNION ALL
+			SELECT 'column', s.name, c.name FROM sqlite_schema AS s
+			JOIN pragma_table_xinfo(s.name) AS c
+			WHERE s.type = 'table' AND s.name NOT GLOB 'sqlite_*'
+		`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var entry object
+			if err := rows.Scan(&entry.kind, &entry.table, &entry.name); err != nil {
+				return err
+			}
+			record(entry)
+		}
+		return rows.Err()
+	}
+	required := make(map[object]struct{})
+	if err := read(reference, func(o object) { required[o] = struct{}{} }); err != nil {
+		return installationSQLiteError(ctx, "read the reference installation schema")
+	}
+	if err := read(db, func(o object) { delete(required, o) }); err != nil {
+		return installationSQLiteError(ctx, "read the restored installation schema")
+	}
+	if len(required) != 0 {
+		return errors.New("installation SQLite schema is incomplete; required Pantalan tables, columns or other schema objects are missing")
+	}
+	return ctx.Err()
 }
 
 func checkInstallationIntegrity(ctx context.Context, db *sql.DB) error {

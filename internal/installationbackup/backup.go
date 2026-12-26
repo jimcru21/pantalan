@@ -34,11 +34,11 @@ const (
 	maxFiles = 10000
 )
 
-// State is the SQLite boundary. Check must validate in memory, and when
-// forward is true, try forward migrations on that copy only.
+// State is the SQLite boundary. Check validates the image and tries forward
+// migrations on a scratch copy, not the source.
 type State struct {
 	Snapshot func(context.Context, string) ([]byte, error)
-	Check    func(context.Context, []byte, bool) (domain.InstallationBackupKeyRecord, error)
+	Check    func(context.Context, []byte) (domain.InstallationBackupKeyRecord, error)
 }
 
 type Metadata struct {
@@ -109,7 +109,7 @@ func (c Capture) collect(ctx context.Context, now time.Time) (Metadata, files, e
 	if err != nil {
 		return fail(err)
 	}
-	keys, err := c.State.Check(ctx, files[databaseName], false)
+	keys, err := c.State.Check(ctx, files[databaseName])
 	if err != nil {
 		return fail(err)
 	}
@@ -123,7 +123,7 @@ func (c Capture) collect(ctx context.Context, now time.Time) (Metadata, files, e
 	if _, err := files.validate(now); err != nil {
 		return fail(err)
 	}
-	metadata := Metadata{Format: format, InstallationID: keys.InstallationID, Release: c.Release, CreatedAt: now.UTC(), RecipientFingerprint: fingerprint([]byte(keys.Recipient))}
+	metadata := Metadata{Format: format, InstallationID: keys.InstallationID, Release: c.Release, CreatedAt: now.UTC(), RecipientFingerprint: service.InstallationBackupFingerprint([]byte(keys.Recipient))}
 	return metadata, files, ed25519.NewKeyFromSeed(keys.SigningSeed), recipient, nil
 }
 
@@ -234,7 +234,7 @@ func (s State) Verify(ctx context.Context, in io.Reader, trust Trust, release st
 	if err != nil {
 		return Verified{}, errors.New("invalid Recovery Key; supply the age private key from the Recovery Kit")
 	}
-	if fingerprint([]byte(key.Recipient().String())) != meta.RecipientFingerprint {
+	if service.InstallationBackupFingerprint([]byte(key.Recipient().String())) != meta.RecipientFingerprint {
 		return Verified{}, fmt.Errorf("wrong Recovery Key: this Installation Backup needs %s", meta.RecipientFingerprint)
 	}
 	files, err := decrypt(ctx, in, key, digest)
@@ -245,13 +245,13 @@ func (s State) Verify(ctx context.Context, in io.Reader, trust Trust, release st
 	if err != nil {
 		return Verified{}, err
 	}
-	keys, err := s.Check(ctx, files[databaseName], true)
+	keys, err := s.Check(ctx, files[databaseName])
 	if err != nil {
 		return Verified{}, err
 	}
 	if keys.InstallationID != meta.InstallationID || len(keys.SigningSeed) != ed25519.SeedSize ||
 		!bytes.Equal(ed25519.NewKeyFromSeed(keys.SigningSeed).Public().(ed25519.PublicKey), public) ||
-		fingerprint([]byte(keys.Recipient)) != meta.RecipientFingerprint {
+		service.InstallationBackupFingerprint([]byte(keys.Recipient)) != meta.RecipientFingerprint {
 		return Verified{}, errors.New("SQLite Installation Backup identity does not match the signed metadata")
 	}
 	return Verified{Metadata: meta, ExpiredCertificates: expired, files: files}, nil
@@ -311,8 +311,7 @@ func decrypt(ctx context.Context, in io.Reader, key *age.X25519Identity, want []
 	return files, nil
 }
 
-func validRelease(s string) bool    { return s == "(devel)" || semver.IsValid(s) }
-func fingerprint(key []byte) string { return fmt.Sprintf("sha256:%x", sha256.Sum256(key)) }
+func validRelease(s string) bool { return s == "(devel)" || semver.IsValid(s) }
 func signed(digest, metadata []byte) []byte {
 	b := make([]byte, 0, len(magic)+len(digest)+len(metadata))
 	b = append(b, magic...)

@@ -4,6 +4,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/pantalan/pantalan/internal/config"
@@ -42,6 +43,10 @@ PANTALAN_ADMIN_TOKEN=not a setting'
 	}
 	if err := config.CheckInstallationSettings(settings); err != nil {
 		t.Fatal(err)
+	}
+	settings["PANTALAN_DASHBOARD_ADDR"] = ":65536"
+	if err := config.CheckInstallationSettings(settings); err == nil || !strings.Contains(err.Error(), "PANTALAN_DASHBOARD_ADDR") {
+		t.Fatalf("out-of-range Dashboard port was not rejected: %v", err)
 	}
 	if _, err := config.InstalledSettings(path, filepath.Join(dir, "other")); err == nil {
 		t.Fatal("accepted settings for a different installation directory")

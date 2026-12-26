@@ -15,6 +15,7 @@ import (
 	"filippo.io/age"
 	"github.com/pantalan/pantalan/internal/dashtls"
 	"github.com/pantalan/pantalan/internal/domain"
+	"github.com/pantalan/pantalan/internal/password"
 	"github.com/pantalan/pantalan/internal/service"
 	"github.com/pantalan/pantalan/internal/store/sqlite"
 )
@@ -31,7 +32,11 @@ func TestVerifyInstallationBackup(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { store.Close() })
-	if err := store.CreateAdmin(t.Context(), domain.Admin{Username: "admin", PasswordHash: "test-retained-admin-credential"}); err != nil {
+	hash, err := (password.Hasher{}).Hash("test-retained-admin-credential")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CreateAdmin(t.Context(), domain.Admin{Username: "admin", PasswordHash: hash}); err != nil {
 		t.Fatal(err)
 	}
 	kit, err := service.NewInstallationBackupKeyService(store, store).Generate(t.Context(), "")
@@ -39,7 +44,9 @@ func TestVerifyInstallationBackup(t *testing.T) {
 		t.Fatal(err)
 	}
 	trust := Trust{InstallationID: kit.InstallationID, SigningFingerprint: kit.SigningFingerprint, RecoveryKey: kit.RecoveryKey}
-	state := State{Snapshot: sqlite.CaptureInstallation, Check: sqlite.CheckInstallation}
+	state := State{Snapshot: sqlite.CaptureInstallation, Check: func(ctx context.Context, image []byte) (domain.InstallationBackupKeyRecord, error) {
+		return sqlite.CheckInstallation(ctx, image, password.ValidHash)
+	}}
 	capture := Capture{DataDir: data, Release: "v1.2.3", State: state, Settings: func() (map[string]string, error) {
 		return map[string]string{"PANTALAN_ADMIN_TOKEN": "test-private-admin-token", "PANTALAN_WEBHOOK_SECRET": "test-private-webhook"}, nil
 	}}

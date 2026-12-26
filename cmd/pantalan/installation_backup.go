@@ -10,13 +10,20 @@ import (
 	"strings"
 
 	"github.com/pantalan/pantalan/internal/config"
+	"github.com/pantalan/pantalan/internal/domain"
 	"github.com/pantalan/pantalan/internal/installationbackup"
+	"github.com/pantalan/pantalan/internal/password"
 	"github.com/pantalan/pantalan/internal/store/sqlite"
 )
 
 func installationBackupCmd(ctx context.Context, inv invocation) int {
 	args := inv.args
-	state := installationbackup.State{Snapshot: sqlite.CaptureInstallation, Check: sqlite.CheckInstallation}
+	state := installationbackup.State{
+		Snapshot: sqlite.CaptureInstallation,
+		Check: func(ctx context.Context, image []byte) (domain.InstallationBackupKeyRecord, error) {
+			return sqlite.CheckInstallation(ctx, image, password.ValidHash)
+		},
+	}
 	out := json.NewEncoder(inv.stdio.Out)
 	out.SetIndent("", "  ")
 	var err error

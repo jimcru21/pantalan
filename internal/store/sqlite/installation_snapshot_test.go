@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/pantalan/pantalan/internal/domain"
+	"github.com/pantalan/pantalan/internal/password"
 )
 
 func installationSnapshotFixture(t *testing.T) (string, *Store) {
@@ -20,7 +21,8 @@ func installationSnapshotFixture(t *testing.T) (string, *Store) {
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	now := time.Now()
-	if err := store.CreateAdmin(t.Context(), domain.Admin{Username: "admin", PasswordHash: "fixture-hash", CreatedAt: now, PasswordChangedAt: now}); err != nil {
+	const fixtureHash = "$argon2id$v=19$m=65536,t=3,p=4$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+	if err := store.CreateAdmin(t.Context(), domain.Admin{Username: "admin", PasswordHash: fixtureHash, CreatedAt: now, PasswordChangedAt: now}); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.ReplaceInstallationBackupRecipient(t.Context(), "", domain.InstallationBackupKeyRecord{
@@ -46,7 +48,7 @@ func TestCaptureInstallationIncludesCommittedWALDuringWrite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	keys, err := CheckInstallation(t.Context(), image, true)
+	keys, err := CheckInstallation(t.Context(), image, password.ValidHash)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,14 +58,16 @@ func TestCaptureInstallationIncludesCommittedWALDuringWrite(t *testing.T) {
 }
 
 func TestCheckInstallationRejectsInvalidImages(t *testing.T) {
-	if _, err := CheckInstallation(t.Context(), []byte("not a database"), true); err == nil {
+	if _, err := CheckInstallation(t.Context(), []byte("not a database"), password.ValidHash); err == nil {
 		t.Fatal("accepted an invalid SQLite image")
 	}
 	for _, tc := range []struct{ query, want string }{
 		{`PRAGMA user_version = 99999`, "newer"},
 		{`PRAGMA user_version = 0`, "initialized"},
 		{`DELETE FROM admin`, "Admin"},
+		{`UPDATE admin SET password_hash = 'secret-not-a-valid-hash'`, "Admin credentials"},
 		{`DELETE FROM installation_backup_keys`, "identity"},
+		{`DROP TABLE ssh_bans`, "schema is incomplete"},
 	} {
 		t.Run(tc.want, func(t *testing.T) {
 			dir, store := installationSnapshotFixture(t)
@@ -74,7 +78,7 @@ func TestCheckInstallationRejectsInvalidImages(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := CheckInstallation(t.Context(), image, true); err == nil || !strings.Contains(err.Error(), tc.want) {
+			if _, err := CheckInstallation(t.Context(), image, password.ValidHash); err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "secret-not-a-valid-hash") {
 				t.Fatalf("expected %q diagnostic, got %v", tc.want, err)
 			}
 		})
@@ -99,7 +103,7 @@ func TestCheckInstallationRejectsBrokenForeignKeys(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := CheckInstallation(t.Context(), image, false); err == nil || !strings.Contains(err.Error(), "foreign keys") || strings.Contains(err.Error(), "orphan_fixture") {
+	if _, err := CheckInstallation(t.Context(), image, password.ValidHash); err == nil || !strings.Contains(err.Error(), "foreign keys") || strings.Contains(err.Error(), "orphan_fixture") {
 		t.Fatalf("expected a sanitized foreign-key failure, got %v", err)
 	}
 }
@@ -116,10 +120,7 @@ func TestCheckInstallationRunsPendingMigrationsWithoutChangingImage(t *testing.T
 		t.Fatal(err)
 	}
 	original := bytes.Clone(image)
-	if _, err := CheckInstallation(t.Context(), image, false); err != nil {
-		t.Fatalf("read-only check of older image: %v", err)
-	}
-	if _, err := CheckInstallation(t.Context(), image, true); err == nil || !strings.Contains(err.Error(), "migrate") || strings.Contains(err.Error(), "installation_backup_keys") {
+	if _, err := CheckInstallation(t.Context(), image, password.ValidHash); err == nil || !strings.Contains(err.Error(), "migrate") || strings.Contains(err.Error(), "installation_backup_keys") {
 		t.Fatalf("expected a sanitized migration failure, got %v", err)
 	}
 	if !bytes.Equal(image, original) {

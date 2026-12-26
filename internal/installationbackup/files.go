@@ -121,7 +121,7 @@ func directory(root *os.Root, name string) (bool, error) {
 }
 
 // The ACME caches store private keys and chains in one file, plus their
-// account key. Challenge entries and autocert temporary files do not match.
+// account key. Transient ACME challenges are not backup members.
 // Origin CA uses the same PEM layout and keeps an outstanding CSR's key.
 func certificateKind(dir, name string) (keyOnly, allowed bool) {
 	if !slices.Contains(certificateDirs, dir) || strings.Contains(name, "/") {
@@ -219,15 +219,16 @@ func (f files) validate(now time.Time) ([]string, error) {
 		if err != nil {
 			return fmt.Errorf("invalid or mismatched Certificate and private key: %s", name)
 		}
+		chainExpired := false
 		for _, der := range pair.Certificate {
 			c, err := x509.ParseCertificate(der)
 			if err != nil {
 				return fmt.Errorf("invalid Certificate chain: %s", name)
 			}
-			if !now.Before(c.NotAfter) {
-				expired = append(expired, name)
-				break
-			}
+			chainExpired = chainExpired || !now.Before(c.NotAfter)
+		}
+		if chainExpired {
+			expired = append(expired, name)
 		}
 		return nil
 	}
