@@ -31,7 +31,6 @@ func (h *handler) installationBackupKeys(w http.ResponseWriter, r *http.Request)
 }
 
 func (h *handler) generateRecoveryKit(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Cache-Control", "no-store")
 	var req GenerateRecoveryKitRequest
 	if err := decodeJSON(w, r, &req); err != nil {
 		h.writeError(w, err)

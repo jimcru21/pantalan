@@ -1,5 +1,7 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import { expect, it } from "vitest";
+import type { InstallationBackupKeys } from "@/api/generated/domain";
+import { json } from "@/test/network";
 import { renderApp } from "@/test/render";
 
 it("shows only the selected Settings group and follows browser history", async () => {
@@ -42,6 +44,50 @@ it.each([
   const tabs = within(screen.getByRole("navigation", { name: "Settings" }));
   expect(tabs.getByRole("link", { name: tab })).toHaveAttribute("aria-current", "page");
   expect(window.location.pathname + window.location.hash).toBe(`/settings${path}#${hash}`);
+});
+
+it("cannot confirm the current recipient while displaying a superseded Recovery Kit", async () => {
+  const unset: InstallationBackupKeys = {
+    installation_id: "",
+    recipient: "",
+    recipient_fingerprint: "",
+    signing_fingerprint: "",
+    revision: "",
+    confirmed: false,
+  };
+  const generated: InstallationBackupKeys = {
+    installation_id: "installation",
+    recipient: "recipient-a",
+    recipient_fingerprint: "fingerprint-a",
+    signing_fingerprint: "trusted-signer",
+    revision: "revision-a",
+    confirmed: false,
+  };
+  const replaced = {
+    ...generated,
+    recipient: "recipient-b",
+    recipient_fingerprint: "fingerprint-b",
+    revision: "revision-b",
+  };
+  let saved = unset;
+  const { user } = renderApp("/settings", {
+    api: {
+      "GET /api/v1/installation-backup-keys": () => json(saved),
+      "POST /api/v1/installation-backup-keys": () => {
+        saved = replaced; // Another operator rotated before the status refresh.
+        return json({ keys: generated, recovery_key: "fixture", instructions: "" });
+      },
+    },
+  });
+  const panel = within(await screen.findByRole("region", { name: "Installation Backup keys" }));
+  await user.click(await panel.findByRole("button", { name: "Generate Recovery Kit" }));
+  expect(await panel.findByText(/This kit was superseded/)).toBeVisible();
+  expect(panel.getByText("fingerprint-b")).toBeVisible();
+  expect(panel.getByRole("button", { name: "Download Recovery Kit" })).toBeVisible();
+  expect(panel.getByRole("button", { name: "I’ve stored the kit and key offline" })).toBeDisabled();
+  await user.click(panel.getByRole("button", { name: "Dismiss kit" }));
+  expect(panel.queryByRole("button", { name: "Download Recovery Kit" })).not.toBeInTheDocument();
+  expect(panel.getByRole("button", { name: "I’ve stored the kit and key offline" })).toBeEnabled();
 });
 
 it("focuses the visible password field on a saved Password link", async () => {

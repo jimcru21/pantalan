@@ -114,8 +114,9 @@ export function InstallationBackupKeysPanel() {
             {kit && (
               <>
                 <p className="m-0">
-                  Download and store this kit before leaving. The Recovery Key won’t be available
-                  again.
+                  {currentKit
+                    ? "Download and store this kit before leaving. The Recovery Key won’t be available again."
+                    : "This kit was superseded. Keep it for older copies, then dismiss it before confirming the current kit."}
                 </p>
                 <div className="flex flex-wrap gap-2">
                   <Button
@@ -150,7 +151,7 @@ export function InstallationBackupKeysPanel() {
                 <>
                   {!keys.confirmed && (
                     <Button
-                      disabled={busy || (!!currentKit && !downloadStarted)}
+                      disabled={busy || (!!kit && (!currentKit || !downloadStarted))}
                       data-agent-confirm="Confirms the Recovery Kit and matching private key were stored offline"
                       onClick={() =>
                         change(async () => {
@@ -162,7 +163,7 @@ export function InstallationBackupKeysPanel() {
                       I’ve stored the kit and key offline
                     </Button>
                   )}
-                  {!currentKit && (
+                  {!kit && (
                     <Button
                       variant="secondary"
                       disabled={busy}
@@ -182,8 +183,8 @@ export function InstallationBackupKeysPanel() {
             )}
             {keys.revision && !keys.confirmed && !currentKit && (
               <p className="m-0 text-muted-foreground">
-                Only confirm if you have the matching private key and Recovery Kit. If you lost the
-                kit, replace it.
+                Confirm only if your kit and private key match the current recipient fingerprint
+                above. If you lost the kit, replace it.
               </p>
             )}
           </div>

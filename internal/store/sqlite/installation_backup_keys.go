@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
 
 	"github.com/pantalan/pantalan/internal/domain"
 )
@@ -35,7 +34,7 @@ func changedInstallationBackupKeys(result sql.Result, err error) error {
 	}
 	count, err := result.RowsAffected()
 	if err == nil && count == 0 {
-		return fmt.Errorf("%w: the recipient changed; reload and try again", domain.ErrConflict)
+		return domain.ErrInstallationBackupRecipientChanged
 	}
 	return err
 }

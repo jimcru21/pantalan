@@ -6,8 +6,6 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"io"
-	"strings"
 
 	"filippo.io/age"
 	"github.com/pantalan/pantalan/internal/domain"
@@ -50,20 +48,11 @@ func (s *InstallationBackupKeyService) Generate(ctx context.Context, previous st
 }
 
 func (s *InstallationBackupKeyService) SetExternal(ctx context.Context, previous, publicKey string) (RecoveryKit, error) {
-	invalid := domain.InvalidField("recipient", "Supply a valid age public recipient (age1…), not a private Recovery Key.")
-	recipient, err := age.ParseX25519Recipient(strings.TrimSpace(publicKey))
+	recipient, err := domain.InstallationBackupRecipient(publicKey)
 	if err != nil {
-		return RecoveryKit{}, invalid
+		return RecoveryKit{}, err
 	}
-	// Parsing checks encoding; wrapping also rejects unusable X25519 public keys.
-	writer, err := age.Encrypt(io.Discard, recipient)
-	if err != nil {
-		return RecoveryKit{}, invalid
-	}
-	if err := writer.Close(); err != nil {
-		return RecoveryKit{}, invalid
-	}
-	return s.replace(ctx, previous, recipient.String())
+	return s.replace(ctx, previous, recipient)
 }
 
 func (s *InstallationBackupKeyService) replace(ctx context.Context, previous, recipient string) (RecoveryKit, error) {
@@ -72,7 +61,7 @@ func (s *InstallationBackupKeyService) replace(ctx context.Context, previous, re
 		return RecoveryKit{}, err
 	}
 	if keys.Revision != previous {
-		return RecoveryKit{}, fmt.Errorf("%w: the recipient changed; reload and try again", domain.ErrConflict)
+		return RecoveryKit{}, domain.ErrInstallationBackupRecipientChanged
 	}
 	if keys.Recipient == recipient {
 		return RecoveryKit{}, fmt.Errorf("%w: this recipient is already configured", domain.ErrConflict)
