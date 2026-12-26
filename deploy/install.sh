@@ -51,6 +51,9 @@ SSH_PROTECTION_SOCKET_UNIT=/etc/systemd/system/pantalan-ssh-protection.socket
 SSH_PROTECTION_UNIT=/etc/systemd/system/pantalan-ssh-protection@.service
 SSH_STATUS_SOCKET_UNIT=/etc/systemd/system/pantalan-ssh-status.socket
 SSH_STATUS_UNIT=/etc/systemd/system/pantalan-ssh-status@.service
+VOLUME_CAPTURE_SOCKET_UNIT=/etc/systemd/system/pantalan-volume-capture.socket
+VOLUME_CAPTURE_UNIT=/etc/systemd/system/pantalan-volume-capture@.service
+VOLUME_CAPTURE_STATE_DIR=/var/lib/pantalan-volume-staging
 # What the root helper locks while it changes the Firewall (firewall.LockFile).
 FIREWALL_LOCK=/run/pantalan-firewall.lock
 INSTALLER_LOCK=/run/pantalan-installer.lock
@@ -1044,6 +1047,7 @@ start_service() {
 	write_firewall_units
 	write_ssh_protection_units
 	write_ssh_status_units
+	write_volume_capture_units
 	systemctl daemon-reload
 	systemctl enable --quiet pantalan.service
 	# Without it an Upgrade from the Dashboard would wait for nothing.
@@ -1059,6 +1063,9 @@ start_service() {
 	systemctl enable --quiet pantalan-ssh-status.socket
 	systemctl restart pantalan-ssh-status.socket ||
 		die "pantalan-ssh-status.socket didn't start: see systemctl status pantalan-ssh-status.socket"
+	systemctl enable --quiet pantalan-volume-capture.socket
+	systemctl restart pantalan-volume-capture.socket ||
+		die "pantalan-volume-capture.socket didn't start: see systemctl status pantalan-volume-capture.socket"
 	systemctl restart pantalan.service
 	wait_for_dashboard
 	FINGERPRINT=$("$BIN" tls fingerprint)
@@ -1253,6 +1260,46 @@ EOF
 	chmod 0644 "$SSH_STATUS_SOCKET_UNIT.new" "$SSH_STATUS_UNIT.new"
 	mv -f "$SSH_STATUS_SOCKET_UNIT.new" "$SSH_STATUS_SOCKET_UNIT"
 	mv -f "$SSH_STATUS_UNIT.new" "$SSH_STATUS_UNIT"
+}
+
+# Docker's data directory isn't readable by the service user. This
+# owner-only socket holds one capture step per connection, with ciphertext
+# and ownership records in a root-owned directory separate from $DATA_DIR.
+write_volume_capture_units() {
+	cat >"$VOLUME_CAPTURE_SOCKET_UNIT.new" <<EOF
+[Unit]
+Description=Pantalan App Volume capture socket
+
+[Socket]
+ListenStream=/run/pantalan-volume-capture.sock
+SocketUser=$SERVICE_USER
+SocketGroup=$SERVICE_USER
+SocketMode=0600
+Accept=yes
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target
+EOF
+	cat >"$VOLUME_CAPTURE_UNIT.new" <<EOF
+[Unit]
+Description=Capture Pantalan App Volumes
+CollectMode=inactive-or-failed
+
+[Service]
+ExecStart=$BIN volume-capture
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+NoNewPrivileges=yes
+ProtectSystem=strict
+StateDirectory=pantalan-volume-staging
+StateDirectoryMode=0700
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH CAP_SYS_ADMIN
+EOF
+	chmod 0644 "$VOLUME_CAPTURE_SOCKET_UNIT.new" "$VOLUME_CAPTURE_UNIT.new"
+	mv -f "$VOLUME_CAPTURE_SOCKET_UNIT.new" "$VOLUME_CAPTURE_SOCKET_UNIT"
+	mv -f "$VOLUME_CAPTURE_UNIT.new" "$VOLUME_CAPTURE_UNIT"
 }
 
 wait_for_dashboard() {
@@ -1783,6 +1830,12 @@ remove_service() {
 		rm -f "$SSH_STATUS_SOCKET_UNIT" "$SSH_STATUS_UNIT"
 		systemctl daemon-reload
 	fi
+	if [ -e "$VOLUME_CAPTURE_SOCKET_UNIT" ] || [ -e "$VOLUME_CAPTURE_UNIT" ]; then
+		systemctl disable --now --quiet pantalan-volume-capture.socket 2>/dev/null || :
+		systemctl stop 'pantalan-volume-capture@*.service'
+		rm -f "$VOLUME_CAPTURE_SOCKET_UNIT" "$VOLUME_CAPTURE_UNIT"
+		systemctl daemon-reload
+	fi
 	if [ -e "$UNIT_FILE" ]; then
 		systemctl disable --now --quiet pantalan.service
 		rm -f "$UNIT_FILE"
@@ -1898,7 +1951,7 @@ remove_apps() {
 
 remove_files() (
 	[ ! -d "$DATA_DIR" ] || lock_installation_state
-	for rf_path in "$DROPIN_DIR" "$CONFIG_DIR" "$DATA_DIR"; do
+	for rf_path in "$DROPIN_DIR" "$CONFIG_DIR" "$DATA_DIR" "$VOLUME_CAPTURE_STATE_DIR"; do
 		[ -e "$rf_path" ] || continue
 		rm -rf "$rf_path"
 		say "Removed $rf_path."
@@ -2062,7 +2115,7 @@ restore_check_destination() {
 	! path_present "$HOST_ROOT$FINISHED_FILE" || restore_occupied "$FINISHED_FILE"
 	for rc_path in "$DROPIN_DIR" "$BIN.new" "$UNIT_FILE.new" "$UPGRADE_PATH_UNIT" "$UPGRADE_UNIT" \
 		"$FIREWALL_SOCKET_UNIT" "$FIREWALL_UNIT" "$SSH_PROTECTION_SOCKET_UNIT" "$SSH_PROTECTION_UNIT" \
-		"$SSH_STATUS_SOCKET_UNIT" "$SSH_STATUS_UNIT"; do
+		"$SSH_STATUS_SOCKET_UNIT" "$SSH_STATUS_UNIT" "$VOLUME_CAPTURE_SOCKET_UNIT" "$VOLUME_CAPTURE_UNIT"; do
 		! path_present "$HOST_ROOT$rc_path" || restore_occupied "$rc_path"
 	done
 	restore_probe_service

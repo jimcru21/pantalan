@@ -115,6 +115,7 @@ var commands = map[string]command{
 	"ssh-protection":           {run: sshProtectionCmd}, // stays root: manages Pantalan's Fail2Ban jail
 	"ssh-status":               {run: sshStatusCmd},     // stays root: reads and changes OpenSSH
 	"ssh-recover":              {run: sshRecoverCmd},
+	"volume-capture":           {run: volumeCaptureCmd}, // the local App Node's root helper
 	"serve":                    {opensDataDir: true, run: serveCmd},
 	"recovery-boot":            {opensDataDir: true, run: recoveryBootCmd}, // only for the restore installer
 	"tls":                      {opensDataDir: true, run: tlsCmd},

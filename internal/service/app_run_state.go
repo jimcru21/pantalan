@@ -47,6 +47,9 @@ func (d *Deployer) RestartApp(ctx context.Context, appID string) error {
 func (d *Deployer) setRunState(ctx context.Context, appID, verb string, state domain.AppRunState, act func(Runtime, context.Context, string) error) error {
 	d.starting.RLock()
 	defer d.starting.RUnlock()
+	if err := d.checkAppVolumeOperation(ctx, appID); err != nil {
+		return err
+	}
 
 	if _, err := d.deps.Apps.GetApp(ctx, appID); err != nil {
 		return err

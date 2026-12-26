@@ -26,7 +26,11 @@ type DeployerDeps struct {
 	Deployments      DeploymentRepository
 	RecordLocalImage func(context.Context, domain.Deployment) error
 	Recovery         *RecoveryMode
-	Source           SourceFetcher
+	VolumeCaptures   VolumeCaptureStore
+	VolumeBackupKeys *InstallationBackupKeyService
+	// ExpectVolumeCaptureStop suppresses a Crash for the accepted stop.
+	ExpectVolumeCaptureStop func(container string) func()
+	Source                  SourceFetcher
 	// GitHub mints the token a github.com repo is fetched with, when a
 	// GitHub Connection covers its owner.
 	GitHub   *GitHubService
@@ -80,6 +84,8 @@ type Deployer struct {
 	// locked while DeleteApp runs, so no Deployment starts on an App
 	// that is being deleted.
 	starting sync.RWMutex
+	// Exclusive App Volume operations, guarded by starting.
+	volumeOperations map[string]chan struct{}
 	// Initial Setup admissions gate a worker until its queued row exists.
 	initialAdmissions sync.Map
 	// volumes is held while an App's Volumes change, and while removed
@@ -110,7 +116,7 @@ func NewDeployer(deps DeployerDeps) *Deployer {
 	if deps.BuildLimit == 0 {
 		deps.BuildLimit = time.Hour
 	}
-	return &Deployer{deps: deps, now: time.Now, appLocks: map[string]*sync.Mutex{}, interrupted: map[string][]string{}, cancels: map[string]cancelRun{}}
+	return &Deployer{deps: deps, now: time.Now, appLocks: map[string]*sync.Mutex{}, volumeOperations: map[string]chan struct{}{}, interrupted: map[string][]string{}, cancels: map[string]cancelRun{}}
 }
 
 // Start records a queued deployment of ref (the app's branch when empty) and
@@ -119,6 +125,9 @@ func NewDeployer(deps DeployerDeps) *Deployer {
 func (d *Deployer) Start(ctx context.Context, appID, ref string, noCache bool) (domain.Deployment, error) {
 	d.starting.RLock()
 	defer d.starting.RUnlock()
+	if err := d.checkAppVolumeOperation(ctx, appID); err != nil {
+		return domain.Deployment{}, err
+	}
 	app, err := d.deps.Apps.GetApp(ctx, appID)
 	if err != nil {
 		return domain.Deployment{}, err
@@ -210,6 +219,9 @@ func (d *Deployer) checkTemplateApp(ctx context.Context, plan TemplateSetupAppPl
 func (d *Deployer) startTemplateDeployment(ctx context.Context, plan TemplateSetupAppPlan) error {
 	d.starting.RLock()
 	defer d.starting.RUnlock()
+	if err := d.checkAppVolumeOperation(ctx, plan.App.ID); err != nil {
+		return err
+	}
 	if err := d.checkTemplateApp(ctx, plan); err != nil {
 		return err
 	}
@@ -769,6 +781,9 @@ func imagePort(ctx context.Context, rt Runtime, image string) (int, error) {
 func (d *Deployer) Reconnect(ctx context.Context, before, after domain.App, save func() error) error {
 	d.starting.Lock()
 	defer d.starting.Unlock()
+	if err := d.checkAppVolumeOperation(ctx, before.ID); err != nil {
+		return err
+	}
 
 	before, err := d.deps.Apps.GetApp(ctx, before.ID)
 	if err != nil {
@@ -929,6 +944,9 @@ func (d *Deployer) Get(ctx context.Context, appID, deploymentID string) (domain.
 func (d *Deployer) Redeploy(ctx context.Context, appID, deploymentID string) (domain.Deployment, error) {
 	d.starting.RLock()
 	defer d.starting.RUnlock()
+	if err := d.checkAppVolumeOperation(ctx, appID); err != nil {
+		return domain.Deployment{}, err
+	}
 	app, err := d.deps.Apps.GetApp(ctx, appID)
 	if err != nil {
 		return domain.Deployment{}, err

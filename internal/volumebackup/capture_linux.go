@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"slices"
 	"strconv"
@@ -16,6 +17,8 @@ import (
 
 	"filippo.io/age"
 	"golang.org/x/sys/unix"
+
+	"github.com/pantalan/pantalan/internal/domain"
 )
 
 // Source identifies an active Volume and its local Docker data directory.
@@ -77,11 +80,41 @@ func Capture(ctx context.Context, out io.Writer, recipient string, sources []Sou
 	return encrypted.Close()
 }
 
+// Estimate checks source metadata without reading file contents and returns a
+// conservative staging-space estimate for tar, gzip and age. Recheck on the
+// Node under App ownership: a live writer can change the required space.
+func Estimate(ctx context.Context, recipient string, sources []Source) (uint64, error) {
+	if _, err := domain.InstallationBackupRecipient(recipient); err != nil {
+		return 0, err
+	}
+	volumes := make([]Volume, len(sources))
+	for i, source := range sources {
+		volumes[i] = source.Volume
+	}
+	if err := validateVolumes(volumes); err != nil {
+		return 0, err
+	}
+	inventory, err := json.Marshal(volumes)
+	if err != nil || len(inventory) > maxManifest {
+		return 0, errors.New("Volume Backup inventory exceeds size limit")
+	}
+	bytes := uint64(len(inventory)) + 4096
+	for i, source := range sources {
+		c := capturer{ctx: ctx, estimate: &bytes, links: make(map[inode]string)}
+		if err := c.entry(unix.AT_FDCWD, source.Directory, strconv.Itoa(i), 0); err != nil {
+			return 0, fmt.Errorf("check Volume %s: %w", source.ID, err)
+		}
+	}
+	// Gzip can expand and age adds overhead to each chunk.
+	return bytes + bytes/16 + 4096, nil
+}
+
 type inode struct{ dev, ino uint64 }
 
 type capturer struct {
 	ctx       context.Context
 	archive   *tar.Writer
+	estimate  *uint64
 	buf       []byte
 	links     map[inode]string
 	linkSize  int
@@ -139,7 +172,7 @@ func (c *capturer) entry(parent int, name, member string, depth int) (err error)
 		id := inode{st.Dev, st.Ino}
 		if typ == unix.S_IFREG && st.Nlink > 1 {
 			if prior, ok := c.links[id]; ok {
-				return c.archive.WriteHeader(&tar.Header{Name: member, Typeflag: tar.TypeLink, Linkname: prior, Format: tar.FormatPAX})
+				return c.header(&tar.Header{Name: member, Typeflag: tar.TypeLink, Linkname: prior, Format: tar.FormatPAX})
 			}
 			c.linkSize += len(member) + indexEntryBytes
 			if c.linkSize > indexLimit {
@@ -157,11 +190,14 @@ func (c *capturer) entry(parent int, name, member string, depth int) (err error)
 			}
 			h.PAXRecords[linkableKey] = "1"
 		}
-		if err := c.archive.WriteHeader(&h); err != nil {
+		if err := c.header(&h); err != nil {
 			return err
 		}
 		if typ == unix.S_IFDIR {
 			return c.children(f, member, depth)
+		}
+		if c.estimate != nil {
+			return nil
 		}
 		body := &io.LimitedReader{R: contextReader{c.ctx, f}, N: h.Size}
 		if _, err := io.CopyBuffer(c.archive, body, c.buf); err != nil {
@@ -186,10 +222,26 @@ func (c *capturer) entry(parent int, name, member string, depth int) (err error)
 		if err != nil {
 			return err
 		}
-		return c.archive.WriteHeader(&h)
+		return c.header(&h)
 	default:
 		return errors.New("unsupported Volume entry type (only directories, regular files and links are supported)")
 	}
+}
+
+// Account for file padding, the fixed header and auxiliary PAX records.
+func (c *capturer) header(h *tar.Header) error {
+	if c.estimate == nil {
+		return c.archive.WriteHeader(h)
+	}
+	size := uint64(h.Size) + uint64(4096+2*len(h.Name)+2*len(h.Linkname))
+	for key, value := range h.PAXRecords {
+		size += uint64(len(key) + len(value) + 32)
+	}
+	if size > math.MaxInt64-*c.estimate {
+		return errors.New("Volume Backup exceeds the staging size limit")
+	}
+	*c.estimate += size
+	return nil
 }
 
 func (c *capturer) children(dir *os.File, member string, depth int) error {

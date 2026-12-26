@@ -59,6 +59,7 @@ func (s *Store) BeginRecovery(ctx context.Context, generation string) error {
 			{"invalidate copied sessions", `DELETE FROM sessions`, nil},
 			{"cancel copied Volume removals", `UPDATE volumes SET removed = 0 WHERE removed = 1`, nil},
 			{"retire copied App Move cleanup jobs", `DELETE FROM app_move_retirements`, nil},
+			{"forget copied App Volume capture reservations", `DELETE FROM volume_capture`, nil},
 		} {
 			if _, err := tx.ExecContext(ctx, op.query, op.args...); err != nil {
 				return fmt.Errorf("%s: %w", op.name, err)

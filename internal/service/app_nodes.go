@@ -33,6 +33,7 @@ func (a *AppNodes) streamProject(ctx context.Context, project, node, container s
 // and linkNode an added one, reached through its Node agent's link. What
 // Pantalan comes to do on an App Node is a method here and on both.
 type AppNode interface {
+	VolumeCaptureNode
 	// Docker is its Docker, given even while it can't be reached; an error
 	// when an added App Node's couldn't be made.
 	Docker() (NodeDocker, error)
@@ -136,6 +137,7 @@ type AppNodeDeps struct {
 	PublicIP      interface{ IP() string }
 	Certificates  Certificates
 	ProjectStream ProjectStream
+	VolumeCapture VolumeCaptureNode
 	// AddedDocker makes added App Node id's Docker, once per Node.
 	AddedDocker func(id string) (NodeDocker, error)
 	Log         *slog.Logger
@@ -144,8 +146,11 @@ type AppNodeDeps struct {
 func NewAppNodes(deps AppNodeDeps) *AppNodes {
 	deps.Docker.Usage = shortUsage{deps.Docker.Usage}
 	return &AppNodes{
-		nodes:       deps.Nodes,
-		local:       localNode{docker: deps.Docker, health: deps.Health, router: deps.Router, publicIP: deps.PublicIP, Certificates: deps.Certificates, projectStream: deps.ProjectStream},
+		nodes: deps.Nodes,
+		local: localNode{
+			docker: deps.Docker, health: deps.Health, router: deps.Router, publicIP: deps.PublicIP,
+			Certificates: deps.Certificates, projectStream: deps.ProjectStream, volumeCapture: deps.VolumeCapture,
+		},
 		addedDocker: deps.AddedDocker, log: deps.Log, made: map[string]NodeDocker{},
 	}
 }
@@ -242,6 +247,7 @@ func (a *AppNodes) sendImage(ctx context.Context, node domain.Node, image string
 // localNode is the App Node Pantalan is installed on: its ports, used
 // from here.
 type localNode struct {
+	volumeCapture VolumeCaptureNode
 	docker        NodeDocker
 	health        HealthChecker
 	router        Router

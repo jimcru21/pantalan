@@ -81,6 +81,11 @@ type VolumeUsage struct {
 // (change, given the App as it is before). AppService calls it to add,
 // change or remove a Volume.
 func (d *Deployer) ChangeVolumes(ctx context.Context, appID string, change func(before domain.App) error) error {
+	d.starting.RLock()
+	defer d.starting.RUnlock()
+	if err := d.checkAppVolumeOperation(ctx, appID); err != nil {
+		return err
+	}
 	d.volumes.Lock()
 	defer d.volumes.Unlock()
 	before, err := d.deps.Apps.GetApp(ctx, appID)

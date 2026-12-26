@@ -18,6 +18,9 @@ var errNodeMovePending = fmt.Errorf("%w: wait for the App Node move to finish", 
 func (d *Deployer) MoveApp(ctx context.Context, appID, node string) (queued bool, err error) {
 	d.starting.Lock()
 	defer d.starting.Unlock()
+	if err := d.checkAppVolumeOperation(ctx, appID); err != nil {
+		return false, err
+	}
 	d.volumes.Lock()
 	defer d.volumes.Unlock()
 

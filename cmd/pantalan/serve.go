@@ -187,7 +187,8 @@ func serve(ctx context.Context, log *slog.Logger, cfg config.Config, store *sqli
 	defer stop()
 	running, err := pantalan.Start(ctx, pantalan.Edges{
 		Store: store, RecoveryMode: recovering, RecoveryInventory: runtime.RecoveryInventory,
-		Source: source.Git{},
+		VolumeCapture: docker.LocalVolumeCapturer(runtime, cfg.DataDir),
+		Source:        source.Git{},
 		Builders: map[domain.BuildType]service.Builder{
 			domain.BuildDockerfile: build.Dockerfile{},
 			domain.BuildRailpack:   build.Railpack{},

@@ -27,6 +27,9 @@ import (
 func (d *Deployer) DeleteApp(ctx context.Context, appID string) error {
 	d.starting.Lock()
 	defer d.starting.Unlock()
+	if err := d.checkAppVolumeOperation(ctx, appID); err != nil {
+		return err
+	}
 
 	app, err := d.deps.Apps.GetApp(ctx, appID)
 	if err != nil {

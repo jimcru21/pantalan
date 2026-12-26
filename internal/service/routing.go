@@ -257,6 +257,9 @@ func (d *Deployer) Reached(ctx context.Context, id string) {
 	if n, err := d.deps.Nodes.Get(ctx, id); err != nil || n.Role != domain.NodeRoleApp {
 		return // a Build Node serves no Domains
 	}
+	if err := d.recoverVolumeCaptures(ctx, id); err != nil {
+		d.deps.Log.Warn("recover Volume captures on reconnected App Node", "node", id, "err", err)
+	}
 	d.mu.Lock()
 	leftover := d.interrupted[id]
 	delete(d.interrupted, id)

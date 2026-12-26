@@ -20,6 +20,9 @@ var errInterrupted = errors.New("interrupted by restart")
 // re-queues the ones still waiting, oldest first, and restores routes to
 // live deployments at the port Docker publishes them on now.
 func (d *Deployer) Recover(ctx context.Context) error {
+	if err := d.recoverVolumeCaptures(ctx, ""); err != nil {
+		return fmt.Errorf("recover Volume captures: %w", err)
+	}
 	apps, err := d.deps.Apps.ListApps(ctx)
 	if err != nil {
 		return fmt.Errorf("list apps: %w", err)

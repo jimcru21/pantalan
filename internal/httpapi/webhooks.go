@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/pantalan/pantalan/internal/domain"
+	"github.com/pantalan/pantalan/internal/service"
 )
 
 type githubPush struct {
@@ -72,6 +74,9 @@ func (h *handler) githubWebhook(w http.ResponseWriter, r *http.Request) {
 	ids := make([]string, 0, len(apps))
 	for _, app := range apps {
 		dep, err := h.deps.Deployer.Start(r.Context(), app.ID, push.After, false)
+		if errors.Is(err, service.ErrAppVolumeOperation) {
+			continue // accept the push, without deploying this App later
+		}
 		if err != nil {
 			h.writeError(w, err)
 			return

@@ -14,6 +14,19 @@ import (
 	"github.com/pantalan/pantalan/internal/domain"
 )
 
+// VolumeCaptureStore durably checkpoints the latest operation per App.
+type VolumeCaptureStore interface {
+	SaveVolumeCapture(context.Context, VolumeCaptureStatus) error
+	GetVolumeCapture(context.Context, string) (VolumeCaptureStatus, error)
+	VolumeCapturePending(context.Context, string) (bool, error)
+	PendingVolumeCaptures(ctx context.Context, node string) ([]VolumeCaptureStatus, error)
+}
+
+// VolumeCaptureNode stages ciphertext on the Node that owns the Volumes.
+type VolumeCaptureNode interface {
+	VolumeCapture(context.Context, VolumeCaptureRequest) (VolumeCaptureReply, error)
+}
+
 type RecoveryInventoryStore interface {
 	ListNodes(context.Context) ([]domain.Node, error)
 	ListApps(context.Context) ([]domain.App, error)
