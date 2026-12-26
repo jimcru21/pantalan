@@ -34,6 +34,10 @@ func TestUploadHTTPS(t *testing.T) {
 		t.Run(http.StatusText(result), func(t *testing.T) {
 			var redirected atomic.Bool
 			srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodGet && r.URL.Query().Has("versioning") {
+					io.WriteString(w, "<VersioningConfiguration><Status>Enabled</Status></VersioningConfiguration>")
+					return
+				}
 				if r.URL.Path == "/redirect" {
 					redirected.Store(true)
 					return
@@ -63,7 +67,7 @@ func TestUploadHTTPS(t *testing.T) {
 			}))
 			defer srv.Close()
 			f := backupFile(t, 0, "validated backup")
-			version, err := uploadTo(t.Context(), srv.Client().Transport, destinationAt(srv.URL), key, f)
+			version, err := uploadTo(t.Context(), srv.Client().Transport, destinationAt(srv.URL), key, f, true)
 			if result == http.StatusOK && (err != nil || version != "put-version") {
 				t.Fatalf("upload version %q, err: %v", version, err)
 			}
@@ -72,6 +76,42 @@ func TestUploadHTTPS(t *testing.T) {
 			}
 			if redirected.Load() {
 				t.Error("upload followed an HTTP redirect")
+			}
+		})
+	}
+}
+
+func TestUploadIgnoresUnaddressableVersionReceipt(t *testing.T) {
+	for _, outcome := range []struct {
+		name, status, want string
+		deny               bool
+	}{
+		{name: "unversioned bucket"},
+		{name: "versioned bucket", status: "<Status>Enabled</Status>", want: "upload-receipt"},
+		{name: "write-only credential", deny: true, want: "upload-receipt"},
+	} {
+		t.Run(outcome.name, func(t *testing.T) {
+			srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.Method == http.MethodGet && r.URL.Query().Has("versioning"):
+					if outcome.deny {
+						w.WriteHeader(http.StatusForbidden)
+						return
+					}
+					io.WriteString(w, "<VersioningConfiguration>"+outcome.status+"</VersioningConfiguration>")
+				case r.Method == http.MethodPut:
+					_, _ = io.Copy(io.Discard, r.Body)
+					w.Header().Set("ETag", `"backup"`)
+					w.Header().Set("X-Amz-Version-Id", "upload-receipt")
+				default:
+					t.Errorf("unexpected S3 request: %s %s", r.Method, r.URL)
+					w.WriteHeader(http.StatusBadRequest)
+				}
+			}))
+			defer srv.Close()
+			version, err := uploadTo(t.Context(), srv.Client().Transport, destinationAt(srv.URL), key, backupFile(t, 0, "contents"), true)
+			if err != nil || version != outcome.want {
+				t.Fatalf("upload version = %q, err = %v; want %q", version, err, outcome.want)
 			}
 		})
 	}
@@ -101,6 +141,8 @@ func TestUploadMultipart(t *testing.T) {
 				checkNoOptionalChecksum(t, r)
 				q := r.URL.Query()
 				switch {
+				case r.Method == http.MethodGet && q.Has("versioning"):
+					io.WriteString(w, "<VersioningConfiguration><Status>Enabled</Status></VersioningConfiguration>")
 				case r.Method == http.MethodPost && q.Has("uploads"):
 					io.WriteString(w, "<InitiateMultipartUploadResult><UploadId>fixture-id</UploadId></InitiateMultipartUploadResult>")
 				case r.Method == http.MethodPut && q.Get("uploadId") == "fixture-id":
@@ -147,7 +189,7 @@ func TestUploadMultipart(t *testing.T) {
 			}))
 			defer srv.Close()
 			f := backupFile(t, 8<<20, "tail")
-			version, err := uploadTo(ctx, srv.Client().Transport, destinationAt(srv.URL), key, f)
+			version, err := uploadTo(ctx, srv.Client().Transport, destinationAt(srv.URL), key, f, true)
 			switch outcome {
 			case "complete":
 				if err != nil || !completion.Load() || abort.Load() || version != "multipart-version" {

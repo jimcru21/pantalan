@@ -19,16 +19,16 @@ import (
 // Upload streams a staged Backup to the configured HTTPS S3 origin. The caller
 // owns the file and must keep it unchanged until Upload returns.
 func Upload(ctx context.Context, config domain.BackupDestinationConfig, key string, file *os.File) error {
-	_, err := UploadVersion(ctx, config, key, file)
+	_, err := uploadTo(ctx, nil, config, key, file, false)
 	return err
 }
 
-// UploadVersion returns the version in the successful S3 receipt, if the bucket supplies one.
+// UploadVersion returns the version in the successful S3 receipt, if addressable.
 func UploadVersion(ctx context.Context, config domain.BackupDestinationConfig, key string, file *os.File) (string, error) {
-	return uploadTo(ctx, nil, config, key, file)
+	return uploadTo(ctx, nil, config, key, file, true)
 }
 
-func uploadTo(ctx context.Context, transport http.RoundTripper, config domain.BackupDestinationConfig, key string, file *os.File) (string, error) {
+func uploadTo(ctx context.Context, transport http.RoundTripper, config domain.BackupDestinationConfig, key string, file *os.File, wantVersion bool) (string, error) {
 	d := config.Destination
 	endpoint, err := domain.BackupEndpoint(d.Endpoint)
 	if err != nil {
@@ -51,7 +51,7 @@ func uploadTo(ctx context.Context, transport http.RoundTripper, config domain.Ba
 		if err != nil || aws.ToString(result.ETag) == "" {
 			return "", s3Error(ctx, "S3 did not confirm the Backup upload")
 		}
-		return aws.ToString(result.VersionId), nil
+		return uploadVersion(ctx, client, b, result.VersionId, wantVersion), nil
 	}
 
 	// Seekable sections are streamed one at a time; even larger parts need no part-sized buffers.
@@ -97,7 +97,26 @@ func uploadTo(ctx context.Context, transport http.RoundTripper, config domain.Ba
 		return "", s3Error(ctx, "S3 did not confirm completion of the multipart upload")
 	}
 	complete = true
-	return aws.ToString(result.VersionId), nil
+	return uploadVersion(ctx, client, b, result.VersionId, wantVersion), nil
+}
+
+func uploadVersion(ctx context.Context, client *s3.Client, bucket, receipt *string, wanted bool) string {
+	version := aws.ToString(receipt)
+	if !wanted || version == "" {
+		return ""
+	}
+	// Some unversioned stores (including Garage) send an internal write ID
+	// that GetObject cannot select. Only discard it if the store confirms
+	// versioning was never enabled; write-only credentials need not read it.
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	state, err := client.GetBucketVersioning(ctx, &s3.GetBucketVersioningInput{Bucket: bucket}, func(o *s3.Options) {
+		o.Retryer = aws.NopRetryer{}
+	})
+	if err == nil && state.Status == "" {
+		return ""
+	}
+	return version
 }
 
 func newS3Client(transport http.RoundTripper, endpoint, region, access, secret, session string) *s3.Client {
