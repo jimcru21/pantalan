@@ -71,7 +71,6 @@ export function InstallationBackupKeysPanel() {
   }
 
   async function generate(previous_revision: string) {
-    setReplaceRevision(undefined);
     await change(async () => {
       const created = await generateRecoveryKit({ previous_revision });
       await client.cancelQueries({ queryKey: installationBackupKeysQuery });
@@ -217,7 +216,11 @@ export function InstallationBackupKeysPanel() {
               </Button>
               <Button
                 data-agent-confirm="Replaces the encryption recipient for future Installation Backups"
-                onClick={() => replaceRevision !== undefined && generate(replaceRevision)}
+                onClick={() => {
+                  if (replaceRevision === undefined) return;
+                  close();
+                  void generate(replaceRevision);
+                }}
               >
                 Generate replacement kit
               </Button>
