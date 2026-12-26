@@ -96,7 +96,7 @@ func (s *DNSService) recoveryDNSPlan(ctx context.Context, node string, d domain.
 				return p, conn, err
 			}
 			for _, ip := range ips {
-				p.Addresses = append(p.Addresses, ip.String())
+				p.Addresses = append(p.Addresses, ip.Unmap().String())
 			}
 			slices.Sort(p.Addresses)
 			p.Addresses = slices.Compact(p.Addresses)

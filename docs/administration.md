@@ -754,11 +754,29 @@ without polling. Neither switch direction makes a Notification.
 
 ## Installation Backup keys
 
-In **Settings → System → Installation Backup keys**, generate a Recovery Kit
-and download it before leaving the page. Store it offline, separately from
-Pantalan and the backup destination. Confirm safekeeping only after you have
-the kit and the matching private Recovery Key. Keep separate access to the
-storage provider: the kit contains no Admin or storage credentials.
+An Installation Backup lets you recover after losing the Node Pantalan runs
+on or move the installation to a replacement Node. It is not an Upgrade
+rollback, a clone, or a backup of workload data. **Only one copy of the
+installation may be active.** How much data you recover depends on the
+copies you can retrieve and the workloads that survived. There is no
+guaranteed recovery time or promise of zero data loss.
+
+1. For S3 copies, set up a private [Backup destination](#database-backup-destination)
+   first so the Recovery Kit can record its location. For manual copies
+   stored elsewhere, record the off-Node location in your recovery notes.
+2. In **Settings → System → Installation Backup keys**, choose **Generate
+   Recovery Kit** and download it before leaving the page. Store it offline,
+   apart from Pantalan and the Backup destination. The kit contains the
+   one-time private Recovery Key, installation ID, trusted signing
+   fingerprint, recipient fingerprint, and retrieval and recovery
+   instructions. Pantalan keeps only the public encryption recipient, not
+   the private Recovery Key.
+3. Separately keep access to the storage provider: a provider account or
+   read credentials, and any MFA or account recovery needed when the
+   original Node is gone. Keep the Admin username and password separately
+   too. Neither the provider nor Admin credentials are in the kit. Confirm
+   safekeeping only after checking you have the kit and the private key for
+   the current recipient fingerprint.
 
 If you already manage an age X25519 key, supply only its public recipient:
 
@@ -766,25 +784,30 @@ If you already manage an age X25519 key, supply only its public recipient:
 sudo pantalan installation-backup-keys set-recipient '<age1-public-recipient>'
 ```
 
-Save the output offline with your existing private key, then run
-`sudo pantalan installation-backup-keys confirm <revision>` using the revision
-from that output. `sudo pantalan installation-backup-keys status` shows the
-current revision and fingerprints. To replace an external recipient, pass the
-current revision after the new public recipient.
+Save the output as the JSON Recovery Kit and keep it offline with your
+existing private key. Use `sudo pantalan installation-backup-keys confirm <revision>`
+with the revision from that output. `sudo pantalan installation-backup-keys status`
+shows the active revision and fingerprints. To replace an external
+recipient, pass the current revision after the new public recipient.
 
-Replacement changes only future recipients and requires confirming safekeeping
-again. Take a fresh Installation Backup after rotation and keep old keys for
-older copies. If you lose both the installation and the key needed for a
-copy, Pantalan cannot recover it. The signing identity is independent of
-both the recipient and Dashboard TLS.
+Use **Replace Recovery Kit** if the kit is lost or the key is exposed and
+the installation still works. Confirm the new kit and take and verify a
+fresh off-Node copy. Rotation affects only future copies; keep each old
+kit and key for as long as you rely on copies with its recipient
+fingerprint. If a Recovery Key was exposed, treat any copy that may have
+been obtained with it as a credential exposure; changing the recipient
+does not protect that copy. If the installation and the private key needed
+for a copy are both lost, that copy is unrecoverable. The signing identity
+is independent of the encryption recipient and of Dashboard TLS.
 
 ### Create and verify an Installation Backup
 
-In **Settings → System → Installation Backups**, create an encrypted local
-copy to download, or send a copy directly to the configured S3 Backup
-destination. Dashboard local copies stay on the Node until explicitly deleted.
-For a CLI local copy, choose a new path in a private directory writable by
-`pantalan`, the service user. The CLI will not overwrite a file at that path.
+In **Settings → System → Installation Backups**, choose **Create local copy**
+and download it, or **Upload to S3**. Capture doesn't require stopping
+Pantalan. Finish any manual configuration or identity changes before
+capturing, and don't plan your cutover during an Upgrade. For a CLI local
+copy, choose a new path in a private directory writable by `pantalan`,
+the service user. The CLI will not overwrite a file at that path.
 
 ```sh
 sudo install -d -m 0700 -o pantalan -g pantalan /var/lib/pantalan/installation-backups
@@ -793,121 +816,296 @@ sudo pantalan installation-backup create /var/lib/pantalan/installation-backups/
 sudo pantalan installation-backup create --s3
 ```
 
-The artifact is signed and encrypted and contains a consistent copy of SQLite
-state and history, portable settings, Dashboard TLS identity, and Certificates
-and account keys held on the installation Node. It does not contain App Volume
-files, Database contents or local Database Backup files, Docker state, standalone
-logs, host security settings, or keys held only by added Nodes. Copy the
-artifact off-Node; keep it separate from the Recovery Kit and Recovery Key.
+For installations with service settings outside `/etc/pantalan/pantalan.env`,
+use `create --from-env` with the service's environment, including its Admin
+Token. Do not pass secrets as command-line arguments.
 
-For an installation that supplies service settings outside the installer's
-`/etc/pantalan/pantalan.env`, run `create --from-env` with the same environment
-as the service, including its Admin Token. Finish manual configuration edits
-before capturing. Do not pass secrets as command-line arguments.
+The signed, encrypted artifact contains consistent SQLite state and
+history, including Projects, App and Database definitions, and Node
+registrations; portable service settings; and the Dashboard TLS identity,
+Certificates, keys, and ACME account material held on the installation
+Node, including its Origin CA material. This also carries Admin
+credentials and the Admin Token, Node secrets, App secrets, Database
+passwords, and GitHub, Cloudflare and S3 credentials. Protect the artifact
+as sensitive data. It does **not** contain Volume files, Database contents,
+local Database Backup files, Docker containers or images, caches, standalone
+logs, host security settings, or Certificate keys held only by added Nodes.
+Historical records do not make those files available.
 
-Verify offline with the Dashboard's downloaded kit, or with the saved JSON kit
-and private key file for an external recipient:
+**Retrieve the exact copy from off the Node.** If you created a local copy,
+transfer it to independent storage; a file left on the installation Node
+won't survive its loss. For S3, record the bucket, endpoint, signing region
+and object key from **Installation Backup history** outside Pantalan. Use
+the saved coordinates and your independent provider access, not credentials
+you would have to recover from the artifact itself. Use the provider console
+or a path-style S3 client as in [Retrieve a completed S3 Backup manually](#database-backup-destination).
+Retrieve the kit independently and select the key by the copy's recipient
+fingerprint. Do not trust a signing fingerprint supplied by the artifact,
+its storage location, or the same party that handed you an untrusted copy.
+
+Verify the retrieved copy on a trusted machine with the originating
+Release, or a newer Release that supports the artifact and can migrate its
+SQLite state. Use [verified Release files](installation.md#verify-a-release).
+Use the downloaded Dashboard kit, or the saved JSON kit and private key
+file for an external recipient:
 
 ```sh
 pantalan installation-backup verify node.pantalan-backup pantalan-recovery.txt
 pantalan installation-backup verify node.pantalan-backup recovery-kit.json age-key.txt
 ```
 
-Use the same or a newer compatible Release. Verification reports expired
-Certificates separately from invalid keys and does not modify the installation
-or extract plaintext. It is not a recovery drill.
+The verifier checks the signature against the kit's trusted signing
+fingerprint and installation ID, authenticates decryption with the
+matching Recovery Key, and checks completeness, format, SQLite integrity
+and migration compatibility, settings, and identity and Certificate/key
+consistency. Expired Certificates are reported separately and must be
+reviewed during recovery. Verification does not install anything or
+extract plaintext. If it fails, stop: check the kit, re-fetch the object
+or choose another retained copy, and check Release compatibility. Do not
+bypass verification. A successful verification does not test a recovery
+or prove that any workload data is recoverable.
 
 ### Restore on a clean Node
 
-Keep the original Node fenced: restoring replaces an installation, it does not
-create a second active copy. On a clean supported Node, download the installer
-and run it with the retrieved artifact and independent Recovery Kit:
+1. **Prepare the replacement and fence the original.** Keep the
+   replacement's Dashboard reachable only by the Admin and intended Node
+   agents during recovery. Retain the replacement host's SSH, Firewall
+   and other host protections; provide only the required ports and
+   provider access. For a drill use a disposable source, replacement and
+   added Nodes, with independent storage, credentials, DNS and other
+   provider endpoints. Never attach a drill to production agents,
+   traffic or provider accounts.
+2. **For a planned migration, set the cutover point before fencing.**
+   Inventory the assigned Nodes, affected endpoints and expected
+   revisions. Pause configuration changes, Deployments and writes as
+   needed to capture the final installation state and independent,
+   consistent data copies for workloads that will not survive. Record
+   the data recovery point for each workload. Retrieve and verify the
+   final Installation Backup off-Node. Fence the original by shutting
+   it down or isolating it from traffic, agents and shared services.
+   For disaster recovery, confirm the lost Node cannot return to service
+   or regain access. Keep it fenced even after the replacement is live.
+3. **Run the restore installer.** Use a clean [supported Node](installation.md#install)
+   without Pantalan installation state. Download `install.sh` from the
+   chosen Release and verify it before running it as root. The installer
+   otherwise uses its own Release; pin the chosen originating or newer
+   compatible Release with `--version vX.Y.Z` if needed.
 
-```sh
-sudo sh install.sh --restore node.pantalan-backup --recovery-kit pantalan-recovery.txt
-```
+   ```sh
+   sudo sh install.sh --restore node.pantalan-backup --recovery-kit pantalan-recovery.txt
+   ```
 
-With an external recipient, pass `--recovery-kit recovery-kit.json
---recovery-key age-key.txt`. Pass paths, not key values. Use the originating
-Release or choose a newer compatible one with `--version vX.Y.Z`. Keep the
-Recovery Key off the Node after use; the installer does not copy it into the
-installation.
+   With an external recipient, pass `--recovery-kit recovery-kit.json
+   --recovery-key age-key.txt` instead. Keep the inputs in a private
+   location. Pass paths, not key values. The installer does not copy the
+   Recovery Key into the installation; return it to offline custody
+   after the restore. Use the direct Dashboard address and port from
+   the restored service settings. The old Public IP override does not
+   carry over. The installer does not create a temporary Admin or apply
+   the original Node's SSH or Firewall settings.
+4. **If interrupted, retry the same restore.** Fix the reported problem
+   and rerun with the exact same artifact, kit, key if needed, and
+   Release. Check `sudo systemctl status pantalan.service` and
+   `sudo journalctl -u pantalan.service` if service startup failed.
+   A restore interrupted before completion is retryable; partial state
+   must not start normally. Do not remove the Recovery Mode marker or
+   run a normal install to resume. Restore refuses an existing
+   installation, including configuration or data retained by uninstall.
+   There is no force option. If the restore already finished and
+   Pantalan is in Recovery Mode, continue with the checklist rather
+   than restoring over it.
 
-Restore refuses an existing installation, including configuration and data
-retained by uninstall. If interrupted, run the same command with the same
-artifact and Release; do not remove the Recovery Mode marker or run a normal
-install to resume. The replacement keeps the Admin credentials, Admin Token,
-Dashboard TLS identity, Node registrations and portable settings. It does not
-reuse a configured Public IP override from the old Node or apply its SSH or
-Firewall settings.
+### Review access, Nodes and endpoints
 
-The installed service first starts in Recovery Mode. Sign in at the replacement
-Node's Dashboard address with the restored Admin credentials; old sessions
-cannot sign in. Open the **Recovery checklist** from the persistent banner.
-The checklist records progress on the installation, not in the browser. Review
-restored access, fence the original Node, and confirm the replacement Public
-IPv4 before activating. Acknowledging a discrepancy leaves the resource blocked;
-it does not authorize empty storage.
+1. **Open the Recovery checklist.** Use the replacement Node's direct
+   HTTPS Dashboard address (`https://<replacement-ip>:8443` by default),
+   not the old Dashboard Domain. Before entering credentials, match
+   the served Certificate to `sudo pantalan tls fingerprint` obtained
+   over trusted SSH or console access to the replacement, following
+   [Dashboard certificate](#dashboard-certificate). A changed IP may
+   not be covered by the saved self-signed Certificate. A hostname
+   warning is not a reason to ignore a fingerprint mismatch.
+   Sign in with the Admin credentials from the time of capture. Old
+   Dashboard sessions are invalid and temporary challenges are discarded.
+   The banner links to the checklist; progress persists across restarts.
+   Recovery Mode does not replay unfinished work, replace surviving
+   workloads, publish saved routes, or start global automation.
+2. **Review and contain restored access.** Passwords, Tokens, keys and
+   permissions revoked or changed after capture can reappear in the
+   restored state. Compare restored access with current authorized
+   access before marking it reviewed. Change a stale or exposed Admin
+   password in **Account settings**. If the restored Admin Token is
+   stale or exposed, replace `PANTALAN_ADMIN_TOKEN` in
+   `/etc/pantalan/pantalan.env`, restart Pantalan in Recovery Mode and
+   update authorized API clients to use the new token and endpoint.
+   Review the saved App secrets, Database passwords and Node
+   registrations against the credentials actually in use. A newer
+   surviving Database may still require its newer password. Never reset
+   a survivor to match the backup merely to make adoption succeed.
+3. **Reconnect surviving added Nodes.** An agent can reconnect with its
+   existing secret and Dashboard public key pin if both still match.
+   On each surviving Node with a changed Dashboard address, update
+   only `server=` in `/etc/pantalan/agent.conf` to the replacement's
+   Dashboard host and port, then run `sudo systemctl restart pantalan-agent.service`
+   on that Node. Keep `secret=` and `dashboard-key=` unchanged. Refresh
+   inspection. A lost or mismatched Node secret or an intentionally
+   rotated Dashboard key requires re-enrollment, not a bypass of the
+   pin. Leave any unverified Node blocked and keep its registration and
+   workloads in place. Normal [Set up again](#setting-a-node-up-again)
+   uses SSH and issues a new secret; ordinary Node setup writes are
+   blocked during Recovery Mode. Do not remove a Node or relocate its
+   workloads to get past the checklist.
+4. **Review connections at their providers.** Restored GitHub,
+   Cloudflare and S3 credentials can be reused only if still trusted,
+   authorized and valid at the provider. Revoke exposed access at the
+   provider and replace it with current least-privilege access; review
+   scopes, allowed IPs, endpoints and the Notification Webhook's
+   receiver. Do not re-enable a revoked grant to satisfy the checklist.
+   Recovery Mode blocks ordinary connection edits. Keep any affected
+   resource held until it is safe to use, and update connection settings
+   when normal operation resumes. A GitHub Connection does not move its
+   webhook URL for you: check whether its Dashboard Domain or IP,
+   port, and TLS trust still work. If the URL changes, use **Send pushes
+   here** after normal operation resumes; update hand-added hooks at
+   the provider. See [Dashboard Domain](#dashboard-domain).
+5. **Authorize only reviewed resources.** Select **Mark access reviewed**
+   and **Acknowledge original Node is fenced** after doing those
+   checks. Pantalan does not verify fencing for you. Confirm the
+   replacement's reachable **Public IPv4**. If detection is wrong,
+   set `PANTALAN_PUBLIC_IP` on the replacement and restart it in
+   Recovery Mode before confirming. **Activate resolved resources**
+   permits explicit recovery actions; it does not release unreviewed
+   storage, move workloads, or authorize DNS updates. Review
+   **Verified**, **Action required**, and **Acknowledged · still
+   blocked** separately. An unavailable Node is not proof of data loss.
 
-Surviving Node agents can reconnect with their existing secret and Dashboard
-key pin. If the Dashboard address changed, update `server=` in
-`/etc/pantalan/agent.conf` on each surviving added Node and run `sudo systemctl
-restart pantalan-agent.service` there. Keep the existing secret and key pin.
-Recovery does not replay Operations, publish saved routes or run schedules.
-Check `sudo systemctl status pantalan.service` for the Recovery Mode status.
+### Recover workload data before deployment and DNS cutover
 
-Inspect the checklist at `GET /api/v1/recovery`. Use
-`POST /api/v1/recovery/actions` with an `action` and, where needed, a resource
-`id`. Review restored access (`review-access`) and acknowledge that you have
-fenced the original Node (`fence-original`) before `activate`. Fencing and
-review do not authorize an empty Volume or Database. Acknowledging an
-unavailable Node leaves its registrations and placement intact.
+Restore storage on each workload's assigned Node **before** starting
+that workload with recovered data. Resolve Databases and other
+dependencies before the Apps that use them. Do not restore an older
+copy onto a working survivor; inspect its current data and identity
+first. Keep writers and public traffic away from incomplete restores.
+If a Node, workload or dataset cannot be verified, acknowledge it and
+leave it blocked. Pantalan neither fails over nor takes over or cleans
+up unrecognized containers and storage.
 
-Adopt an exact surviving App with `adopt-app` and its observed container ID as
-`token`, or approve `deploy-stateless` before manually deploying a missing App.
-For a missing App with Volumes, restore the data outside Pantalan and use
-`restore-app-data`, or explicitly use `accept-empty-volumes` with the sorted,
-comma-separated missing Volume IDs as `token`. For a missing Database use
-`restore-database-data`, `accept-empty-database`, or `recreate-ephemeral`, as
-appropriate. Use `adopt-database` with the observed container ID as `token`
-after verifying the data and credentials. Review unrecognized workloads on the
-Node; Pantalan does not take them over or remove them.
+| Workload | What to verify and authorize |
+|---|---|
+| Surviving App | Check the running container matches the saved Deployment and its Volumes contain the intended data. Use **Adopt observed App**. If the workload differs from the saved identity, or saved and assigned Nodes differ, inspect both Nodes and leave it blocked until reconciled. A newer survivor is not permission to replace it. |
+| Missing App without Volumes | **Authorize stateless Deployment**, then start a manual Deployment after activation. |
+| Missing App with Volumes | Recover the files independently on the assigned App Node before allowing a Deployment. Use a copy made with consistency appropriate for the App (stop or quiesce writers when needed). Restore to the names shown in the checklist, with the expected ownership and permissions, without overwriting live files. Refresh inspection; presence alone does not verify contents. Use **Authorize Deployment with restored Volumes**, then start a manual Deployment. If you knowingly abandon missing data, **Review empty Volumes** authorizes only the listed missing Volume IDs for the next Deployment. It does not restore anything. Native Volume transfer is tracked in [#582](https://github.com/jimcru21/pantalan/issues/582). |
+| Surviving Database | Check the live data and credentials independently. Use **Adopt observed Database** only for the matching running container with the expected storage. |
+| Missing persistent Database | Restore independently to compatible storage on the assigned App Node. Confirm the actual contents, engine compatibility and credentials, refresh inspection, then choose **Start with restored data** after activation and adopt the resulting running container. The action starts from the existing storage; it does not import a Backup. **Start with empty storage** is explicit consent to start without the missing data, not a step in restoring it. Do not deploy dependent Apps until their data and connectivity are verified. |
+| Redis | There are no Pantalan Database Backups or S3 restores for Redis. With **Persistence** on, recover the compatible append-only data separately and use the persistent Database gate. With Persistence off, there is no saved data to restore; use **Recreate ephemeral Database** only if starting empty is acceptable, then verify and adopt it. |
 
-Use `confirm-public-ip` with `public_ip` before reviewing a Domain with
-`GET /api/v1/recovery/domains/{hostname}`. Pass its exact review token to
-`apply-dns`. A conflict must be resolved separately and reviewed again. Use
-`use-certificate` for an existing Certificate or `reissue-certificate` for a
-missing or expired Certificate; keys stay on their owning Node. On an added
-App Node, `publish-node-routes` replaces its route table only after its Apps
-are verified. Until then, the surviving agent's routes are left alone.
+**PostgreSQL and MariaDB:** Retrieve a separately kept, valid Backup
+from its own backup location. Local Backup files on the lost Node do
+not come back with Installation Backup history. A record for an S3
+upload is not a local file either. Use the [S3 retrieval and format
+checks](#database-backup-destination), then your engine's restore tools
+on a compatible, isolated target outside Pantalan's restore workflow.
+Validate the dump and recover the data to compatible Database storage
+before choosing **Start with restored data**. Preserve a verified copy
+of any populated target before any replacement; do not import over
+surviving data as part of checklist recovery. The ordinary Dashboard
+Database restore is blocked in Recovery Mode, and it cannot import an
+S3 object or a downloaded dump as a Backup on a fresh installation.
+Native PostgreSQL and MariaDB S3 restore, including validation and
+before-restore protection for populated targets, is tracked in
+[#583](https://github.com/jimcru21/pantalan/issues/583). Neither #582 nor
+#583 is required to recover resources with verified surviving data,
+independent restores, or no persistent data.
 
-Resolved resources can be used after partial activation. `complete` accepts
-explicitly acknowledged discrepancies without releasing them; for example,
-daily Backups resume only for adopted Databases whose live identity still
-matches. Global automation stays suspended while any resources are held.
-When every resource is reconciled, use `complete` again, then run `sudo
-systemctl restart pantalan.service` to resume ordinary operation. Restoring
-the installation does not copy App Volume files or Database contents.
+### Review DNS, Certificates and completion
+
+1. On a surviving added App Node, **Review route publication** only
+   after verifying every App on that Node and reviewing unrecognized
+   workloads and storage. **Publish verified routes** replaces that
+   Node's entire route table; until then its existing routes are left
+   alone. A surviving App on an added Node keeps serving; it cannot
+   be replaced by a Deployment in Recovery Mode.
+2. After activation and verification of the serving App and Node, use
+   **Review DNS and Certificate** for each Domain, including the
+   Dashboard Domain. Check the target Public IPv4 for its serving Node
+   and the current records. Approve matching DNS without a change, or
+   explicitly approve the exact proposed managed A-record change.
+   Pantalan refuses a stale review or conflicting records. Fix manual
+   DNS and conflicts at the provider, wait for the intended address
+   to resolve, and refresh the review. Don't point production DNS at a
+   drill.
+3. After DNS is reconciled, choose **Use existing Certificate** if it
+   is valid or **Reissue Certificate** if missing or expired. Issuance
+   must succeed before the Domain can use it. Certificate keys stay
+   on their owning Node; keys on a lost added Node cannot be recovered
+   from the Installation Backup. If a key has been exposed, do not
+   approve it for use; revoke or replace it with the issuer. If you
+   rotate the separate Dashboard listener key, agents pinned to the
+   old key need re-enrollment. Verify TLS at the final client endpoint,
+   including any Cloudflare origin or Dashboard Domain involved.
+4. **Check completion.** Acknowledge remaining discrepancies only if
+   you intend to leave those resources blocked. With partial completion,
+   resolved resources can serve, and daily Database Backups can resume
+   only for adopted Databases whose observed identities still match.
+   Unresolved resources stay blocked across restarts and global
+   automation stays suspended. Later, reconnect Nodes, recover data or
+   correct DNS, refresh inspection and resolve each hold. Check
+   completion again. After full completion run
+   `sudo systemctl restart pantalan.service` on the replacement to
+   resume normal operation.
+5. **Verify service after the restart.** Check Dashboard sign-in,
+   `/healthz`, authorized API access, Node connectivity and workload
+   placement. Query representative Database data and check Apps
+   can read their expected Volume files. Run an authorized manual
+   Deployment and verify its actual HTTP response at the intended
+   hostname, not just its Deployment status. Recheck the response
+   and data after restart. Confirm the production DNS and Certificates,
+   authorized GitHub delivery and Notification Webhook, then take a
+   fresh off-Node Installation Backup and verify retrieval. Do not
+   assume a saved schedule, provider credential or backup record proves
+   that future uploads will work.
+
+For API operation, `GET /api/v1/recovery` reads the checklist and
+`POST /api/v1/recovery/actions` accepts `action` and, where needed, a
+resource `id`. The access and activation actions are `review-access`,
+`fence-original`, `confirm-public-ip` (with `public_ip`), `activate`, and
+`complete`. Use `acknowledge-node`, `acknowledge-app`,
+`acknowledge-database` or `acknowledge-domain` to hold a discrepancy.
+Workload actions are `adopt-app` and `adopt-database` (with the observed
+container ID as `token`), `deploy-stateless`, `restore-app-data`,
+`accept-empty-volumes` (with the sorted comma-separated missing Volume IDs
+as `token`), `restore-database-data`, `accept-empty-database`, and
+`recreate-ephemeral`. For an added App Node use `publish-node-routes`.
+For Domains use `GET /api/v1/recovery/domains/{hostname}` and pass the exact
+review `token` to `apply-dns`; then use `use-certificate` or
+`reissue-certificate` where required. The same storage and consent gates
+apply as in the Dashboard.
 
 ### Schedule off-Node protection
 
-Confirm safekeeping for the current Recovery Kit and set up **Backup
-destination**, then enable daily S3 copies in **Installation Backups**.
-Pantalan checks the schedule at startup and after enabling it. An attempt is
-due at 02:00 UTC; if Pantalan was down, it catches up the latest daily slot.
-The schedule does not change Database Backup schedules or retention.
+Confirm safekeeping for the current kit and configure the **Backup
+destination**, then enable **Daily S3 backup** in **Installation Backups**.
+Local copies are manual only. The S3 schedule is independent of Database
+Backup schedules. An attempt is due at 02:00 UTC; at startup or after
+enabling the schedule, Pantalan catches up the latest due daily slot.
 
-Pantalan records the latest scheduled attempt and last confirmed S3 upload,
-including its Release and recipient fingerprint. It warns if there has been
-no successful scheduled upload in the last 24 hours, even if you recently
-uploaded a manual copy. Failed scheduled attempts notify the Admin and the
-configured Notification Webhook. A failed upload or local download does not
-count as off-Node protection.
+Review the schedule state, including **On, but blocked**, and the latest
+scheduled attempt. Fix any reported prerequisite or upload error.
+Pantalan warns if there has been no successful scheduled upload in the
+last 24 hours, even if a manual copy was recently uploaded. Failed
+scheduled attempts notify the Admin and the configured Notification
+Webhook. Check the **Last successful off-Node copy** for its age,
+Release and recipient fingerprint. A failed upload or local download
+does not count as a recorded off-Node copy. A recorded upload does not
+prove the object still exists or that you can retrieve it with the
+matching kit.
 
-Use the saved endpoint, region, bucket and object key to retrieve an upload
-with separately stored provider access. A recorded upload does not prove
-the object is still in the bucket. Set your bucket lifecycle for the
-`installation-backups/` prefix; Pantalan does not delete remote copies.
+Delete Dashboard local copies explicitly when no longer needed; manage
+CLI local files yourself. Use the bucket lifecycle to retain enough remote
+copies under `installation-backups/`, independently of Database Backup
+retention. Pantalan does not delete remote copies. Regularly retrieve and
+verify a copy with your independently held provider access and key, and
+rehearse a clean-Node recovery in isolation before relying on it.
 
 ## Database Backup destination
 

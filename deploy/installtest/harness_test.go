@@ -215,7 +215,7 @@ func (in installer) run(t *testing.T, n Node, flags ...string) Result {
 		Timeout: 12 * time.Minute,
 	})
 	t.Logf("install.sh %s exited %d after %s:\n%s", strings.Join(flags, " "), r.Code,
-		time.Since(start).Round(time.Second), r.Output())
+		time.Since(start).Round(time.Second), summaryLines["admin password"].ReplaceAllString(r.Output(), "  Admin password [redacted]"))
 	return r
 }
 

@@ -271,6 +271,74 @@ them every path skips:
 INSTALLTEST_VM_DIR=/var/lib/libvirt/images/pantalan-installtest make installtest-vm
 ```
 
+### Drill a clean-Node recovery
+
+Run on a disposable Linux Docker host with the installer prerequisites above,
+Node/npm, OpenSSL and Chromium. Do not use a production Docker host, agent,
+provider account or DNS Zone. The drill uses three Debian 12 systemd
+containers as Nodes, each with its own Docker daemon. A separate Garage
+container stores the artifact; its TLS listener is on the Docker bridge,
+with generated credentials and a separate read-only retrieval key. No
+ports are published to the internet. Package and fixture image downloads
+need internet access. DNS for the drill Domain is scoped to the replacement
+Node's resolver; no public records or Certificates are requested.
+
+```sh
+make web-deps
+(cd web/app && npx playwright install --with-deps chromium)
+INSTALLTEST_RECOVERY_DRILL=1 INSTALLTEST_DISTROS=debian-12 \
+  go test -tags installtest -count=1 -v -timeout 30m ./deploy/installtest/ \
+  -run '^(TestCleanNodeRecoveryDrill|TestRestoreInstallationBackupOnCleanNode)$'
+```
+
+The opt-in builds fixtures with the real Dashboard. Do not use the normal
+installer CI fixture assets for this run: they do not contain the Dashboard.
+The first test must pass, not skip, for evidence of recovery. The second test
+exercises rejected inputs and installer interruption/retry with two Release
+fixtures. Preserve the test names, environment and outcomes for human
+acceptance of [#581](https://github.com/jimcru21/pantalan/issues/581); do not
+keep credentials, cookies, keys or copies of the encrypted artifact in the
+report. Offline verification and API or browser tests with fakes are not
+substitutes for the drill.
+
+See the [operator runbook](administration.md#installation-backup-keys) for
+disaster recovery and planned migration.
+
+#### Acceptance record for #628
+
+Both named tests passed on Linux amd64 with Debian 12 systemd Nodes,
+Docker 29.10, Garage 2.6.0, Go 1.26.11, Node 24.22.2 and Chromium
+161.0.8219.4 (Playwright 1.66.1). The run used two checkout-built Release
+fixtures, `v0.0.1` and `v0.0.2`, not published binaries. The assets were
+built first with `INSTALLTEST_RECOVERY_DRILL=1`,
+`INSTALLTEST_BUILD_FIXTURES_DIR=<new-directory>` and
+`go test -tags installtest -count=1 -run '^$' ./deploy/installtest/`.
+The command above then ran with `INSTALLTEST_FIXTURES_DIR` pointing at
+that directory.
+
+- `TestCleanNodeRecoveryDrill` passed in 94 s. After stopping the original
+  Node, the drill retrieved a 345,730-byte encrypted S3 object using
+  separate read access, verified it, and restored at a different IP.
+  The original Admin signed in, the old session failed, and the original
+  agent reconnected without changes to its trust material. Its running
+  Redis container and post-backup value survived. The restored service did
+  not contact S3 during recovery.
+- Chromium rejected mismatched manual DNS, then approved the corrected
+  address. The new Deployment returned `drill response from a new Deployment`
+  over HTTP. Partial completion and a blocked cache survived restart.
+  After explicitly recreating and adopting the ephemeral cache, the
+  Dashboard completed recovery; the Deployment and survivor still worked
+  after normal restart. A new S3 copy was uploaded and retrieved explicitly.
+- `TestRestoreInstallationBackupOnCleanNode` passed in 35 s. It rejected
+  missing input files, corrupt or truncated artifacts, an untrusted signer,
+  a wrong key, and a newer artifact on the older Release. Interrupted runs
+  blocked ordinary installation, accepted an exact retry into Recovery
+  Mode, and left active and retained destinations intact.
+
+Not exercised: other distributions or architectures, a VM reboot,
+production providers or managed DNS/Certificate issuance, and transfer of
+App Volume or Database data. Neither test skipped on the named substrate.
+
 ### Release
 
 Move the `Unreleased` changes in `CHANGELOG.md` under the new version,
