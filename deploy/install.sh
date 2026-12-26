@@ -919,7 +919,9 @@ wait_for_docker() {
 lock_installation_state() {
 	exec 8<"$DATA_DIR"
 	flock -w 900 8 || die "another operation on $DATA_DIR has not finished; try again"
-	[ "$DATA_DIR" -ef /proc/self/fd/8 ] || die "$DATA_DIR changed while waiting for its lock; try again"
+	lis_locked=$(stat -Lc '%d:%i' /proc/self/fd/8) || die "could not identify the locked data directory"
+	lis_current=$(stat -Lc '%d:%i' "$DATA_DIR" 2>/dev/null) || lis_current=
+	[ "$lis_current" = "$lis_locked" ] || die "$DATA_DIR changed while waiting for its lock; try again"
 }
 
 refuse_recovery_install() {

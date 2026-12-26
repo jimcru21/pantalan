@@ -179,6 +179,20 @@ test "$(cat "$BIN")" = "new binary"
 	assertDecision(t, r, 0)
 }
 
+func TestInstallerRefusesReplacedInstallationDirectory(t *testing.T) {
+	r := runSourced(t, map[string]string{
+		"data/original": "original installation",
+	}, `
+DATA_DIR=$HOST_ROOT/data
+flock() {
+	mv "$DATA_DIR" "$DATA_DIR.old"
+	mkdir "$DATA_DIR"
+}
+lock_installation_state
+`)
+	assertDecision(t, r, 1, "changed while waiting for its lock")
+}
+
 func TestOrdinaryInstallerRefusesRecoveryBeforeSelectingARelease(t *testing.T) {
 	r := runSourced(t, map[string]string{
 		"data/recovery-mode": "pantalan-recovery-v1\n",
