@@ -15,6 +15,12 @@ import (
 	"github.com/pantalan/pantalan/internal/domain"
 )
 
+const (
+	RecoveryDNSCreate   = "create"
+	RecoveryDNSUpdate   = "update"
+	RecoveryDNSConflict = "conflict"
+)
+
 // RecoveryDNSPlan is the exact DNS change an Admin can review, or the
 // independent action still required. It never contains provider credentials.
 type RecoveryDNSPlan struct {
@@ -54,8 +60,10 @@ func (s *DNSService) ReviewRecoveryDomain(ctx context.Context, node string, d do
 }
 
 func (s *DNSService) recoveryDNSPlan(ctx context.Context, node string, d domain.Domain, confirmedIP string) (RecoveryDNSPlan, domain.CloudflareConnection, error) {
-	p := RecoveryDNSPlan{Hostname: d.Hostname, NodeID: node, ReplacementIP: confirmedIP, Authority: d.CertificateAuthority,
-		Proxied: isOriginCA(d), Records: []RecoveryDNSRecord{}}
+	p := RecoveryDNSPlan{
+		Hostname: d.Hostname, NodeID: node, ReplacementIP: confirmedIP, Authority: d.CertificateAuthority,
+		Proxied: isOriginCA(d), Records: []RecoveryDNSRecord{},
+	}
 	conn, zone, found, err := s.zone(ctx, d.Hostname)
 	if err != nil {
 		return p, conn, err
@@ -122,16 +130,16 @@ func (p *RecoveryDNSPlan) planCloudflareDNS() {
 			return
 		}
 		if !p.Manual && r.Type == "A" && r.Managed && r.ID != "" {
-			p.Action, p.RecordID = "update", r.ID
+			p.Action, p.RecordID = RecoveryDNSUpdate, r.ID
 			return
 		}
 	}
 	if !p.Manual && len(p.Records) == 0 {
-		p.Action = "create"
+		p.Action = RecoveryDNSCreate
 		return
 	}
 	if !p.Manual {
-		p.Action = "conflict"
+		p.Action = RecoveryDNSConflict
 	}
 	p.Conflict = "adjust the current DNS records independently; recovery never replaces conflicting records"
 }
@@ -157,10 +165,10 @@ func (s *DNSService) ApplyRecoveryDomain(ctx context.Context, node string, d dom
 		return p, err
 	}
 	if !p.Reconciled {
-		if p.Action != "create" && p.Action != "update" {
+		if p.Action != RecoveryDNSCreate && p.Action != RecoveryDNSUpdate {
 			return p, domain.ConflictingField("dns", p.Conflict)
 		}
-		if p.Action == "create" {
+		if p.Action == RecoveryDNSCreate {
 			err = s.cloudflare.WriteRecord(ctx, conn.Token, p.ZoneID, "", p.Hostname, p.PublicIP, p.Proxied)
 		} else {
 			err = s.updateRecoveryRecord(ctx, conn.Token, p)

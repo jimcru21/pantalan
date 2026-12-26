@@ -1,4 +1,4 @@
-import { useRef, useState, type MouseEvent } from "react";
+import { useRef, useState, type MouseEvent, type ReactNode } from "react";
 import type { RecoveryDecision } from "@/api/generated/service";
 import { useRecoveryDecision } from "@/api/recovery";
 import { Modal } from "@/components/dialog";
@@ -12,7 +12,7 @@ type Action = RecoveryDecision & {
   disabled?: boolean;
   danger?: boolean;
   attestation?: string;
-  confirmation?: { title: string; detail: string; label: string };
+  confirmation?: { title: string; detail: ReactNode; label: string };
 };
 
 export function RecoveryActions({ actions, disabled }: { actions: Action[]; disabled?: boolean }) {
@@ -97,7 +97,7 @@ export function RecoveryActions({ actions, disabled }: { actions: Action[]; disa
                         a.action === selected.action && a.token === selected.token && !a.disabled,
                     )
                   }
-                  data-agent-confirm={confirmation.detail}
+                  data-agent-confirm={confirmation.title}
                   onClick={async () => {
                     const { action, id, token } = selected;
                     try {

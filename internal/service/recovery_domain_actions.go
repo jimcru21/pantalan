@@ -65,15 +65,15 @@ func (r *RecoveryMode) resolveDomain(ctx context.Context, s *domain.RecoveryStat
 			return err
 		}
 		a := inspectedApp(i, ref.AppID)
-		if !usableApp(a) || s.Resolutions["app/"+a.AppID] != "adopt:"+a.SavedContainerID {
+		if !usableApp(a) || s.Resolutions["app/"+a.AppID] != RecoveryAdoptedPrefix+a.SavedContainerID {
 			return recoveryBlocked("verify the Domain's App and its serving Node first")
 		}
-		if !domain.IsFirstNode(ref.NodeID) && s.Resolutions["routes/"+ref.NodeID] != "reviewed" {
+		if !domain.IsFirstNode(ref.NodeID) && s.Resolutions["routes/"+ref.NodeID] != RecoveryRoutesReviewed {
 			return recoveryBlocked("review and publish the serving App Node's routes first")
 		}
 	}
 	dnsKey, certKey := "dns/"+d.Hostname, "certificate/"+d.Hostname
-	if action.Action == "apply-dns" {
+	if action.Action == RecoveryApplyDNS {
 		plan, err := r.serving.dns.ApplyRecoveryDomain(ctx, ref.NodeID, d, s.PublicIP, action.Token)
 		if err != nil {
 			return err
@@ -84,7 +84,7 @@ func (r *RecoveryMode) resolveDomain(ctx context.Context, s *domain.RecoveryStat
 	if err := r.serving.dns.CheckRecoveryDNS(ctx, ref.NodeID, d, s.PublicIP, s.Resolutions[dnsKey]); err != nil {
 		return err
 	}
-	if action.Action == "reissue-certificate" {
+	if action.Action == RecoveryReissueCertificate {
 		if _, err := r.serving.certs.ReissueRecoveryCertificate(ctx, ref.NodeID, d); err != nil {
 			return err
 		}

@@ -1,10 +1,22 @@
 import { useState } from "react";
 import { AuthorityNone, FirstNodeID, type RecoveryState } from "@/api/generated/domain";
-import type { RecoveryChecklist, RecoveryDomain } from "@/api/generated/service";
+import {
+  RecoveryAcknowledged,
+  RecoveryAcknowledgeDomain,
+  RecoveryApplyDNS,
+  RecoveryDNSConflict,
+  RecoveryDNSCreate,
+  RecoveryDNSUpdate,
+  RecoveryReissueCertificate,
+  RecoveryRoutesReviewed,
+  RecoveryUseCertificate,
+  type RecoveryChecklist,
+  type RecoveryDomain,
+} from "@/api/generated/service";
 import { useRecoveryDomain } from "@/api/recovery";
 import { ReadError } from "@/components/read-error";
 import { Button } from "@/components/ui/button";
-import { NodeName, Row, Rows, appVerified } from "@/recovery/RecoveryInventory";
+import { NodeName, Row, Rows, appAcknowledged, appVerified } from "@/recovery/RecoveryInventory";
 import { RecoveryActions } from "@/recovery/RecoveryActions";
 import { formatUTCDateTime } from "@/lib/format";
 
@@ -22,13 +34,7 @@ export function RecoveryDomains({
       {checklist.domains.map((domain) => {
         const app = checklist.inventory.apps.find((item) => item.app_id === domain.app_id);
         const appReady = domain.dashboard || (!!app && appVerified(app, checklist.state));
-        const appHeld =
-          !!app &&
-          !appReady &&
-          (checklist.state.resolutions[`app/${app.app_id}`] === "acknowledged" ||
-            checklist.state.resolutions[`node/${app.node_id}`] === "acknowledged" ||
-            (!!app.saved_node_id &&
-              checklist.state.resolutions[`node/${app.saved_node_id}`] === "acknowledged"));
+        const appHeld = !!app && !appReady && appAcknowledged(app, checklist.state);
         return (
           <DomainRow
             key={domain.hostname}
@@ -59,23 +65,26 @@ function DomainRow({
 }) {
   const id = domain.hostname;
   const [review, setReview] = useState(false);
-  const query = useRecoveryDomain(id, review);
+  const approvedDNS = state.resolutions[`dns/${id}`];
+  const approvedCertificate = state.resolutions[`certificate/${id}`];
+  const previouslyApproved = !!(approvedDNS || approvedCertificate);
+  const query = useRecoveryDomain(id, review || previouslyApproved);
+  const checking = (review || previouslyApproved) && query.isPending;
   const dns = query.data?.dns;
   const cert = query.data?.certificate;
   const acknowledged =
     appHeld ||
-    state.resolutions[`domain/${id}`] === "acknowledged" ||
-    state.resolutions[`node/${domain.node_id}`] === "acknowledged";
+    state.resolutions[`domain/${id}`] === RecoveryAcknowledged ||
+    state.resolutions[`node/${domain.node_id}`] === RecoveryAcknowledged;
   const dnsReady =
-    !!dns?.reconciled &&
-    dns.token === state.resolutions[`dns/${id}`] &&
-    dns.replacement_ip === state.public_ip;
+    !!dns?.reconciled && dns.token === approvedDNS && dns.replacement_ip === state.public_ip;
   const wantsCert = domain.authority !== AuthorityNone;
-  const certReady =
-    !!cert?.held && !cert.expired && state.resolutions[`certificate/${id}`] === domain.node_id;
-  const verified = !query.isError && dnsReady && (!wantsCert || certReady);
+  const certReady = !!cert?.held && !cert.expired && approvedCertificate === domain.node_id;
   const routesReady =
-    domain.node_id === FirstNodeID || state.resolutions[`routes/${domain.node_id}`] === "reviewed";
+    domain.node_id === FirstNodeID ||
+    state.resolutions[`routes/${domain.node_id}`] === RecoveryRoutesReviewed;
+  const verified =
+    appReady && routesReady && query.isSuccess && dnsReady && (!wantsCert || certReady);
   const gate = !state.public_ip
     ? "Confirm the replacement Public IP before applying changes."
     : !state.activated
@@ -85,15 +94,21 @@ function DomainRow({
         : !routesReady
           ? "Publish the serving App Node’s verified routes first."
           : undefined;
-  const dnsChange = dns?.action === "create" || dns?.action === "update";
-  const canApproveDNS = !!dns && !gate && !dnsReady && (dns.reconciled || dnsChange);
-  const canUseCertificate = !gate && dnsReady && wantsCert && !!cert && !certReady;
+  const dnsChange = dns?.action === RecoveryDNSCreate || dns?.action === RecoveryDNSUpdate;
+  const currentReview =
+    review && query.isSuccess && !query.isFetching && dns?.replacement_ip === state.public_ip;
+  const canApproveDNS =
+    currentReview && !!dns && !gate && !dnsReady && (dns.reconciled || dnsChange);
+  const canUseCertificate = currentReview && !gate && dnsReady && wantsCert && !!cert && !certReady;
+  const oldRecord = dns?.records.find((r) => r.id === dns.record_id);
   const reissue = !!cert && (!cert.held || cert.expired);
   const certificateAction = reissue ? "Reissue Certificate" : "Use existing Certificate";
   return (
     <Row
       title={<code className="font-mono">{id}</code>}
-      status={verified ? "verified" : acknowledged ? "acknowledged" : "required"}
+      status={
+        checking ? "checking" : verified ? "verified" : acknowledged ? "acknowledged" : "required"
+      }
     >
       <p className="m-0 text-meta text-muted-foreground">
         {domain.dashboard ? (
@@ -105,19 +120,22 @@ function DomainRow({
         )}{" "}
         · <NodeName id={domain.node_id} />
       </p>
-      {!review && (
-        <div>
-          <Button variant="small" aria-label={`Review ${id}`} onClick={() => setReview(true)}>
-            Review DNS and Certificate
-          </Button>
-        </div>
+      <div>
+        <Button
+          variant="small"
+          aria-label={review ? `Hide review for ${id}` : `Review ${id}`}
+          aria-expanded={review}
+          onClick={async () => {
+            if (!review) await query.refetch();
+            setReview(!review);
+          }}
+        >
+          {review ? "Hide review" : "Review DNS and Certificate"}
+        </Button>
+      </div>
+      {(review || previouslyApproved) && (
+        <ReadError query={query} what={`DNS and Certificate for ${id}`} inline />
       )}
-      {review && query.isPending && (
-        <p className="m-0" role="status">
-          Reading current DNS and Certificate…
-        </p>
-      )}
-      {review && <ReadError query={query} what={`DNS and Certificate for ${id}`} inline />}
       {review && dns && cert && (
         <>
           <p className="m-0">
@@ -149,14 +167,14 @@ function DomainRow({
           )}
           {dns.conflict && (
             <p className="m-0 text-warn">
-              {dns.action === "conflict" ? "DNS conflict: " : "DNS action required: "}
+              {dns.action === RecoveryDNSConflict ? "DNS conflict: " : "DNS action required: "}
               {dns.conflict}. Fix it at the DNS provider and refresh inspection.
             </p>
           )}
           {dnsChange && (
             <p className="m-0">
               Proposed change:{" "}
-              {dns.action === "create"
+              {dns.action === RecoveryDNSCreate
                 ? "create an A record"
                 : "update the reviewed managed A record"}{" "}
               to <code className="font-mono">{dns.public_ip}</code> (
@@ -187,20 +205,20 @@ function DomainRow({
       <RecoveryActions
         disabled={disabled}
         actions={[
-          ...(!verified && !acknowledged
+          ...(!checking && !verified && !acknowledged
             ? [
                 {
-                  action: "acknowledge-domain",
+                  action: RecoveryAcknowledgeDomain,
                   id,
                   label: "Acknowledge and leave blocked",
                   accessibleName: `Acknowledge Domain ${id}`,
                 },
               ]
             : []),
-          ...(canApproveDNS && !query.isError && !query.isFetching
+          ...(canApproveDNS
             ? [
                 {
-                  action: "apply-dns",
+                  action: RecoveryApplyDNS,
                   id,
                   token: dns.token,
                   label: dnsChange ? "Review DNS change" : "Approve matching DNS",
@@ -210,24 +228,46 @@ function DomainRow({
                   confirmation: dnsChange
                     ? {
                         title: "Apply reviewed DNS change?",
-                        detail: `${dns.action === "create" ? "Create" : "Update"} the A record for ${id}${dns.action === "update" ? ` from ${dns.records.find((r) => r.id === dns.record_id)?.content ?? dns.records[0]?.content} to` : " pointing to"} ${dns.public_ip} (${dns.proxied ? "proxied" : "DNS only"}). Pantalan will refuse if the records have changed since this review.`,
+                        detail: (
+                          <>
+                            {dns.action === RecoveryDNSCreate ? "Create" : "Update"} the A record
+                            for <code className="font-mono">{id}</code>
+                            {oldRecord ? (
+                              <>
+                                {" "}
+                                from <code className="font-mono">{oldRecord.content}</code> to
+                              </>
+                            ) : (
+                              " pointing to"
+                            )}{" "}
+                            <code className="font-mono">{dns.public_ip}</code> (
+                            {dns.proxied ? "proxied" : "DNS only"}). Pantalan will refuse if the
+                            records have changed since this review.
+                          </>
+                        ),
                         label: "Apply DNS change",
                       }
                     : undefined,
                 },
               ]
             : []),
-          ...(canUseCertificate && !query.isError && !query.isFetching
+          ...(canUseCertificate
             ? [
                 {
-                  action: reissue ? "reissue-certificate" : "use-certificate",
+                  action: reissue ? RecoveryReissueCertificate : RecoveryUseCertificate,
                   id,
                   label: certificateAction,
                   accessibleName: `${certificateAction} for ${id}`,
                   confirmation: reissue
                     ? {
                         title: "Request a replacement Certificate?",
-                        detail: `Pantalan will request a new Certificate for ${id} on its owning Node. Issuance must succeed before the Domain can use it.`,
+                        detail: (
+                          <>
+                            Pantalan will request a new Certificate for{" "}
+                            <code className="font-mono">{id}</code> on its owning Node. Issuance
+                            must succeed before the Domain can use it.
+                          </>
+                        ),
                         label: "Request Certificate",
                       }
                     : undefined,

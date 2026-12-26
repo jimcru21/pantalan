@@ -101,11 +101,15 @@ test("gates activation, reports failed decisions, and reloads acknowledged block
   });
 
   await screen.findByText(/credentials revoked after/i);
+  expect(
+    screen.getByText(/review external connections before marking access reviewed/),
+  ).toBeVisible();
   expect(namedButton("Activate resolved resources")).toBeDisabled();
   await user.click(namedButton("Mark access reviewed"));
   await within(screen.getByRole("region", { name: "Identity and access" })).findByText(
     "Access review acknowledged.",
   );
+  expect(screen.getByText(/External connection review acknowledged/)).toBeVisible();
   await user.click(namedButton("Acknowledge original Node is fenced"));
   expect(namedButton("Activate resolved resources")).toBeDisabled();
 
@@ -201,6 +205,7 @@ test("shows current DNS conflicts and binds changes to the exact reviewed plan",
   dns.action = "update";
   dns.conflict = undefined;
   dns.token = "reviewed-update";
+  dns.record_id = "record";
   await user.click(namedButton("Refresh inspection"));
   await user.click(
     await screen.findByRole("button", { name: "Review DNS change for dash.example.test" }),
@@ -212,4 +217,70 @@ test("shows current DNS conflicts and binds changes to the exact reviewed plan",
   expect(await within(dialog).findByRole("alert")).toHaveTextContent("DNS review is stale");
   await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
   await screen.findByText(/The live records no longer match the proposed change/);
+});
+
+test("rechecks previously approved DNS and Certificates on reload without offering hidden changes", async () => {
+  const value = checklist();
+  value.state.activated = true;
+  value.state.public_ip = "203.0.113.10";
+  const hostname = "dash.example.test";
+  value.domains.push({ hostname, node_id: "node", dashboard: true, authority: "letsencrypt" });
+  value.state.resolutions[`dns/${hostname}`] = "approved-dns";
+  value.state.resolutions[`certificate/${hostname}`] = "node";
+
+  let drifted = false;
+  const { user, reload } = renderApp("/recovery", {
+    api: {
+      [`GET ${path}`]: () => respond(value),
+      [`GET ${path}/domains/${hostname}`]: () =>
+        json<RecoveryDomainReview>({
+          dns: {
+            hostname,
+            node_id: "node",
+            public_ip: value.state.public_ip,
+            replacement_ip: value.state.public_ip,
+            authority: "letsencrypt",
+            proxied: false,
+            manual: false,
+            records: [
+              {
+                id: "original",
+                type: "A",
+                content: drifted ? "192.0.2.1" : value.state.public_ip,
+                proxied: false,
+                modified_on: "now",
+                managed: true,
+              },
+            ],
+            record_id: "original",
+            action: drifted ? "update" : "none",
+            reconciled: !drifted,
+            token: drifted ? "new-preview" : "approved-dns",
+          },
+          certificate: {
+            hostname,
+            node_id: "node",
+            authority: "letsencrypt",
+            held: true,
+            expired: false,
+          },
+        }),
+    },
+  });
+  const dnsSection = () => within(screen.getByRole("region", { name: "Public IP and DNS" }));
+  await screen.findByRole("region", { name: "Public IP and DNS" });
+  expect(await dnsSection().findByText("Verified")).toBeVisible();
+
+  drifted = true;
+  reload();
+  await screen.findByRole("region", { name: "Public IP and DNS" });
+  expect(await dnsSection().findByText("Action required")).toBeVisible();
+  expect(dnsSection().queryByRole("button", { name: /Review DNS change/ })).not.toBeInTheDocument();
+  await user.click(namedButton(`Review ${hostname}`));
+  expect(await dnsSection().findByText(/Proposed change/)).toBeVisible();
+  expect(
+    dnsSection().getByRole("button", { name: `Review DNS change for ${hostname}` }),
+  ).toBeVisible();
+  await user.click(namedButton(`Hide review for ${hostname}`));
+  expect(dnsSection().queryByRole("button", { name: /Review DNS change/ })).not.toBeInTheDocument();
 });

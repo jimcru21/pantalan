@@ -12,6 +12,9 @@ export interface RecoveryDomainReview {
 //////////
 // source: recovery_domains.go
 
+export const RecoveryDNSCreate = "create";
+export const RecoveryDNSUpdate = "update";
+export const RecoveryDNSConflict = "conflict";
 /**
  * RecoveryDNSPlan is the exact DNS change an Admin can review, or the
  * independent action still required. It never contains provider credentials.
@@ -131,6 +134,32 @@ export interface RecoveryDomain {
   authority: domain.CertificateAuthority;
   dashboard: boolean;
 }
+export const RecoveryReviewAccess = "review-access";
+export const RecoveryFenceOriginal = "fence-original";
+export const RecoveryConfirmPublicIP = "confirm-public-ip";
+export const RecoveryActivate = "activate";
+export const RecoveryAcknowledgeNode = "acknowledge-node";
+export const RecoveryAcknowledgeApp = "acknowledge-app";
+export const RecoveryAcknowledgeDatabase = "acknowledge-database";
+export const RecoveryAcknowledgeDomain = "acknowledge-domain";
+export const RecoveryAdoptApp = "adopt-app";
+export const RecoveryDeployStateless = "deploy-stateless";
+export const RecoveryRestoreAppData = "restore-app-data";
+export const RecoveryAcceptEmptyVolumes = "accept-empty-volumes";
+export const RecoveryAdoptDatabase = "adopt-database";
+export const RecoveryRecreateEphemeral = "recreate-ephemeral";
+export const RecoveryRestoreDatabaseData = "restore-database-data";
+export const RecoveryAcceptEmptyDatabase = "accept-empty-database";
+export const RecoveryApplyDNS = "apply-dns";
+export const RecoveryUseCertificate = "use-certificate";
+export const RecoveryReissueCertificate = "reissue-certificate";
+export const RecoveryPublishNodeRoutes = "publish-node-routes";
+export const RecoveryComplete = "complete";
+export const RecoveryAcknowledged = "acknowledged";
+export const RecoveryRoutesReviewed = "reviewed";
+export const RecoveryAdoptedPrefix = "adopt:";
+export const RecoveryEmptyPrefix = "empty:";
+export const RecoveryContainerRunning = "running";
 export interface RecoveryDecision {
   action: string;
   id?: string;

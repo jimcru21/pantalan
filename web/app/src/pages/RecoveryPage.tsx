@@ -2,6 +2,13 @@ import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router";
 import type { RecoveryState } from "@/api/generated/domain";
+import {
+  RecoveryActivate,
+  RecoveryComplete,
+  RecoveryConfirmPublicIP,
+  RecoveryFenceOriginal,
+  RecoveryReviewAccess,
+} from "@/api/generated/service";
 import { refreshRecovery, useRecovery, useRecoveryDecision } from "@/api/recovery";
 import { Field, FormAlert, inputClass } from "@/components/form";
 import { Panel } from "@/components/panel";
@@ -55,11 +62,12 @@ export function RecoveryPage() {
             <div className={body}>
               <p className="m-0 text-warn">{checklist.access_warning}</p>
               <p className={guidance}>
-                Review the Admin account and Token in{" "}
-                <Link to="/settings/account">Account settings</Link>, Node trust, and credentials
-                for external connections. Treat post-backup revocations as undone until you verify
-                them; revoke access with the provider and rotate credentials as needed. Old
-                Dashboard sessions cannot sign in.
+                Review the Admin account in <Link to="/settings/account">Account settings</Link>.
+                Check <code className="font-mono">PANTALAN_ADMIN_TOKEN</code> in{" "}
+                <code className="font-mono">/etc/pantalan/pantalan.env</code> on the replacement
+                Node. If the restored Token was revoked or exposed, replace it, restart Pantalan,
+                and update authorized API clients before marking access reviewed. Verify Node trust.
+                Old Dashboard sessions cannot sign in.
               </p>
               <p className={guidance}>
                 Fence the original Node before activating: shut it down or isolate it from traffic,
@@ -82,12 +90,19 @@ export function RecoveryPage() {
                 disabled={disabled}
                 actions={[
                   ...(!state.access_reviewed
-                    ? [{ action: "review-access", label: "Mark access reviewed" }]
+                    ? [
+                        {
+                          action: RecoveryReviewAccess,
+                          label: "Mark access reviewed",
+                          attestation:
+                            "Records that you have reviewed restored Admin access, Node trust, and external connections",
+                        },
+                      ]
                     : []),
                   ...(!state.original_fenced
                     ? [
                         {
-                          action: "fence-original",
+                          action: RecoveryFenceOriginal,
                           label: "Acknowledge original Node is fenced",
                           attestation:
                             "Confirms that you have isolated the original Node from production",
@@ -145,6 +160,11 @@ export function RecoveryPage() {
           </Panel>
           <Panel title="Certificates and connections">
             <div className={body}>
+              <p className="m-0 font-semibold" role="status">
+                {state.access_reviewed
+                  ? "External connection review acknowledged. Provider access is not verified by this checklist."
+                  : "Action required: review external connections before marking access reviewed."}
+              </p>
               <p className={guidance}>
                 Review restored <Link to="/github-connections">GitHub connections</Link>, the{" "}
                 <Link to="/dns">Cloudflare Connection</Link>, and the{" "}
@@ -205,7 +225,9 @@ export function RecoveryPage() {
                   <p className={guidance}>
                     Check completion after resolving or acknowledging each discrepancy. If anything
                     remains acknowledged but unresolved, Pantalan saves partial completion without
-                    releasing those resources.
+                    releasing those resources. Scheduled Database Backups may resume for adopted
+                    Databases whose observed identities still match; other automatic changes stay
+                    suspended until full recovery.
                   </p>
                   <RecoveryActions
                     disabled={disabled}
@@ -213,14 +235,14 @@ export function RecoveryPage() {
                       state.activated
                         ? [
                             {
-                              action: "complete",
+                              action: RecoveryComplete,
                               label: "Check completion",
                               disabled: !state.public_ip,
                             },
                           ]
                         : [
                             {
-                              action: "activate",
+                              action: RecoveryActivate,
                               label: "Activate resolved resources",
                               attestation:
                                 "Allows resolved resources to resume; unresolved resources stay blocked",
@@ -259,7 +281,7 @@ function PublicIP({ state, disabled }: { state: RecoveryState; disabled: boolean
           onSubmit={(event) => {
             event.preventDefault();
             if (!disabled && !change.isPending && ip.trim() && ip.trim() !== state.public_ip)
-              change.mutate({ action: "confirm-public-ip", public_ip: ip.trim() });
+              change.mutate({ action: RecoveryConfirmPublicIP, public_ip: ip.trim() });
           }}
         >
           <Field label="Replacement Public IPv4">
