@@ -50,14 +50,18 @@ func agentCmd(ctx context.Context, inv invocation) int {
 	sampler := nodeinfo.NewSampler(nodeinfo.Host{ProcRoot: a.ProcRoot}, a.Log, time.Now)
 	go sampler.Run(ctx, nil)
 	docker := nodeinfo.NewDocker(a.DockerSocket, nil, time.Now)
-	a.Node = &nodeinfo.AgentReader{Host: sampler, Docker: docker, Now: time.Now,
-		PublicIP: publicip.New(publicip.Deps{InterfaceAddrs: net.InterfaceAddrs, WhatsMyIPURL: inv.world.WhatsMyIPURL, Now: time.Now})}
+	node := &nodeinfo.AgentReader{
+		Host: sampler, Docker: docker, Now: time.Now,
+		PublicIP: publicip.New(publicip.Deps{InterfaceAddrs: net.InterfaceAddrs, WhatsMyIPURL: inv.world.WhatsMyIPURL, Now: time.Now}),
+	}
+	a.Node = node
 	a.Firewall = nodeFirewall(docker, firewall.RolePorts(domain.NodeRole(role)))
 	a.SSHStatus = sshstatus.System{}
 	a.SSHProtection = sshprotection.System{Listeners: sshstatus.StandardListeners}
 	a.Version = buildInfo().Version
 	a.Log.Info("starting the Node agent", "version", buildInfo().Version, "server", a.Server)
 	if role == string(domain.NodeRoleApp) {
+		node.RestoreSpace = docker.VolumeRestoreSpaceAt
 		a.ProjectStream = nodeinfo.DialProject(docker)
 		if err := a.ServePrivateRelays(ctx, nodelink.RelaySocketDir); err != nil {
 			fmt.Fprintln(inv.stdio.Err, "pantalan: serve private App endpoints:", err)

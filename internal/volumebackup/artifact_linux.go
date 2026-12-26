@@ -119,7 +119,7 @@ func Seal(ctx context.Context, out io.Writer, ciphertext io.Reader, meta Manifes
 type Verified struct {
 	meta        Manifest
 	fingerprint string
-	dataBytes   int64
+	archiveSize archiveSize
 	in          io.ReaderAt
 	start, size int64
 	digest      [sha256.Size]byte
@@ -137,7 +137,7 @@ func (v *Verified) Fingerprint() string { return v.fingerprint }
 
 // DataBytes counts logical regular file bytes, with each hardlinked inode
 // counted once. It excludes filesystem allocation and metadata overhead.
-func (v *Verified) DataBytes() int64 { return v.dataBytes }
+func (v *Verified) DataBytes() int64 { return v.archiveSize.dataBytes }
 
 // Verify runs on Pantalan's Node with trust from the independent Recovery Kit.
 // It checks the complete artifact, including the archive, without disk writes.
@@ -183,7 +183,7 @@ func Verify(ctx context.Context, in io.ReaderAt, size int64, trust domain.Instal
 		return nil, fmt.Errorf("wrong Recovery Key: this Volume Backup needs %s", meta.RecipientFingerprint)
 	}
 	v := &Verified{meta: meta, fingerprint: service.InstallationBackupFingerprint(message), in: in, start: start, size: size - start - footerSize, digest: [sha256.Size]byte(sum), key: key}
-	v.dataBytes, err = v.scan(ctx, nil, nil)
+	v.archiveSize, err = v.scan(ctx, nil, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -199,22 +199,22 @@ func (v *Verified) WriteArchive(ctx context.Context, out io.Writer) error {
 	return err
 }
 
-func (v *Verified) scan(ctx context.Context, out io.Writer, target *extractor) (int64, error) {
+func (v *Verified) scan(ctx context.Context, out io.Writer, target *extractor) (archiveSize, error) {
 	digest := sha256.New()
 	ciphertext := io.TeeReader(contextReader{ctx, io.NewSectionReader(v.in, v.start, v.size)}, digest)
 	plaintext, err := age.Decrypt(ciphertext, v.key)
 	if err != nil {
-		return 0, fmt.Errorf("decrypt Volume Backup: %w", err)
+		return archiveSize{}, fmt.Errorf("decrypt Volume Backup: %w", err)
 	}
 	if out != nil {
 		plaintext = io.TeeReader(plaintext, out)
 	}
 	n, err := scanArchive(ctx, plaintext, v.meta.Volumes, target)
 	if err != nil {
-		return 0, fmt.Errorf("read Volume Backup archive: %w", err)
+		return archiveSize{}, fmt.Errorf("read Volume Backup archive: %w", err)
 	}
 	if !bytes.Equal(digest.Sum(nil), v.digest[:]) {
-		return 0, errors.New("Volume Backup ciphertext does not match its signature")
+		return archiveSize{}, errors.New("Volume Backup ciphertext does not match its signature")
 	}
 	return n, nil
 }

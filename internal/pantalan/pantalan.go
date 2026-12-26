@@ -168,6 +168,10 @@ type Edges struct {
 	// BackupDir is where Databases' Backups are kept.
 	BackupDir                 string
 	BackupUpload              service.BackupUploader
+	VolumeRestoreDownload     service.VolumeRestoreDownload
+	VolumeRestoreVerify       service.VolumeRestoreVerify
+	VolumeRestoreContainer    func(context.Context, string) (service.VolumeRestoreContainer, error)
+	VolumeRestoreSpace        func(context.Context) (service.VolumeRestoreSpace, error)
 	InstallationBackupCapture service.InstallationBackupCapture
 	InstallationBackupTicks   <-chan time.Time
 	Files                     fs.FS // the built SPA
@@ -207,6 +211,7 @@ type Edges struct {
 // stream, which Crashes are heard from.
 type AppNodeDocker struct {
 	RecoveryInventory func(context.Context) (domain.RecoveryInventory, error)
+	RestoreContainer  func(context.Context, string) (service.VolumeRestoreContainer, error)
 	Runtime           service.Runtime
 	Containers        service.ContainerLogs
 	Usage             service.UsageReader
@@ -224,6 +229,7 @@ type Running struct {
 	Admins        *service.AdminService
 	Apps          *service.AppService
 	Nodes         *service.NodeService
+	VolumeRestore *service.VolumeRestorePreparer
 
 	// BuildNodeRegistryRelay is the bound address, or empty if disabled.
 	BuildNodeRegistryRelay string
@@ -291,7 +297,10 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	runtime := usage.ExpectingStops(e.Runtime)
 	var eventsMu sync.Mutex
 	appNodeEvents := map[string]EventStream{} // by Node ID
-	firstDocker := service.NodeDocker{Runtime: runtime, Containers: e.Containers, Usage: e.Usage, SyncPrivateRelays: e.PrivateRelays, RecoveryInventory: e.RecoveryInventory}
+	firstDocker := service.NodeDocker{
+		Runtime: runtime, Containers: e.Containers, Usage: e.Usage, SyncPrivateRelays: e.PrivateRelays,
+		RecoveryInventory: e.RecoveryInventory, RestoreContainer: e.VolumeRestoreContainer, RestoreSpace: e.VolumeRestoreSpace,
+	}
 	if e.LocalImages != nil {
 		firstDocker.ImageDocker = func() (service.ImageDocker, error) { return e.LocalImages, nil }
 	}
@@ -312,7 +321,10 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		eventsMu.Unlock()
 		return service.NodeDocker{
 			Runtime: usage.ExpectingStops(d.Runtime), Containers: d.Containers, Usage: d.Usage, SyncPrivateRelays: d.PrivateRelays,
-			RecoveryInventory: d.RecoveryInventory,
+			RecoveryInventory: d.RecoveryInventory, RestoreContainer: d.RestoreContainer,
+			RestoreSpace: func(ctx context.Context) (service.VolumeRestoreSpace, error) {
+				return nodes.ReadVolumeRestoreSpace(ctx, id)
+			},
 			ImageDocker: func() (service.ImageDocker, error) {
 				return nodes.ImageDockerOnLink(id, e.LinkedImages)
 			},
@@ -326,6 +338,12 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		}
 	}
 	usage.UseAppNodes(appNodes)
+	if e.VolumeRestoreDownload != nil && e.VolumeRestoreVerify != nil {
+		r.VolumeRestore = service.NewVolumeRestorePreparer(service.VolumeRestoreDeps{
+			Store: store, Download: e.VolumeRestoreDownload, Verify: e.VolumeRestoreVerify,
+			Inspect: appNodes.InspectVolumeRestore, ScratchDir: e.DataDir,
+		})
+	}
 	serving := service.NewServing(service.ServingDeps{Apps: store, Deployments: store, AppNodes: appNodes, BanStore: store, Log: log, RecoveryMode: e.RecoveryMode})
 	if err := serving.LoadAppBans(ctx); err != nil {
 		return nil, fmt.Errorf("open shared App IP bans: %w", err)

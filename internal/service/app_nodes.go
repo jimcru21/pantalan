@@ -70,6 +70,8 @@ type AppNode interface {
 // Runtime its containers run in, and what reads their Logs and Usage.
 type NodeDocker struct {
 	RecoveryInventory func(context.Context) (domain.RecoveryInventory, error)
+	RestoreContainer  func(context.Context, string) (VolumeRestoreContainer, error)
+	RestoreSpace      func(context.Context) (VolumeRestoreSpace, error)
 	Runtime           Runtime
 	Containers        ContainerLogs
 	ImageDocker       func() (ImageDocker, error)

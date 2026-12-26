@@ -41,6 +41,7 @@ import (
 	"github.com/pantalan/pantalan/internal/sshstatus"
 	"github.com/pantalan/pantalan/internal/store/sqlite"
 	"github.com/pantalan/pantalan/internal/upgrader"
+	"github.com/pantalan/pantalan/internal/volumebackup"
 	"github.com/pantalan/pantalan/internal/webhook"
 	"github.com/pantalan/pantalan/web"
 )
@@ -178,6 +179,7 @@ func serve(ctx context.Context, log *slog.Logger, cfg config.Config, store *sqli
 		return pantalan.AppNodeDocker{
 			Runtime: rt, Containers: api, Usage: nodeinfo.UsageReader{Docker: api}, Events: nodeinfo.NewEventStream(api, log),
 			RecoveryInventory: rt.RecoveryInventory,
+			RestoreContainer:  rt.VolumeRestoreContainer,
 			PrivateRelays: func(ctx context.Context, project string, desired []service.PrivateRelay) error {
 				return rt.PrivateRelays(ctx, "/usr/local/bin/pantalan", nodelink.RelaySocketDir, project, desired)
 			},
@@ -251,14 +253,18 @@ func serve(ctx context.Context, log *slog.Logger, cfg config.Config, store *sqli
 		NodeAgents: func(nodes *service.NodeService, private *service.PrivateApps, stopping <-chan struct{}) http.Handler {
 			return nodelink.Endpoint{Nodes: nodes, Stopping: stopping, Log: log, Private: private.Dial}
 		},
-		DashboardKey:     func() string { return dashtls.KeyPin(certs.Current().Leaf()) },
-		DashboardPort:    dashboardPort,
-		CertificatesMade: func(c *service.CertificateService) { certificates.CertificateService = c },
-		Log:              log,
-		Now:              world.now,
-		DataDir:          cfg.DataDir,
-		BackupDir:        filepath.Join(cfg.DataDir, "backups"),
-		BackupUpload:     backupstorage.Upload,
+		DashboardKey:           func() string { return dashtls.KeyPin(certs.Current().Leaf()) },
+		DashboardPort:          dashboardPort,
+		CertificatesMade:       func(c *service.CertificateService) { certificates.CertificateService = c },
+		Log:                    log,
+		Now:                    world.now,
+		DataDir:                cfg.DataDir,
+		BackupDir:              filepath.Join(cfg.DataDir, "backups"),
+		BackupUpload:           backupstorage.Upload,
+		VolumeRestoreDownload:  backupstorage.Download,
+		VolumeRestoreVerify:    volumebackup.VerifyForRestore,
+		VolumeRestoreContainer: runtime.VolumeRestoreContainer,
+		VolumeRestoreSpace:     dockerAPI.VolumeRestoreSpace,
 		InstallationBackupCapture: installationbackup.Capture{
 			DataDir: cfg.DataDir, Release: bin.Version, State: installationBackupState(),
 			Settings: func() (map[string]string, error) { return config.InstallationSettings(getenv), nil },
