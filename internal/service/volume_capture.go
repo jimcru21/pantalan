@@ -121,6 +121,10 @@ func (d *Deployer) VolumeCaptureStatus(ctx context.Context, appID string) (Volum
 // after prior-state handling, or leaves a durable exclusion if the Node has
 // become unreachable. Do not fetch staged bytes while the status is pending.
 func (d *Deployer) CaptureVolumes(ctx context.Context, appID string, opts VolumeCaptureOptions) (VolumeCaptureStatus, error) {
+	return d.captureVolumes(ctx, appID, domain.NewID(), opts)
+}
+
+func (d *Deployer) captureVolumes(ctx context.Context, appID, id string, opts VolumeCaptureOptions) (VolumeCaptureStatus, error) {
 	if !opts.AllowDowntime {
 		return VolumeCaptureStatus{}, domain.InvalidField("allow_downtime", "Confirm that this Volume Backup may stop the App.")
 	}
@@ -143,7 +147,6 @@ func (d *Deployer) CaptureVolumes(ctx context.Context, appID string, opts Volume
 	if err != nil {
 		return VolumeCaptureStatus{}, err
 	}
-	id := domain.NewID()
 	status, err := d.volumeCapturePlan(ctx, appID, id)
 	if err != nil {
 		return status, err
@@ -157,6 +160,15 @@ func (d *Deployer) CaptureVolumes(ctx context.Context, appID string, opts Volume
 		return status, err
 	}
 	defer release()
+	if d.deps.VolumeBackups != nil {
+		b, err := d.deps.VolumeBackups.OutstandingVolumeBackup(ctx, appID)
+		if err == nil && b.ID != id {
+			return status, errVolumeBackupOutstanding
+		}
+		if err != nil && !errors.Is(err, domain.ErrNotFound) {
+			return status, err
+		}
+	}
 	status, err = d.volumeCapturePlan(ctx, appID, id)
 	if err != nil {
 		return status, err

@@ -262,6 +262,7 @@ func serve(ctx context.Context, log *slog.Logger, cfg config.Config, store *sqli
 		DataDir:                cfg.DataDir,
 		BackupDir:              filepath.Join(cfg.DataDir, "backups"),
 		BackupUpload:           backupstorage.Upload,
+		SealVolumeBackup:       volumebackup.SealCapture,
 		VolumeRestoreDownload:  backupstorage.Download,
 		VolumeRestoreVerify:    volumebackup.VerifyForRestore,
 		VolumeRestoreContainer: runtime.VolumeRestoreContainer,

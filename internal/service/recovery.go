@@ -23,6 +23,9 @@ func (d *Deployer) Recover(ctx context.Context) error {
 	if err := d.recoverVolumeCaptures(ctx, ""); err != nil {
 		return fmt.Errorf("recover Volume captures: %w", err)
 	}
+	if err := d.recoverVolumeBackups(ctx); err != nil {
+		return fmt.Errorf("recover Volume Backup history: %w", err)
+	}
 	apps, err := d.deps.Apps.ListApps(ctx)
 	if err != nil {
 		return fmt.Errorf("list apps: %w", err)

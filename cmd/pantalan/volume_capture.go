@@ -33,9 +33,26 @@ func volumeCaptureCmd(ctx context.Context, inv invocation) int {
 		cancel()
 	}()
 	capture := docker.NewVolumeCapturer(docker.On(inv.world.DockerSocket), docker.VolumeCaptureStateDir)
-	reply, err := capture.VolumeCapture(ctx, req)
-	if err == nil {
-		err = json.NewEncoder(inv.stdio.Out).Encode(reply)
+	var err error
+	switch req.Action {
+	case service.VolumeCaptureRead:
+		var source io.ReadCloser
+		if source, err = capture.OpenVolumeCapture(ctx, req.AppID, req.ID); err == nil {
+			defer source.Close()
+			// A single ready byte precedes ciphertext; no whole-file buffering.
+			if _, err = inv.stdio.Out.Write([]byte{1}); err == nil {
+				_, err = io.Copy(inv.stdio.Out, source)
+			}
+		}
+	case service.VolumeCaptureDiscard:
+		if err = capture.DiscardVolumeCapture(ctx, req.AppID, req.ID); err == nil {
+			err = json.NewEncoder(inv.stdio.Out).Encode(service.VolumeCaptureReply{})
+		}
+	default:
+		var reply service.VolumeCaptureReply
+		if reply, err = capture.VolumeCapture(ctx, req); err == nil {
+			err = json.NewEncoder(inv.stdio.Out).Encode(reply)
+		}
 	}
 	if err != nil {
 		fmt.Fprintln(inv.stdio.Err, "Volume capture:", err)

@@ -30,6 +30,17 @@ func (d *Deployer) DeleteApp(ctx context.Context, appID string) error {
 	if err := d.checkAppVolumeOperation(ctx, appID); err != nil {
 		return err
 	}
+	if d.deps.VolumeBackups != nil {
+		d.volumeBackupMu.Lock()
+		b, err := d.outstandingVolumeBackup(ctx, appID)
+		d.volumeBackupMu.Unlock()
+		if err == nil && b.Outstanding() {
+			return errVolumeBackupOutstanding
+		}
+		if err != nil && !errors.Is(err, domain.ErrNotFound) {
+			return err
+		}
+	}
 
 	app, err := d.deps.Apps.GetApp(ctx, appID)
 	if err != nil {

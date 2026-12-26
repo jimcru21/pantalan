@@ -3,6 +3,7 @@ package docker
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -44,4 +45,41 @@ func (volumeCaptureHelper) VolumeCapture(ctx context.Context, req service.Volume
 		err = fmt.Errorf("local Volume capture helper: %w", err)
 	}
 	return reply, err
+}
+
+type volumeCaptureConn struct {
+	net.Conn
+	stop func() bool
+}
+
+func (c volumeCaptureConn) Close() error {
+	c.stop()
+	return c.Conn.Close()
+}
+
+func (volumeCaptureHelper) OpenVolumeCapture(ctx context.Context, app, id string) (io.ReadCloser, error) {
+	conn, err := (&net.Dialer{}).DialContext(ctx, "unix", VolumeCaptureSocket)
+	if err != nil {
+		return nil, err
+	}
+	stream := volumeCaptureConn{Conn: conn, stop: context.AfterFunc(ctx, func() { conn.Close() })}
+	req := service.VolumeCaptureRequest{Action: service.VolumeCaptureRead, AppID: app, ID: id}
+	if err := json.NewEncoder(stream).Encode(req); err != nil {
+		stream.Close()
+		return nil, err
+	}
+	var ready [1]byte
+	if _, err := io.ReadFull(stream, ready[:]); err != nil || ready[0] != 1 {
+		stream.Close()
+		return nil, errors.New("the local Volume capture helper could not open staging")
+	}
+	return stream, nil
+}
+
+func (h volumeCaptureHelper) DiscardVolumeCapture(ctx context.Context, app, id string) error {
+	reply, err := h.VolumeCapture(ctx, service.VolumeCaptureRequest{Action: service.VolumeCaptureDiscard, AppID: app, ID: id})
+	if err == nil && reply.Problem != "" {
+		err = errors.New(reply.Problem)
+	}
+	return err
 }

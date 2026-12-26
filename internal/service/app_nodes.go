@@ -34,6 +34,7 @@ func (a *AppNodes) streamProject(ctx context.Context, project, node, container s
 // Pantalan comes to do on an App Node is a method here and on both.
 type AppNode interface {
 	VolumeCaptureNode
+	VolumeCaptureArtifacts
 	// Docker is its Docker, given even while it can't be reached; an error
 	// when an added App Node's couldn't be made.
 	Docker() (NodeDocker, error)

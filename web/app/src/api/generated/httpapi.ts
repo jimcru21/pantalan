@@ -1506,6 +1506,16 @@ export interface UsageDisk {
 }
 
 //////////
+// source: volume_backup.go
+
+export interface VolumeBackupRequest {
+  allow_downtime: boolean;
+}
+export interface DiscardVolumeBackupRequest {
+  confirm: boolean;
+}
+
+//////////
 // source: volumes.go
 
 /**
