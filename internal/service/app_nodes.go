@@ -69,14 +69,24 @@ type AppNode interface {
 // NodeDocker is an App Node's Docker as the services use it: the
 // Runtime its containers run in, and what reads their Logs and Usage.
 type NodeDocker struct {
-	Runtime     Runtime
-	Containers  ContainerLogs
-	ImageDocker func() (ImageDocker, error)
+	RecoveryInventory func(context.Context) (domain.RecoveryInventory, error)
+	Runtime           Runtime
+	Containers        ContainerLogs
+	ImageDocker       func() (ImageDocker, error)
 	// Usage reads its containers' Usage (ReadContainers); the Node's own
 	// comes from elsewhere.
 	Usage UsageReader
 	// SyncPrivateRelays changes the private TCP endpoints on this Node's Docker bridges.
 	SyncPrivateRelays func(ctx context.Context, project string, desired []PrivateRelay) error
+}
+
+func (d NodeDocker) readRecoveryInventory(ctx context.Context) (domain.RecoveryInventory, error) {
+	if d.RecoveryInventory == nil {
+		return domain.RecoveryInventory{}, ErrNotConnected
+	}
+	ctx, cancel := context.WithTimeout(ctx, nodeReadTimeout)
+	defer cancel()
+	return d.RecoveryInventory(ctx)
 }
 
 // shortUsage gives up reading all of an App Node's containers after

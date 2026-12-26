@@ -22,8 +22,9 @@ import (
 // NodeService keeps the Nodes and the links of their Node agents. The
 // Node Pantalan is installed on can't be removed.
 type NodeService struct {
-	nodes  NodeRepository
-	agents NodeAgentVersion
+	recoveryLink bool
+	nodes        NodeRepository
+	agents       NodeAgentVersion
 	// A move keeps its old Node until the old route and container are retired.
 	movesMu     sync.Mutex
 	moveSources map[string]int
@@ -221,19 +222,31 @@ func (s *NodeService) OnConnect(f func(linked context.Context, id string)) {
 	s.connected = f
 }
 
+// PreserveRecoveryLinks accepts authenticated reconnects without rewriting
+// restored Node registrations or automatically replacing the Node agent.
+func (s *NodeService) PreserveRecoveryLinks() {
+	s.recoveryLink = true
+}
+
 // Connect records that the Node agent of Node id is connected over link,
 // reporting hostname and version, until link is done. A link it had
 // before is closed. One of another version than Pantalan's is sent
 // Pantalan's binary to replace itself with.
 func (s *NodeService) Connect(ctx context.Context, id, hostname, version string, link NodeLink) error {
-	if err := s.nodes.SetNodeHostname(ctx, id, hostname); err != nil {
-		return err
+	if !s.recoveryLink {
+		if err := s.nodes.SetNodeHostname(ctx, id, hostname); err != nil {
+			return err
+		}
 	}
 	linked, unlinked := context.WithCancel(context.Background())
 	s.mu.Lock()
 	old := s.links[id]
 	s.links[id] = link
-	s.versionLocked(id, version, link)
+	if !s.recoveryLink {
+		s.versionLocked(id, version, link)
+	} else {
+		s.changedLocked()
+	}
 	if stop := s.linked[id]; stop != nil {
 		stop()
 	}

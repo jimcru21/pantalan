@@ -66,7 +66,7 @@ func serveCmd(ctx context.Context, inv invocation) int {
 	log := slog.New(logs)
 	bin := buildInfo()
 	log.Info("starting", "version", bin.Version, "revision", bin.Revision, "go", bin.GoVersion)
-	if err := serve(ctx, log, cfg, store, inv.getenv, inv.world, bin); err != nil {
+	if err := serve(ctx, log, cfg, store, inv.getenv, inv.world, bin, false, ""); err != nil {
 		log.Error("pantalan exited", "err", err)
 		return 1
 	}
@@ -84,7 +84,7 @@ func (l *certificatesLater) hasCertificate(host string) bool {
 	return ok
 }
 
-func serve(ctx context.Context, log *slog.Logger, cfg config.Config, store *sqlite.Store, getenv func(string) string, world World, bin binary) error {
+func serve(ctx context.Context, log *slog.Logger, cfg config.Config, store *sqlite.Store, getenv func(string) string, world World, bin binary, recovering bool, recoveryNotify string) error {
 	// HTTPS is optional: without it Apps are served over plain HTTP, and
 	// no Domain can get a Certificate, so it is bound before they start.
 	httpsListener, noHTTPS := net.Listen("tcp", cfg.ProxyTLSAddr)
@@ -145,7 +145,13 @@ func serve(ctx context.Context, log *slog.Logger, cfg config.Config, store *sqli
 		return fmt.Errorf("PANTALAN_DASHBOARD_ADDR: %w", err)
 	}
 	// The first scheduled Installation Backup can run as soon as Start returns.
-	certs, generated, err := dashtls.Open(ctx, cfg.DataDir, time.Now())
+	var certs *dashtls.Manager
+	var generated bool
+	if recovering {
+		certs, err = dashtls.OpenRestored(cfg.DataDir)
+	} else {
+		certs, generated, err = dashtls.Open(ctx, cfg.DataDir, time.Now())
+	}
 	if err != nil {
 		return err
 	}
@@ -171,6 +177,7 @@ func serve(ctx context.Context, log *slog.Logger, cfg config.Config, store *sqli
 		rt := docker.On(socket)
 		return pantalan.AppNodeDocker{
 			Runtime: rt, Containers: api, Usage: nodeinfo.UsageReader{Docker: api}, Events: nodeinfo.NewEventStream(api, log),
+			RecoveryInventory: rt.RecoveryInventory,
 			PrivateRelays: func(ctx context.Context, project string, desired []service.PrivateRelay) error {
 				return rt.PrivateRelays(ctx, "/usr/local/bin/pantalan", nodelink.RelaySocketDir, project, desired)
 			},
@@ -179,7 +186,7 @@ func serve(ctx context.Context, log *slog.Logger, cfg config.Config, store *sqli
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
 	running, err := pantalan.Start(ctx, pantalan.Edges{
-		Store:  store,
+		Store: store, RecoveryMode: recovering, RecoveryInventory: runtime.RecoveryInventory,
 		Source: source.Git{},
 		Builders: map[domain.BuildType]service.Builder{
 			domain.BuildDockerfile: build.Dockerfile{},
@@ -284,24 +291,26 @@ func serve(ctx context.Context, log *slog.Logger, cfg config.Config, store *sqli
 		running.Wait()
 	}()
 
-	renewCertificate(ctx, log, certs, running.Notifications)
-	cert := certs.Current()
-	log.Info("tls certificate", "fingerprint", cert.Fingerprint(), "expires", cert.Leaf().NotAfter, "generated", generated)
-	renewals.Go(func() {
-		for {
-			select {
-			case t := <-daily:
-				renewCertificate(ctx, log, certs, running.Notifications)
+	if !recovering {
+		renewCertificate(ctx, log, certs, running.Notifications)
+		renewals.Go(func() {
+			for {
 				select {
-				case maintenance <- t:
+				case t := <-daily:
+					renewCertificate(ctx, log, certs, running.Notifications)
+					select {
+					case maintenance <- t:
+					case <-ctx.Done():
+						return
+					}
 				case <-ctx.Done():
 					return
 				}
-			case <-ctx.Done():
-				return
 			}
-		}
-	})
+		})
+	}
+	cert := certs.Current()
+	log.Info("tls certificate", "fingerprint", cert.Fingerprint(), "expires", cert.Leaf().NotAfter, "generated", generated)
 
 	// One each: serving HTTP/2 writes to it.
 	dashboardTLS := func() *tls.Config {
@@ -372,6 +381,16 @@ func serve(ctx context.Context, log *slog.Logger, cfg config.Config, store *sqli
 		}()
 	}
 
+	if recoveryNotify != "" {
+		if err := notifyRecoveryReady(recoveryNotify, recovering); err != nil {
+			for _, ln := range listeners {
+				if ln != nil {
+					ln.Close()
+				}
+			}
+			return err
+		}
+	}
 	select {
 	case <-ctx.Done():
 		log.Info("shutting down")

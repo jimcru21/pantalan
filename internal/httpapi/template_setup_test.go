@@ -442,6 +442,7 @@ func TestTemplateSetupUpgradeAfterQueueAdmissionButBeforeDeploymentWrite(t *test
 		DROP TABLE installation_backups;
 		DROP TABLE installation_backup_schedule;
 		DROP TABLE installation_backup_keys;
+		DROP TABLE installation_recovery;
 		PRAGMA user_version = 64`)
 	closeErr := db.Close()
 	if err != nil || closeErr != nil {
@@ -491,6 +492,7 @@ func TestTemplateSetupUpgradeScrubsTheOldAppCheckpointWithoutRecreatingIt(t *tes
 		DROP TABLE installation_backups;
 		DROP TABLE installation_backup_schedule;
 		DROP TABLE installation_backup_keys;
+		DROP TABLE installation_recovery;
 		PRAGMA user_version = 67`, secret, setupID)
 	closeErr := db.Close()
 	if err != nil || closeErr != nil {

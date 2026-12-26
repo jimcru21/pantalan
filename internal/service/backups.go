@@ -21,12 +21,15 @@ const (
 	// backupErrorTail is how many of its last lines of output a failed
 	// Backup shows.
 	backupErrorTail = 20
+
+	localBackupUnavailable = "the local Backup file isn't available on this Node"
 )
 
 var (
-	errBackingUp = fmt.Errorf("%w: a Backup of this Database is running; wait for it to end", domain.ErrConflict)
-	errNotUp     = fmt.Errorf("%w: the Database isn't running; start it to back it up", domain.ErrConflict)
-	errNoBackups = fmt.Errorf("%w: a Redis Database has no Backups", domain.ErrConflict)
+	errBackingUp              = fmt.Errorf("%w: a Backup of this Database is running; wait for it to end", domain.ErrConflict)
+	errNotUp                  = fmt.Errorf("%w: the Database isn't running; start it to back it up", domain.ErrConflict)
+	errNoBackups              = fmt.Errorf("%w: a Redis Database has no Backups", domain.ErrConflict)
+	errLocalBackupUnavailable = fmt.Errorf("%w: %s", domain.ErrConflict, localBackupUnavailable)
 )
 
 // BackUp takes a manual Backup of the running Database with ID id: it
@@ -46,6 +49,11 @@ func (s *DatabaseService) BackUp(ctx context.Context, id string) (domain.Backup,
 // with ID id and makes it the Database's activity; the caller takes it
 // with take. Its App Node must be reachable.
 func (s *DatabaseService) startBackup(ctx context.Context, id string, kind domain.BackupKind) (db domain.Database, b domain.Backup, take func(), err error) {
+	if s.deps.RecoveryBackup != nil {
+		if err := s.deps.RecoveryBackup(ctx, id, kind); err != nil {
+			return domain.Database{}, domain.Backup{}, nil, err
+		}
+	}
 	s.runs.mu.Lock()
 	defer s.runs.mu.Unlock()
 	db, err = s.databaseWithBackups(ctx, id)
@@ -112,17 +120,31 @@ func (s *DatabaseService) SetBackupSchedule(ctx context.Context, id string, dail
 
 // Backups lists the Database's Backups, newest first.
 func (s *DatabaseService) Backups(ctx context.Context, id string) ([]domain.Backup, error) {
-	if _, err := s.databaseWithBackups(ctx, id); err != nil {
+	db, err := s.databaseWithBackups(ctx, id)
+	if err != nil {
 		return nil, err
 	}
 	backups, err := s.deps.Databases.ListBackups(ctx, id)
 	for i := range backups {
-		if backups[i].State == domain.BackupRunning {
-			backups[i].ObjectKey = ""
-			backups[i].Size = 0
+		b := &backups[i]
+		switch {
+		case b.State == domain.BackupRunning:
+			b.ObjectKey = ""
+			b.Size = 0
+		case b.State == domain.BackupDone && b.Bucket == "" && s.checkLocalBackup(db, *b) != nil:
+			// A restored installation retains the history, not the file.
+			b.State, b.Error = domain.BackupFailed, localBackupUnavailable
 		}
 	}
 	return backups, err
+}
+
+func (s *DatabaseService) checkLocalBackup(db domain.Database, b domain.Backup) error {
+	info, err := os.Lstat(s.backupPath(db, b))
+	if os.IsNotExist(err) || (err == nil && !info.Mode().IsRegular()) {
+		return errLocalBackupUnavailable
+	}
+	return err
 }
 
 // BackupFile opens the file of a done Backup of the Database with ID id,
@@ -139,7 +161,13 @@ func (s *DatabaseService) BackupFile(ctx context.Context, id, backupID string) (
 	if b.Bucket != "" {
 		return nil, "", fmt.Errorf("%w: retrieve the S3 Backup from its bucket", domain.ErrConflict)
 	}
+	if err := s.checkLocalBackup(db, b); err != nil {
+		return nil, "", err
+	}
 	f, err := os.Open(s.backupPath(db, b))
+	if os.IsNotExist(err) {
+		return nil, "", errLocalBackupUnavailable
+	}
 	if err != nil {
 		return nil, "", err
 	}

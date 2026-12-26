@@ -70,16 +70,19 @@ type ServingDeps struct {
 	Apps        AppRepository
 	Deployments DeploymentRepository
 	// AppNodes reach the App Node whose proxy serves a Domain.
-	AppNodes *AppNodes
-	BanStore AppBanStore
-	Log      *slog.Logger
+	AppNodes     *AppNodes
+	BanStore     AppBanStore
+	RecoveryMode bool
+	Log          *slog.Logger
 }
 
 func NewServing(deps ServingDeps) *Serving {
-	return &Serving{deps: deps, live: map[string]liveRoute{}, apps: map[string]domain.App{},
+	return &Serving{
+		deps: deps, live: map[string]liveRoute{}, apps: map[string]domain.App{},
 		retiring: map[string]*moveRetirement{}, pendingRoutes: map[string]bool{}, pendingCapture: map[string]bool{},
 		httpCapture: make(map[string]httpCaptureSession), httpCaptureNodes: make(map[string]map[string]string),
-		banReadings: make(map[string]map[string]appBanReading)}
+		banReadings: make(map[string]map[string]appBanReading),
+	}
 }
 
 // Follow has certs and dns follow where each Domain is served: Serving

@@ -33,6 +33,9 @@ func (s *DatabaseService) Restore(ctx context.Context, id, backupID string) (dom
 	case db.State != domain.DatabaseRunning:
 		return domain.Database{}, errRestoreNotUp
 	}
+	if err := s.checkLocalBackup(db, from); err != nil {
+		return domain.Database{}, err
+	}
 	if err := s.refuseBusy(id); err != nil {
 		return domain.Database{}, err
 	}

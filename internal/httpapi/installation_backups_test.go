@@ -188,6 +188,40 @@ func TestInstallationBackupLocalDownloadRetentionAndDeletion(t *testing.T) {
 	}
 }
 
+func TestMissingLocalInstallationBackupIsUnavailableAfterRestart(t *testing.T) {
+	s := newSeam(t, withInstallationCapture)
+	now := s.clock.Now()
+	local := domain.InstallationBackup{
+		ID: domain.NewID(), Destination: domain.InstallationBackupLocal,
+		StartedAt: now, CompletedAt: &now, Release: pantalanVersion,
+	}
+	remote := local
+	remote.ID, remote.Destination = domain.NewID(), domain.InstallationBackupS3
+	remote.Bucket, remote.ObjectKey = "off-node", "installation-backups/remote.backup"
+	for _, b := range []domain.InstallationBackup{local, remote} {
+		if err := s.store.SaveInstallationBackup(t.Context(), b); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.restartWithReopenedStore()
+
+	status := s.installationBackupStatus()
+	if len(status.Backups) != 2 || status.LastOffNodeCopy == nil ||
+		status.LastOffNodeCopy.ID != remote.ID || status.LastOffNodeCopy.ObjectKey != remote.ObjectKey {
+		t.Fatalf("missing local file changed the off-Node receipt or Backup history: %+v", status)
+	}
+	for _, b := range status.Backups {
+		if b.ID == local.ID && (b.Available || b.CompletedAt == nil || b.Error != "") {
+			t.Errorf("missing local file did not preserve the original outcome as unavailable: %+v", b)
+		}
+	}
+
+	got := s.get(installationBackupsURL+"/"+local.ID+"/download", withToken(adminToken))
+	if got.status != http.StatusConflict || !strings.Contains(got.body, "isn't available") {
+		t.Errorf("download missing local copy = %d %q, want 409 unavailable", got.status, got.body)
+	}
+}
+
 func TestInstallationBackupManualS3KeepsRetrievalCoordinatesWithoutRemoteDelete(t *testing.T) {
 	type uploadedObject struct{ key, data string }
 	uploaded := make(chan uploadedObject, 1)

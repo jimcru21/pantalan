@@ -23,6 +23,22 @@ func TestExposedPortsAreTheImagesTCPPortsSorted(t *testing.T) {
 		}
 	}
 }
+
+func TestRecoveryInventoryDoesNotTreatPrivateRelaysAsWorkloads(t *testing.T) {
+	const project = "project"
+	relay := domain.RecoveryContainer{Name: "pantalan-relay-v2-project-endpoint-3000-web"}
+	if recoveryWorkload(relay, project, privateRelayLabel+"=") {
+		t.Fatal("a Pantalan private relay would block recovery as an unknown workload")
+	}
+	if !recoveryWorkload(relay, "other-project", privateRelayLabel+"=") {
+		t.Fatal("a mismatched relay identity would be silently ignored")
+	}
+	relay.AppID = "app"
+	if !recoveryWorkload(relay, project, privateRelayLabel+"=") {
+		t.Fatal("a relay name would hide a conflicting App claim")
+	}
+}
+
 func TestANetworkDockerHasNoRoomForGetsTheAdviceThenDockersError(t *testing.T) {
 	for _, docker := range []string{
 		"Error response from daemon: could not find an available, non-overlapping IPv4 address pool among the defaults to assign to the network",

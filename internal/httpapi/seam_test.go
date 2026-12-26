@@ -120,10 +120,11 @@ type seam struct {
 	// ssh reaches the servers Pantalan adds as Nodes.
 	ssh *fakeSSH
 	// ownBinary is Pantalan's own binary.
-	ownBinary *fakeOwnBinary
-	dataDir   string // the Deployer's: Deployment Logs and build checkouts
-	storeDir  string // the SQLite file's
-	backupDir string // where the DatabaseService keeps Backups
+	ownBinary     *fakeOwnBinary
+	dataDir       string // the Deployer's: Deployment Logs and build checkouts
+	storeDir      string // the SQLite file's
+	backupDir     string // where the DatabaseService keeps Backups
+	registryRelay string
 	// store is the services' own, for a scene no service can set up in
 	// one step (records gone behind a running Deployment's back).
 	store *sqlite.Store
@@ -178,9 +179,7 @@ type seamConfig struct {
 	buildLimit       time.Duration // how long a Deployment may build; 0 is an hour
 	privateSocket    func(*service.PrivateApps) error
 	privateRelays    func(node, project string, desired []service.PrivateRelay)
-	// registry is the Build Node's registry's address on its loopback,
-	// relayed on registryRelay, an address on Pantalan's Node's.
-	registry, registryRelay string
+	registry         string // the Build Node's registry address on its loopback
 }
 
 // withBuildLimit fails a Deployment still building after limit.
@@ -217,10 +216,8 @@ func withVersion(v string) seamOption {
 	return func(c *seamConfig) { c.version = v }
 }
 
-// withBuildNodeRegistry has Pantalan relay the Build Node's registry,
-// at registry on the Build Node's loopback, on relay on its own Node's.
-func withBuildNodeRegistry(registry, relay string) seamOption {
-	return func(c *seamConfig) { c.registry, c.registryRelay = registry, relay }
+func withBuildNodeRegistry(registry string) seamOption {
+	return func(c *seamConfig) { c.registry = registry }
 }
 
 // withoutUpgradeUnit runs Pantalan as installed before the installer set
@@ -257,10 +254,8 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 	for _, opt := range opts {
 		opt(&cfg)
 	}
-	if cfg.registryRelay == "" {
-		// Relayed on a port picked at each start, so a restart never
-		// finds the last one's still taken.
-		cfg.registry, cfg.registryRelay = fakeRegistry(t), "127.0.0.1:0"
+	if cfg.registry == "" {
+		cfg.registry = fakeRegistry(t)
 	}
 	storeDir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(storeDir, sqlite.FileName), migratedStore(t), 0o600); err != nil {
@@ -329,7 +324,7 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 		BuildNodeSocket:        buildNodeSocket,
 		PinnedContainers:       s.pinned,
 		BuildNodeRegistry:      cfg.registry,
-		BuildNodeRegistryRelay: cfg.registryRelay,
+		BuildNodeRegistryRelay: "127.0.0.1:0",
 		Runtime:                s.runtime,
 		Health:                 s.health,
 		Router:                 s.router,
@@ -507,10 +502,14 @@ func (s *seam) start() {
 		s.t.Fatalf("start: %v", err)
 	}
 	s.stop, s.cancel = func() { cancel(); running.Wait() }, cancel
+	s.registryRelay = running.BuildNodeRegistryRelay
 	s.admins, s.apps, s.notifications, s.deployer, s.certificates, s.nodes = running.Admins, running.Apps, running.Notifications, running.Deployer, running.Certificates, running.Nodes
 	handler, tools := running.Handler(), running.AdminToolsHandler()
 	s.handler.Store(&handler)
 	s.toolsHandler.Store(&tools)
+	if s.edges.RecoveryMode {
+		return
+	}
 	// Each takes a tick only once its check at the start has ended.
 	for _, ticks := range []chan time.Time{s.backupTicks, s.idleTicks, s.nodeTicks} {
 		ticks <- time.Time{}

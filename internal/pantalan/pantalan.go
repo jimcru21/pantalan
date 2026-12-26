@@ -47,6 +47,7 @@ type Store interface {
 	service.ImageCleanupStore
 	service.SSHBanStore
 	service.AppBanStore
+	service.RecoveryStore
 }
 
 // Runtime runs the containers, and knows the Node's CPUs and memory.
@@ -79,9 +80,11 @@ type EventStream interface {
 // Edges are what Pantalan runs on: the adapters behind every port, the
 // Node's facts, and the ticks that drive the background workers.
 type Edges struct {
-	Store    Store
-	Source   service.SourceFetcher
-	Builders map[domain.BuildType]service.Builder
+	Store             Store
+	RecoveryMode      bool
+	RecoveryInventory func(context.Context) (domain.RecoveryInventory, error)
+	Source            service.SourceFetcher
+	Builders          map[domain.BuildType]service.Builder
 	// BuildNodeBuilders build on the Build Node once it is ready, through
 	// the Build Node's Docker, which Pantalan serves on the unix socket
 	// BuildNodeSocket; "" serves none.
@@ -203,11 +206,12 @@ type Edges struct {
 // containers run in, what reads their Logs and Usage, and its event
 // stream, which Crashes are heard from.
 type AppNodeDocker struct {
-	Runtime       service.Runtime
-	Containers    service.ContainerLogs
-	Usage         service.UsageReader
-	Events        EventStream
-	PrivateRelays func(context.Context, string, []service.PrivateRelay) error
+	RecoveryInventory func(context.Context) (domain.RecoveryInventory, error)
+	Runtime           service.Runtime
+	Containers        service.ContainerLogs
+	Usage             service.UsageReader
+	Events            EventStream
+	PrivateRelays     func(context.Context, string, []service.PrivateRelay) error
 }
 
 // Running is Pantalan, started. The services are for what runs beside
@@ -220,6 +224,9 @@ type Running struct {
 	Admins        *service.AdminService
 	Apps          *service.AppService
 	Nodes         *service.NodeService
+
+	// BuildNodeRegistryRelay is the bound address, or empty if disabled.
+	BuildNodeRegistryRelay string
 
 	handler, adminTools http.Handler
 	workers             sync.WaitGroup
@@ -261,7 +268,14 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	r := &Running{}
 	// On real time, not e.Now and e.After: a build takes as long as it takes.
 	turns := service.NewTurns(time.Now, time.After)
-	nodes := service.NewNodeService(store, service.NodeAgentVersion{Version: e.Version, Binary: e.Binary, After: e.After}, e.PinnedContainers, turns)
+	pinned := e.PinnedContainers
+	if e.RecoveryMode {
+		pinned = nil // an approved build can use the existing registry, not replace it
+	}
+	nodes := service.NewNodeService(store, service.NodeAgentVersion{Version: e.Version, Binary: e.Binary, After: e.After}, pinned, turns)
+	if e.RecoveryMode {
+		nodes.PreserveRecoveryLinks()
+	}
 	sshBans, err := service.NewSSHBans(ctx, nodes, e.SSHProtection, store, e.Now)
 	if err != nil {
 		return nil, fmt.Errorf("open shared SSH bans: %w", err)
@@ -277,7 +291,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	runtime := usage.ExpectingStops(e.Runtime)
 	var eventsMu sync.Mutex
 	appNodeEvents := map[string]EventStream{} // by Node ID
-	firstDocker := service.NodeDocker{Runtime: runtime, Containers: e.Containers, Usage: e.Usage, SyncPrivateRelays: e.PrivateRelays}
+	firstDocker := service.NodeDocker{Runtime: runtime, Containers: e.Containers, Usage: e.Usage, SyncPrivateRelays: e.PrivateRelays, RecoveryInventory: e.RecoveryInventory}
 	if e.LocalImages != nil {
 		firstDocker.ImageDocker = func() (service.ImageDocker, error) { return e.LocalImages, nil }
 	}
@@ -298,25 +312,26 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		eventsMu.Unlock()
 		return service.NodeDocker{
 			Runtime: usage.ExpectingStops(d.Runtime), Containers: d.Containers, Usage: d.Usage, SyncPrivateRelays: d.PrivateRelays,
+			RecoveryInventory: d.RecoveryInventory,
 			ImageDocker: func() (service.ImageDocker, error) {
 				return nodes.ImageDockerOnLink(id, e.LinkedImages)
 			},
 		}, nil
 	}})
 	var private *service.PrivateApps
-	if e.PrivateRelays != nil {
+	if !e.RecoveryMode && e.PrivateRelays != nil {
 		private = service.NewPrivateApps(store, appNodes, log)
 		if err := e.PrivateSocket(private); err != nil {
 			return nil, fmt.Errorf("serve private App endpoints: %w", err)
 		}
 	}
 	usage.UseAppNodes(appNodes)
-	serving := service.NewServing(service.ServingDeps{Apps: store, Deployments: store, AppNodes: appNodes, BanStore: store, Log: log})
+	serving := service.NewServing(service.ServingDeps{Apps: store, Deployments: store, AppNodes: appNodes, BanStore: store, Log: log, RecoveryMode: e.RecoveryMode})
 	if err := serving.LoadAppBans(ctx); err != nil {
 		return nil, fmt.Errorf("open shared App IP bans: %w", err)
 	}
-	dns := service.NewDNSService(service.DNSDeps{Apps: store, Projects: store, Connections: store, Cloudflare: e.Cloudflare, AppNodes: appNodes, Serving: serving, Notifications: notifications, After: e.After, Stopping: ctx.Done(), Log: log})
-	certificates := service.NewCertificateService(service.CertificateDeps{Apps: store, AppNodes: appNodes, Log: log, Now: e.Now, After: e.After, Stopping: ctx.Done(), NoHTTPS: e.NoHTTPS, Serving: serving, Projects: store, Notifications: notifications, Connections: store, Cloudflare: e.Cloudflare, DNS: dns})
+	dns := service.NewDNSService(service.DNSDeps{Apps: store, Projects: store, Connections: store, Cloudflare: e.Cloudflare, AppNodes: appNodes, Serving: serving, Notifications: notifications, After: e.After, Stopping: ctx.Done(), Log: log, RecoveryMode: e.RecoveryMode})
+	certificates := service.NewCertificateService(service.CertificateDeps{Apps: store, AppNodes: appNodes, Log: log, Now: e.Now, After: e.After, Stopping: ctx.Done(), NoHTTPS: e.NoHTTPS, Serving: serving, Projects: store, Notifications: notifications, Connections: store, Cloudflare: e.Cloudflare, DNS: dns, RecoveryMode: e.RecoveryMode})
 	serving.Follow(certificates, dns)
 	github := service.NewGitHubService(service.GitHubDeps{Connections: store, GitHub: e.GitHub, Hostname: e.Hostname, Trusted: certificates.DashboardServed, Now: e.Now})
 	if e.CertificatesMade != nil {
@@ -326,13 +341,12 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	// Listened on first: builds on the Build Node name images by the
 	// address it got.
 	var buildNodeRegistry net.Listener
-	relay := ""
 	if e.BuildNodeRegistryRelay != "" {
 		var err error
 		if buildNodeRegistry, err = net.Listen("tcp", e.BuildNodeRegistryRelay); err != nil {
 			return nil, fmt.Errorf("relay the Build Node's registry: %w", err)
 		}
-		relay = buildNodeRegistry.Addr().String()
+		r.BuildNodeRegistryRelay = buildNodeRegistry.Addr().String()
 	}
 	started := false
 	defer func() {
@@ -341,13 +355,34 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		}
 	}()
 	imageCleanup := service.NewImageCleanupService(store, nodes, appNodes, e.LinkedImages, notifications, log, e.Now)
+	adminTools := service.NewAdminToolService(service.AdminToolDeps{Databases: store, Projects: store, AppNodes: appNodes, Relays: e.AdminRelays, Log: log, Now: e.Now})
+	if !e.RecoveryMode && e.AdminSocket != nil {
+		if err := e.AdminSocket(adminTools); err != nil {
+			return nil, fmt.Errorf("serve private admin endpoints: %w", err)
+		}
+	}
+	notificationSender := notifications
+	var recovery *service.RecoveryMode
+	var recoveryBackup func(context.Context, string, domain.BackupKind) error
+	if e.RecoveryMode {
+		notificationSender = nil
+		recoveryBackup = func(ctx context.Context, id string, kind domain.BackupKind) error {
+			return recovery.CheckBackup(ctx, id, kind)
+		}
+	}
+	databases := service.NewDatabaseService(service.DatabaseDeps{Databases: store, Apps: store, Runtime: runtime, AppNodes: appNodes, Private: private, AdminTools: adminTools, BackupDir: e.BackupDir, BackupDestinations: store, BackupUpload: e.BackupUpload, RecoveryBackup: recoveryBackup, Projects: store, Notifications: notificationSender, Nodes: nodes, Turns: turns, Log: log, Now: e.Now, After: e.After})
+	if e.RecoveryMode {
+		recovery = service.NewRecoveryMode(store, appNodes, serving, databases)
+	}
+	builders := nodes.Builders(e.Builders, e.BuildNodeBuilders, e.BuildNodeRegistry, r.BuildNodeRegistryRelay)
 	deployer := service.NewDeployer(service.DeployerDeps{
+		Recovery:         recovery,
 		Apps:             store,
 		Deployments:      store,
 		RecordLocalImage: imageCleanup.RecordStarted,
 		Source:           e.Source,
 		GitHub:           github,
-		Builders:         nodes.Builders(e.Builders, e.BuildNodeBuilders, e.BuildNodeRegistry, relay),
+		Builders:         builders,
 		Runtime:          runtime,
 		AppNodes:         appNodes,
 		Private:          private,
@@ -356,25 +391,26 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		Serving:          serving,
 		Scheduler:        e.Queue,
 		Projects:         store,
-		Notifications:    notifications,
+		Notifications:    notificationSender,
 		DataDir:          e.DataDir,
 		Log:              log,
 		After:            e.SettleAfter,
 		BuildLimit:       e.BuildLimit,
 	})
-	adminTools := service.NewAdminToolService(service.AdminToolDeps{Databases: store, Projects: store, AppNodes: appNodes, Relays: e.AdminRelays, Log: log, Now: e.Now})
-	if e.AdminSocket != nil {
-		if err := e.AdminSocket(adminTools); err != nil {
-			return nil, fmt.Errorf("serve private admin endpoints: %w", err)
-		}
-	}
-	databases := service.NewDatabaseService(service.DatabaseDeps{Databases: store, Apps: store, Runtime: runtime, AppNodes: appNodes, Private: private, AdminTools: adminTools, BackupDir: e.BackupDir, BackupDestinations: store, BackupUpload: e.BackupUpload, Projects: store, Notifications: notifications, Nodes: nodes, Turns: turns, Log: log, Now: e.Now, After: e.After})
 	admins := service.NewAdminService(service.AdminDeps{Credentials: store, Hasher: e.Hasher, Now: e.Now, After: e.HashAfter})
 	// Each time an added App Node's Node agent connects: it keeps its
 	// Domains in memory only, so it is sent them, and its Certificates and
 	// DNS records are taken up; and while it is connected, its Docker's events are heard
 	// for Crashes, and its out-of-memory kills watched.
 	nodes.OnConnect(func(linked context.Context, id string) {
+		if recovery != nil {
+			r.spawn(func() {
+				if err := recovery.Refresh(linked, id); err != nil && linked.Err() == nil {
+					log.Warn("review a reconnected Node in Recovery Mode", "node", id, "err", err)
+				}
+			})
+			return
+		}
 		sshBans.Wake()
 		deployer.Reached(ctx, id)
 		certificates.Reached(ctx, id)
@@ -409,33 +445,39 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	// cleaned up; that rebuilds where each App's Domains are served
 	// (Serving), which they follow. Then the Domains' Certificates (requesting those
 	// missing) and DNS records, the Databases and session pruning; last the workers.
-	if err := store.NameFirstNode(ctx, e.Hostname); err != nil {
-		return nil, fmt.Errorf("name the Node Pantalan is installed on: %w", err)
-	}
-	if err := deployer.Recover(ctx); err != nil {
-		return nil, fmt.Errorf("startup recovery: %w", err)
-	}
-	if err := certificates.Recover(ctx); err != nil {
-		return nil, fmt.Errorf("startup recovery of certificates: %w", err)
-	}
-	if err := dns.Recover(ctx); err != nil {
-		return nil, fmt.Errorf("startup recovery of DNS records: %w", err)
-	}
 	dashboardDomain := service.NewDashboardDomainService(store, store, certificates, e.Router)
-	if err := dashboardDomain.Recover(ctx); err != nil {
-		return nil, fmt.Errorf("startup recovery of the Dashboard Domain: %w", err)
-	}
-	if err := databases.Recover(ctx); err != nil {
-		return nil, fmt.Errorf("startup recovery of databases: %w", err)
-	}
-	if err := installationBackups.Recover(ctx); err != nil {
-		return nil, fmt.Errorf("startup recovery of Installation Backups: %w", err)
-	}
-	pruneSessions(ctx, log, admins)
-	upgrades.ReadAutomaticUpgrade(ctx)
 	nodeSetup := service.NewNodeSetupService(ctx, service.NodeSetupDeps{Nodes: nodes, Repo: store, SSH: e.SSH, Binary: e.Binary, PrepareNode: e.PrepareNode, DashboardKey: e.DashboardKey, TestBuild: e.BuildNodeBuilders[domain.BuildDockerfile], DataDir: e.DataDir, Notifications: notifications, Log: log, After: e.After})
-	if err := nodeSetup.Recover(ctx); err != nil {
-		return nil, fmt.Errorf("startup recovery of Node setups: %w", err)
+	if recovery != nil {
+		if err := recovery.Refresh(ctx, domain.FirstNodeID); err != nil {
+			return nil, fmt.Errorf("open Recovery Mode: %w", err)
+		}
+	} else {
+		if err := store.NameFirstNode(ctx, e.Hostname); err != nil {
+			return nil, fmt.Errorf("name the Node Pantalan is installed on: %w", err)
+		}
+		if err := deployer.Recover(ctx); err != nil {
+			return nil, fmt.Errorf("startup recovery: %w", err)
+		}
+		if err := certificates.Recover(ctx); err != nil {
+			return nil, fmt.Errorf("startup recovery of certificates: %w", err)
+		}
+		if err := dns.Recover(ctx); err != nil {
+			return nil, fmt.Errorf("startup recovery of DNS records: %w", err)
+		}
+		if err := dashboardDomain.Recover(ctx); err != nil {
+			return nil, fmt.Errorf("startup recovery of the Dashboard Domain: %w", err)
+		}
+		if err := databases.Recover(ctx); err != nil {
+			return nil, fmt.Errorf("startup recovery of databases: %w", err)
+		}
+		if err := installationBackups.Recover(ctx); err != nil {
+			return nil, fmt.Errorf("startup recovery of Installation Backups: %w", err)
+		}
+		pruneSessions(ctx, log, admins)
+		upgrades.ReadAutomaticUpgrade(ctx)
+		if err := nodeSetup.Recover(ctx); err != nil {
+			return nil, fmt.Errorf("startup recovery of Node setups: %w", err)
+		}
 	}
 
 	var buildNodeDocker net.Listener
@@ -454,11 +496,14 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		}
 		return d.Runtime.NodeTotals(ctx)
 	})
-	r.spawn(func() { sshBans.Run(ctx, log) })
-	r.spawn(func() { serving.RunAppBans(ctx) })
+	if recovery == nil {
+		r.spawn(func() { sshBans.Run(ctx, log) })
+		r.spawn(func() { serving.RunAppBans(ctx) })
+	}
 	catalog := service.NewCatalogService(store, e.CatalogReleases)
 	templateSetups := service.NewTemplateSetupService(store, catalog, r.Apps, databases, deployer, log)
 	deps := httpapi.Deps{
+		Recovery:     recovery,
 		Apps:         r.Apps,
 		Projects:     service.NewProjectService(store, store, store, appNodes, adminTools),
 		Nodes:        r.Nodes,
@@ -506,6 +551,20 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		Log:                    log,
 	}
 	r.handler, r.adminTools = httpapi.NewHandler(deps), httpapi.NewAdminToolsHandler(deps)
+	if buildNodeDocker != nil {
+		r.workers.Go(func() { nodes.ServeBuildNodeDocker(ctx, buildNodeDocker, log) })
+	}
+	if buildNodeRegistry != nil {
+		r.workers.Go(func() { nodes.ServeBuildNodeRegistry(ctx, buildNodeRegistry, e.BuildNodeRegistry, log) })
+	}
+	started = true
+	if recovery != nil {
+		r.adminTools = http.NotFoundHandler()
+		r.spawn(func() { e.Sampler.Run(ctx, e.SampleTicks) })
+		r.spawn(func() { databases.RunSchedule(ctx, e.BackupTicks) })
+		r.spawn(func() { e.Queue.Run(ctx, e.Workers, deployer.Run, log) })
+		return r, nil
+	}
 
 	nodeWatch := service.NodeWatchDeps{Node: e.NodeStatus, Nodes: nodes, Notifications: notifications, Log: log, Now: e.Now}
 	for _, run := range []func(){
@@ -532,13 +591,6 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	if private != nil {
 		r.workers.Go(func() { private.Run(ctx) })
 	}
-	if buildNodeDocker != nil {
-		r.workers.Go(func() { nodes.ServeBuildNodeDocker(ctx, buildNodeDocker, log) })
-	}
-	if buildNodeRegistry != nil {
-		r.workers.Go(func() { nodes.ServeBuildNodeRegistry(ctx, buildNodeRegistry, e.BuildNodeRegistry, log) })
-	}
-	started = true
 	return r, nil
 }
 

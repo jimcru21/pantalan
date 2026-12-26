@@ -42,6 +42,18 @@ func Open(ctx context.Context, dataDir string, now time.Time) (m *Manager, gener
 	return m, generated, nil
 }
 
+// OpenRestored loads the restored Dashboard identity without minting a new
+// key when it is missing. Added Nodes already trust the restored key.
+func OpenRestored(dataDir string) (*Manager, error) {
+	c, err := load(filepath.Join(dataDir, "tls"))
+	if err != nil {
+		return nil, err
+	}
+	m := &Manager{dataDir: dataDir}
+	m.cur.Store(c)
+	return m, nil
+}
+
 // Current is the certificate being served.
 func (m *Manager) Current() *Cert { return m.cur.Load() }
 

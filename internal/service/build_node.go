@@ -47,6 +47,9 @@ func (b whereBuilt) Build(ctx context.Context, req BuildRequest) error {
 		return err
 	}
 	n, ok := buildNodeIn(nodes)
+	if b.nodes.recoveryLink && ok && (n.State != domain.NodeReady || b.onBuildNode == nil || b.relay == "") {
+		return recoveryBlocked("the configured Build Node cannot build in Recovery Mode; Pantalan will not switch the build to another Node")
+	}
 	if !ok || n.State != domain.NodeReady || b.onBuildNode == nil {
 		name := req.Node.Name
 		if req.Node.Added() {

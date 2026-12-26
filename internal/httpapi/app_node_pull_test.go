@@ -98,7 +98,7 @@ func (s *seam) askRegistry(method, path, secret string) response {
 
 func TestPantalanPassesOnOnlyReadsOfTheAppBeingPulledFromItsAppNodeWhileThePullRuns(t *testing.T) {
 	registry, asked := recordingRegistry(t)
-	s := newSeam(t, withBuildNodeRegistry(registry, freeLoopbackAddr(t)))
+	s := newSeam(t, withBuildNodeRegistry(registry))
 	buildID, buildSecret := s.addBuildNode()
 	s.startNodeAgent(buildSecret, "build-1", withDocker(newFakeNodeDocker(t).socket))
 	s.nodeInList(buildID, readyNode(buildID, "build-1"))
@@ -409,7 +409,7 @@ func TestAReadOfTheRegistryStillRunningWhenItsPullEndsIsCutOff(t *testing.T) {
 		<-r.Context().Done() // a blob that never ends
 	}))
 	t.Cleanup(zot.Close)
-	s := newSeam(t, withBuildNodeRegistry(zot.Listener.Addr().String(), freeLoopbackAddr(t)))
+	s := newSeam(t, withBuildNodeRegistry(zot.Listener.Addr().String()))
 	s.readyBuildNode("build-1")
 	node, secret := s.nodeBAndItsSecret()
 	s.onNode(node)

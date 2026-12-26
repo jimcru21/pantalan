@@ -25,6 +25,7 @@ type DeployerDeps struct {
 	Apps             AppRepository
 	Deployments      DeploymentRepository
 	RecordLocalImage func(context.Context, domain.Deployment) error
+	Recovery         *RecoveryMode
 	Source           SourceFetcher
 	// GitHub mints the token a github.com repo is fetched with, when a
 	// GitHub Connection covers its owner.
@@ -124,6 +125,11 @@ func (d *Deployer) Start(ctx context.Context, appID, ref string, noCache bool) (
 	}
 	if app.PendingNodeID != "" {
 		return domain.Deployment{}, errNodeMovePending
+	}
+	if d.deps.Recovery != nil {
+		if _, err := d.deps.Recovery.CheckDeployment(ctx, app); err != nil {
+			return domain.Deployment{}, err
+		}
 	}
 	if app.BuildType == domain.BuildImage {
 		if noCache {
@@ -303,6 +309,11 @@ func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployme
 		return err
 	}
 	rt := docker.Runtime
+	if d.deps.Recovery != nil {
+		if _, err := d.deps.Recovery.CheckDeployment(ctx, app); err != nil {
+			return err
+		}
+	}
 	now := d.now().UTC()
 	dep.StartedAt = &now
 	dep.NodeID = node.ID
@@ -346,6 +357,13 @@ func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployme
 	fmt.Fprintf(logs, "==> using port %d\n", dep.Port)
 	if err := d.startingNow(ctx, dep); err != nil {
 		return err
+	}
+	var replaceID string
+	if d.deps.Recovery != nil {
+		replaceID, err = d.deps.Recovery.CheckDeployment(ctx, app)
+		if err != nil {
+			return err
+		}
 	}
 	before := turns.Worked()
 	err = d.start(ctx, rt, app, dep, logs)
@@ -392,7 +410,16 @@ func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployme
 		return nil
 	}
 	if hasPrevious {
-		d.retire(ctx, previous)
+		if d.deps.Recovery == nil || replaceID != "" && replaceID == previous.ContainerID {
+			d.retire(ctx, previous)
+		} else {
+			// Its workload was absent when the Admin approved this Deployment.
+			// Update history, not the runtime on the restored Node.
+			previous.Status = domain.DeploymentSuperseded
+			if err := d.deps.Deployments.SaveDeployment(ctx, previous); err != nil {
+				d.deps.Log.Warn("supersede restored Deployment", "deployment", previous.ID, "err", err)
+			}
+		}
 	}
 	// Asking for a new revision means the Admin wants it running. After
 	// retire: a Stop of the previous Deployment records stopped only while
@@ -400,7 +427,9 @@ func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployme
 	if err := d.deps.Apps.SetAppRunState(ctx, app.ID, domain.AppRunning, ""); err != nil {
 		d.deps.Log.Error("record the App running", "app", app.ID, "err", err)
 	}
-	d.dropRemovedVolumes(ctx, rt, started)
+	if d.deps.Recovery == nil {
+		d.dropRemovedVolumes(ctx, rt, started)
+	}
 	return nil
 }
 
@@ -907,6 +936,11 @@ func (d *Deployer) Redeploy(ctx context.Context, appID, deploymentID string) (do
 	if app.PendingNodeID != "" {
 		return domain.Deployment{}, errNodeMovePending
 	}
+	if d.deps.Recovery != nil {
+		if _, err := d.deps.Recovery.CheckDeployment(ctx, app); err != nil {
+			return domain.Deployment{}, err
+		}
+	}
 	earlier, err := d.Get(ctx, appID, deploymentID)
 	if err != nil {
 		return domain.Deployment{}, err
@@ -1002,6 +1036,9 @@ func (d *Deployer) finish(ctx context.Context, dep *domain.Deployment, runErr er
 	}
 	if err != nil {
 		return errors.Join(runErr, fmt.Errorf("save deployment: %w", err))
+	}
+	if dep.Status == domain.DeploymentLive && d.deps.Recovery != nil {
+		return d.deps.Recovery.DeploymentLive(ctx, *dep)
 	}
 	if runErr != nil {
 		d.notifyFailed(ctx, *dep)

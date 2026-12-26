@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/pantalan/pantalan/internal/domain"
 )
 
 // Restoring a Backup: Pantalan first takes a "Before restore" Backup,
@@ -248,6 +250,57 @@ func TestWhileARestoreRunsTheOtherActionsAreRefused(t *testing.T) {
 	held.finish()
 	if done := s.waitForRestore(id); strings.Contains(done.body, "activity") {
 		t.Errorf("GET once restored = %q, want no activity", done.body)
+	}
+}
+
+func TestMissingLocalDatabaseBackupIsUnavailableAfterRestart(t *testing.T) {
+	s := newSeam(t)
+	id := s.runningDatabaseID("main")
+	if got := s.setBackupSchedule(id, `{"daily_backups":false,"keep_backups":7}`); got.status != http.StatusOK {
+		t.Fatalf("disable scheduled Backups for this fixture: %d %s", got.status, got.body)
+	}
+
+	// Installation restore keeps the rows but excludes the local dumps.
+	local := domain.Backup{ID: domain.NewID(), DatabaseID: id, Kind: domain.BackupManual, State: domain.BackupDone, Size: 128, CreatedAt: s.clock.Now()}
+	remote := local
+	remote.ID, remote.Bucket, remote.ObjectKey = domain.NewID(), "off-node", "backups/remote.dump"
+	for _, b := range []domain.Backup{local, remote} {
+		if err := s.store.CreateBackup(t.Context(), b); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.restartWithReopenedStore()
+
+	path := "/api/v1/databases/" + id + "/backups"
+	listed := s.get(path, withToken(adminToken))
+	rows := decode[[]domain.Backup](t, listed)
+	if listed.status != http.StatusOK || len(rows) != 2 {
+		t.Fatalf("GET backups = %d %q, want both historical records", listed.status, listed.body)
+	}
+	for _, row := range rows {
+		switch row.ID {
+		case local.ID:
+			if row.State != domain.BackupFailed || !strings.Contains(row.Error, "isn't available") {
+				t.Errorf("missing local Backup presented as available: %+v", row)
+			}
+		case remote.ID:
+			if row.State != domain.BackupDone || row.ObjectKey != remote.ObjectKey {
+				t.Errorf("remote Backup lost its upload receipt: %+v", row)
+			}
+		default:
+			t.Errorf("unexpected Backup: %+v", row)
+		}
+	}
+	for _, got := range []response{
+		s.get(path+"/"+local.ID+"/download", withToken(adminToken)),
+		s.restore(id, local.ID),
+	} {
+		if got.status != http.StatusConflict || !strings.Contains(got.body, "isn't available") {
+			t.Errorf("missing local Backup request = %d %q, want 409 unavailable", got.status, got.body)
+		}
+	}
+	if saved, err := s.store.GetBackup(t.Context(), local.ID); err != nil || saved.State != domain.BackupDone || saved.Size != local.Size {
+		t.Errorf("checking availability changed historical outcome: %+v, %v", saved, err)
 	}
 }
 
