@@ -786,7 +786,7 @@ type InstallationBackupKeyStore interface {
 
 // InstallationBackupCapture creates only encrypted, signed artifacts.
 type InstallationBackupCapture interface {
-	Create(ctx context.Context, destination string, now time.Time) (domain.InstallationBackupArtifact, error)
+	Create(ctx context.Context, destination string, now time.Time, beforePublish func(domain.InstallationBackupArtifact) error) (domain.InstallationBackupArtifact, error)
 	// Stage returns an open artifact for upload. A nonempty revision must
 	// match the confirmed recipient in the captured state.
 	Stage(ctx context.Context, dir string, now time.Time, confirmedRevision string) (domain.InstallationBackupArtifact, *os.File, error)

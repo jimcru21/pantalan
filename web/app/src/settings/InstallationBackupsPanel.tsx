@@ -1,6 +1,10 @@
 import { useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router";
-import type { InstallationBackup } from "@/api/generated/domain";
+import {
+  InstallationBackupLocal,
+  InstallationBackupS3,
+  type InstallationBackup,
+} from "@/api/generated/domain";
 import {
   installationBackupDownload,
   useChangeInstallationBackups,
@@ -12,10 +16,26 @@ import { FormAlert } from "@/components/form";
 import { Facts } from "@/components/panel";
 import { explain, ReadError } from "@/components/read-error";
 import { Release } from "@/components/release";
+import { Spinner } from "@/components/spinner";
+import { idle, pillClass, spinning } from "@/components/status-pill";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { formatAge, formatUTCDateTime } from "@/lib/format";
+import { cn } from "@/lib/utils";
 import { Reading, SettingsSection } from "@/settings/SettingsSection";
+
+const changeMessages = {
+  [InstallationBackupLocal]: [
+    "Creating an encrypted Installation Backup…",
+    "Encrypted local copy created.",
+  ],
+  [InstallationBackupS3]: [
+    "Uploading an encrypted Installation Backup…",
+    "Encrypted copy uploaded to S3.",
+  ],
+  schedule: ["Saving the schedule…", "Schedule saved."],
+  delete: ["Deleting the local copy…", "Local copy deleted."],
+};
 
 export function InstallationBackupsPanel() {
   const query = useInstallationBackups();
@@ -29,6 +49,9 @@ export function InstallationBackupsPanel() {
   const latest = status?.last_scheduled_attempt;
   const offNode = status?.last_off_node_copy;
   const deleting = change.isPending && change.variables.kind === "delete";
+  const action = change.variables;
+  const messages =
+    action && changeMessages[action.kind === "create" ? action.destination : action.kind];
 
   function closeDelete() {
     setSelected(undefined);
@@ -80,16 +103,14 @@ export function InstallationBackupsPanel() {
             </p>
             {status.overdue && (
               <FormAlert>
-                {offNode
-                  ? "Off-Node copy overdue: the last recorded upload is at least 24 hours old."
-                  : "Off-Node copy overdue: no successful off-Node copy has been recorded."}
+                Scheduled copy overdue: no successful scheduled S3 upload in the last 24 hours.
               </FormAlert>
             )}
             <p className="m-0">
               <strong>Latest scheduled attempt:</strong>{" "}
               {latest ? (
                 <>
-                  <BackupTime at={latest.started_at} /> · {backupState(latest)}
+                  <BackupTime at={latest.started_at} /> · <BackupState backup={latest} />
                 </>
               ) : (
                 "None yet."
@@ -102,7 +123,8 @@ export function InstallationBackupsPanel() {
             {offNode?.completed_at ? (
               <>
                 <p className="m-0">
-                  <BackupTime at={offNode.completed_at} /> ({formatAge(offNode.completed_at)})
+                  <BackupTime at={offNode.completed_at} /> (
+                  {formatAge(offNode.completed_at, query.dataUpdatedAt)})
                 </p>
                 <BackupDetails backup={offNode} />
               </>
@@ -134,7 +156,9 @@ export function InstallationBackupsPanel() {
             <div className="flex flex-wrap gap-2">
               <Button
                 disabled={unavailable || !status.has_recipient}
-                onClick={() => change.mutate({ kind: "create", destination: "local" })}
+                onClick={() =>
+                  change.mutate({ kind: "create", destination: InstallationBackupLocal })
+                }
               >
                 Create local copy
               </Button>
@@ -142,29 +166,14 @@ export function InstallationBackupsPanel() {
                 variant="secondary"
                 disabled={unavailable || !status.has_recipient || !status.destination_configured}
                 data-agent-confirm="Uploads an encrypted Installation Backup to the configured S3 destination"
-                onClick={() => change.mutate({ kind: "create", destination: "s3" })}
+                onClick={() => change.mutate({ kind: "create", destination: InstallationBackupS3 })}
               >
                 Upload to S3
               </Button>
             </div>
-            {change.isPending && (
+            {messages && (change.isPending || change.isSuccess) && (
               <p className="m-0" role="status">
-                {change.variables.kind === "create"
-                  ? "Creating an encrypted Installation Backup…"
-                  : deleting
-                    ? "Deleting the local copy…"
-                    : "Saving the schedule…"}
-              </p>
-            )}
-            {change.isSuccess && (
-              <p className="m-0" role="status">
-                {change.variables.kind === "create"
-                  ? change.variables.destination === "s3"
-                    ? "Encrypted copy uploaded to S3."
-                    : "Encrypted local copy created."
-                  : change.variables.kind === "schedule"
-                    ? "Schedule saved."
-                    : "Local copy deleted."}
+                {messages[change.isPending ? 0 : 1]}
               </p>
             )}
             {change.error && !selected && <FormAlert>{explain(change.error)}</FormAlert>}
@@ -180,15 +189,17 @@ export function InstallationBackupsPanel() {
                 {status.backups.map((backup) => (
                   <li key={backup.id} className="grid min-w-0 gap-2 px-4 py-3">
                     <p className="m-0">
-                      <strong>{backup.destination === "local" ? "Local" : "S3"}</strong> ·{" "}
-                      {backup.scheduled ? "Scheduled" : "Manual"} · {backupState(backup)} ·{" "}
-                      <BackupTime at={backup.started_at} />
+                      <strong>
+                        {backup.destination === InstallationBackupLocal ? "Local" : "S3"}
+                      </strong>{" "}
+                      · {backup.scheduled ? "Scheduled" : "Manual"} ·{" "}
+                      <BackupState backup={backup} /> · <BackupTime at={backup.started_at} />
                     </p>
                     {backup.error && (
                       <p className="m-0 wrap-anywhere text-destructive">{backup.error}</p>
                     )}
                     <BackupDetails backup={backup} />
-                    {backup.destination === "local" && backup.completed_at && (
+                    {backup.destination === InstallationBackupLocal && backup.completed_at && (
                       <div className="flex flex-wrap gap-2">
                         {backup.available && !backup.error && (
                           <Button
@@ -272,11 +283,23 @@ function BackupTime({ at }: { at: string }) {
   return <time dateTime={at}>{formatUTCDateTime(at)} UTC</time>;
 }
 
-function backupState(backup: InstallationBackup) {
-  if (backup.error) return "Failed";
-  if (!backup.completed_at) return "In progress";
-  if (backup.destination === "s3") return "Upload recorded";
-  return backup.available ? "Available on this Node" : "Local file unavailable";
+function BackupState({ backup }: { backup: InstallationBackup }) {
+  if (backup.error) return <span className={cn(pillClass, "text-destructive")}>Failed</span>;
+  if (!backup.completed_at) {
+    return (
+      <span className={cn(pillClass, "text-progress", spinning)}>
+        <Spinner className="size-3" /> Running
+      </span>
+    );
+  }
+  if (backup.destination === InstallationBackupS3) {
+    return <span className={cn(pillClass, "text-ok")}>Upload recorded</span>;
+  }
+  return backup.available ? (
+    <span className={cn(pillClass, "text-ok")}>Available on this Node</span>
+  ) : (
+    <span className={cn(pillClass, idle)}>Local file unavailable</span>
+  );
 }
 
 function BackupDetails({ backup }: { backup: InstallationBackup }) {

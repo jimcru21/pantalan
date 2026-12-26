@@ -51,8 +51,9 @@ type Capture struct {
 }
 
 // Create publishes a complete encrypted artifact at destination, without
-// replacing an existing path. Only ciphertext goes into its temporary file.
-func (c Capture) Create(ctx context.Context, destination string, now time.Time) (domain.InstallationBackupArtifact, error) {
+// replacing an existing path. beforePublish, if set, records the signed
+// metadata after sealing and before the path becomes visible.
+func (c Capture) Create(ctx context.Context, destination string, now time.Time, beforePublish func(domain.InstallationBackupArtifact) error) (domain.InstallationBackupArtifact, error) {
 	dir := filepath.Dir(destination)
 	f, err := os.CreateTemp(dir, ".pantalan-backup-*")
 	if err != nil {
@@ -77,6 +78,11 @@ func (c Capture) Create(ctx context.Context, destination string, now time.Time) 
 		return domain.InstallationBackupArtifact{}, err
 	}
 	defer d.Close()
+	if beforePublish != nil {
+		if err := beforePublish(meta); err != nil {
+			return domain.InstallationBackupArtifact{}, err
+		}
+	}
 	if err := os.Link(f.Name(), destination); err != nil {
 		return domain.InstallationBackupArtifact{}, fmt.Errorf("publish Installation Backup (destination must not exist): %w", err)
 	}

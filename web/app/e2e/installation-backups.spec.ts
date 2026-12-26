@@ -68,7 +68,7 @@ test("manages encrypted local copies and reports scheduled S3 failure", async ({
     await expect(daily).toBeEnabled();
     await daily.press("Space");
     await expect(daily).toBeChecked();
-    await expect(panel.getByText(/^Off-Node copy overdue:/)).toBeVisible();
+    await expect(panel.getByText(/^Scheduled copy overdue:/)).toBeVisible();
     // The Settings page refreshes scheduler state on its next poll or reload.
     await expect
       .poll(

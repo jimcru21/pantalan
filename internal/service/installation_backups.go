@@ -16,8 +16,9 @@ import (
 var ErrInstallationBackupFailed = errors.New("Installation Backup failed")
 
 const (
-	installationBackupLimit  = 15 * time.Minute
-	installationBackupPeriod = 24 * time.Hour
+	installationBackupLimit    = 15 * time.Minute
+	installationBackupPeriod   = 24 * time.Hour
+	installationCaptureFailure = "Could not create an encrypted Installation Backup. Check the installation state and local storage."
 )
 
 type InstallationBackupDeps struct {
@@ -61,20 +62,25 @@ func (s *InstallationBackupService) Status(ctx context.Context) (domain.Installa
 	status.HasRecipient = ready.keys.Revision != ""
 	status.DestinationConfigured = ready.destination.Destination.Bucket != ""
 	status.ScheduleBlocked = ready.blocked(true)
+	var lastScheduledSuccess time.Time
 	for i := range backups {
 		b := &backups[i]
 		if b.Scheduled && status.LastScheduledAttempt == nil {
 			status.LastScheduledAttempt = b
 		}
-		if b.ObjectKey != "" && b.CompletedAt != nil && (status.LastOffNodeCopy == nil || b.CompletedAt.After(*status.LastOffNodeCopy.CompletedAt)) {
-			status.LastOffNodeCopy = b
+		if b.ObjectKey != "" && b.CompletedAt != nil {
+			if status.LastOffNodeCopy == nil || b.CompletedAt.After(*status.LastOffNodeCopy.CompletedAt) {
+				status.LastOffNodeCopy = b
+			}
+			if b.Scheduled && b.CompletedAt.After(lastScheduledSuccess) {
+				lastScheduledSuccess = *b.CompletedAt
+			}
 		}
 		if b.Destination == domain.InstallationBackupLocal && b.CompletedAt != nil {
-			info, err := os.Lstat(s.path(b.ID))
-			b.Available = err == nil && info.Mode().IsRegular()
+			b.Available = s.localAvailable(b.ID)
 		}
 	}
-	status.Overdue = daily && (status.LastOffNodeCopy == nil || s.deps.Now().Sub(*status.LastOffNodeCopy.CompletedAt) >= installationBackupPeriod)
+	status.Overdue = daily && (lastScheduledSuccess.IsZero() || s.deps.Now().Sub(lastScheduledSuccess) >= installationBackupPeriod)
 	return status, nil
 }
 
@@ -186,11 +192,14 @@ func (s *InstallationBackupService) capture(ctx context.Context, b *domain.Insta
 		return "Could not prepare storage for the encrypted Installation Backup."
 	}
 	if b.Destination == domain.InstallationBackupLocal {
-		meta, err := s.deps.Capture.Create(ctx, s.path(b.ID), b.StartedAt)
+		_, err := s.deps.Capture.Create(ctx, s.path(b.ID), b.StartedAt, func(meta domain.InstallationBackupArtifact) error {
+			b.Release, b.RecipientFingerprint = meta.Release, meta.RecipientFingerprint
+			return s.deps.Store.SaveInstallationBackup(ctx, *b)
+		})
 		if err != nil {
-			return "Could not create an encrypted Installation Backup. Check the installation state and local storage."
+			return installationCaptureFailure
 		}
-		b.Release, b.RecipientFingerprint, b.Available = meta.Release, meta.RecipientFingerprint, true
+		b.Available = true
 		return ""
 	}
 	var revision string
@@ -202,7 +211,7 @@ func (s *InstallationBackupService) capture(ctx context.Context, b *domain.Insta
 		return "The Installation Backup recipient changed before capture. Confirm the current Recovery Kit."
 	}
 	if err != nil {
-		return "Could not create an encrypted Installation Backup. Check the installation state and local storage."
+		return installationCaptureFailure
 	}
 	defer file.Close()
 	b.Release, b.RecipientFingerprint = meta.Release, meta.RecipientFingerprint
@@ -237,6 +246,11 @@ func installationBackupFilename(id string) string { return "pantalan-" + id + ".
 
 func (s *InstallationBackupService) path(id string) string {
 	return filepath.Join(s.dir, installationBackupFilename(id))
+}
+
+func (s *InstallationBackupService) localAvailable(id string) bool {
+	info, err := os.Lstat(s.path(id))
+	return err == nil && info.Mode().IsRegular()
 }
 
 func (s *InstallationBackupService) localRecord(ctx context.Context, id string) (domain.InstallationBackup, error) {

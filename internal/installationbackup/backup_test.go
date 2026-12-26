@@ -80,7 +80,7 @@ func TestVerifyInstallationBackup(t *testing.T) {
 		write(name, []byte("excluded-plain-data"))
 	}
 	out := filepath.Join(data, "copy.backup")
-	gotMeta, err := capture.Create(t.Context(), out, now)
+	gotMeta, err := capture.Create(t.Context(), out, now, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -199,7 +199,7 @@ func TestCaptureRejectsIncompleteIdentityWithoutPublishing(t *testing.T) {
 	c := Capture{DataDir: dir, Release: "v1.0.0", Settings: func() (map[string]string, error) {
 		return map[string]string{"PANTALAN_ADMIN_TOKEN": "test-private-admin-token"}, nil
 	}, State: State{Snapshot: func(context.Context, string) ([]byte, error) { return []byte("unused"), nil }}}
-	if _, err := c.Create(t.Context(), dest, time.Now()); err == nil || !strings.Contains(err.Error(), "Dashboard TLS identity") {
+	if _, err := c.Create(t.Context(), dest, time.Now(), nil); err == nil || !strings.Contains(err.Error(), "Dashboard TLS identity") {
 		t.Fatalf("capture without Dashboard identity = %v", err)
 	}
 	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {

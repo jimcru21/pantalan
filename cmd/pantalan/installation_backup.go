@@ -13,6 +13,7 @@ import (
 	"github.com/pantalan/pantalan/internal/config"
 	"github.com/pantalan/pantalan/internal/domain"
 	"github.com/pantalan/pantalan/internal/installationbackup"
+	"github.com/pantalan/pantalan/internal/installationstate"
 	"github.com/pantalan/pantalan/internal/password"
 	"github.com/pantalan/pantalan/internal/service"
 	"github.com/pantalan/pantalan/internal/store/sqlite"
@@ -66,7 +67,7 @@ func installationBackupCmd(ctx context.Context, inv invocation) int {
 			}
 		} else {
 			var metadata domain.InstallationBackupArtifact
-			metadata, err = capture.Create(ctx, destination, inv.world.now())
+			metadata, err = capture.Create(ctx, destination, inv.world.now(), nil)
 			if err == nil {
 				err = out.Encode(metadata)
 			}
@@ -90,7 +91,16 @@ func installationBackupCmd(ctx context.Context, inv invocation) int {
 }
 
 func uploadInstallationBackup(ctx context.Context, capture installationbackup.Capture, world World) (domain.InstallationBackup, error) {
-	store, err := openNormalStore(ctx, capture.DataDir)
+	unlock, err := installationstate.Lock(ctx, capture.DataDir)
+	if err != nil {
+		return domain.InstallationBackup{}, err
+	}
+	if err := installationstate.CheckNormalStartup(capture.DataDir); err != nil {
+		unlock()
+		return domain.InstallationBackup{}, err
+	}
+	store, err := sqlite.OpenCurrent(ctx, capture.DataDir)
+	unlock()
 	if err != nil {
 		return domain.InstallationBackup{}, err
 	}

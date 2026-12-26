@@ -1,6 +1,6 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import { createAgent } from "@ui-sdk/react/agent";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import type {
   InstallationBackup,
   InstallationBackupKeys,
@@ -160,7 +160,7 @@ it("uses the keyboard to enable the schedule, then lets the Admin disable it whi
   await user.keyboard(" ");
   await waitFor(() => expect(control).toBeChecked());
   expect(await panel.findByText(/On, but blocked.*no longer confirmed/)).toBeVisible();
-  expect(panel.getByRole("alert")).toHaveTextContent(/no successful off-Node copy/i);
+  expect(panel.getByRole("alert")).toHaveTextContent(/no successful scheduled S3 upload/i);
   expect(control).toHaveFocus();
   await user.keyboard(" ");
   await waitFor(() => expect(control).not.toBeChecked());
@@ -235,7 +235,9 @@ it("retains the last upload’s coordinates, Release, recipient and age when a n
     },
   });
   const panel = await installationPanel();
-  expect(await panel.findByText(/last recorded upload is at least 24 hours old/)).toBeVisible();
+  expect(
+    await panel.findByText(/no successful scheduled S3 upload in the last 24 hours/),
+  ).toBeVisible();
   expect(panel.getAllByRole("alert").some((alert) => alert.textContent === failed.error)).toBe(
     true,
   );
@@ -255,4 +257,24 @@ it("retains the last upload’s coordinates, Release, recipient and age when a n
   expect(previous).toHaveTextContent(/does not verify that the object still exists/i);
   expect(previous).toHaveTextContent(/bucket’s lifecycle rules/i);
   expect(panel.getByRole("button", { name: "Upload to S3" })).toBeDisabled();
+});
+
+it("updates the off-Node copy age even when the receipt has not changed", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  vi.setSystemTime(new Date("2026-12-10T02:01:53Z"));
+  try {
+    const copy = aBackup({ destination: "s3" });
+    renderApp("/settings#installation-backups", {
+      api: {
+        [`GET ${path}`]: () =>
+          json<InstallationBackupStatus>({ ...ready, last_off_node_copy: copy }),
+      },
+    });
+    const panel = await installationPanel();
+    expect(await panel.findByText(/\(1m ago\)/)).toBeVisible();
+    await act(() => vi.advanceTimersByTimeAsync(15_100));
+    expect(await panel.findByText(/\(2m ago\)/)).toBeVisible();
+  } finally {
+    vi.useRealTimers();
+  }
 });

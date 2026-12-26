@@ -18,7 +18,10 @@ func (s *InstallationBackupService) Recover(ctx context.Context) error {
 		if b.CompletedAt != nil {
 			continue
 		}
-		b.Error = "Pantalan stopped before the Installation Backup completed."
+		// Local paths are published atomically only after ciphertext and metadata are durable.
+		if b.Destination != domain.InstallationBackupLocal || b.Release == "" || !s.localAvailable(b.ID) {
+			b.Error = "Pantalan stopped before the Installation Backup completed."
+		}
 		if err := s.finish(ctx, &b); err != nil {
 			return err
 		}
@@ -32,8 +35,9 @@ func (s *InstallationBackupService) Recover(ctx context.Context) error {
 // RunSchedule catches up the latest daily slot on startup and checks on its
 // own ticks, independent of how long Database Backups take.
 func (s *InstallationBackupService) RunSchedule(ctx context.Context, ticks <-chan time.Time) {
+	var daily bool
 	for ctx.Err() == nil {
-		s.backUpDue(ctx)
+		s.backUpDue(ctx, &daily)
 		select {
 		case <-ctx.Done():
 			return
@@ -46,12 +50,16 @@ func (s *InstallationBackupService) RunSchedule(ctx context.Context, ticks <-cha
 	}
 }
 
-func (s *InstallationBackupService) backUpDue(ctx context.Context) {
+func (s *InstallationBackupService) backUpDue(ctx context.Context, lastKnownDaily *bool) {
 	daily, err := s.deps.Store.InstallationBackupDaily(ctx)
 	if err != nil {
-		s.deps.Log.Error("read Installation Backup schedule", "err", err)
+		if ctx.Err() == nil && *lastKnownDaily {
+			s.notifyFailure(ctx, "start", "Could not read the schedule for Installation Backups.")
+		}
+		s.deps.Log.Error("could not read Installation Backup schedule")
 		return
 	}
+	*lastKnownDaily = daily
 	if !daily || !s.work.TryLock() {
 		return
 	}

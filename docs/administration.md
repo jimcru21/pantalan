@@ -826,10 +826,11 @@ due at 02:00 UTC; if Pantalan was down, it catches up the latest daily slot.
 The schedule does not change Database Backup schedules or retention.
 
 Pantalan records the latest scheduled attempt and last confirmed S3 upload,
-including its Release and recipient fingerprint. It warns if no off-Node copy
-is recorded or the last one is at least 24 hours old. Failed scheduled
-attempts notify the Admin and the configured Notification Webhook. A failed
-upload or local download does not count as off-Node protection.
+including its Release and recipient fingerprint. It warns if there has been
+no successful scheduled upload in the last 24 hours, even if you recently
+uploaded a manual copy. Failed scheduled attempts notify the Admin and the
+configured Notification Webhook. A failed upload or local download does not
+count as off-Node protection.
 
 Use the saved endpoint, region, bucket and object key to retrieve an upload
 with separately stored provider access. A recorded upload does not prove
