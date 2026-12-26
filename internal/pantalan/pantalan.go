@@ -350,7 +350,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	if e.VolumeRestoreDownload != nil && e.VolumeRestoreVerify != nil {
 		r.VolumeRestore = service.NewVolumeRestorePreparer(service.VolumeRestoreDeps{
 			Store: store, Download: e.VolumeRestoreDownload, Verify: e.VolumeRestoreVerify,
-			Inspect: appNodes.InspectVolumeRestore, ScratchDir: e.DataDir,
+			Inspect: appNodes.InspectVolumeRestore, ReplacementNodes: appNodes, ScratchDir: e.DataDir,
 		})
 	}
 	serving := service.NewServing(service.ServingDeps{Apps: store, Deployments: store, AppNodes: appNodes, BanStore: store, Log: log, RecoveryMode: e.RecoveryMode})

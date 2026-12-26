@@ -148,6 +148,30 @@ func TestVolumeSetAdapterRestoresReconcilesAndRollsBack(t *testing.T) {
 	}
 }
 
+func TestVolumeSetRejectsNonemptyReplacement(t *testing.T) {
+	r, root := volumeSetDocker(t)
+	req := service.VolumeSetRequest{
+		Action: service.VolumeSetCheck, ID: "replacement", AppID: "app", CleanTarget: true,
+		Volumes: []service.VolumeRestoreVolume{{ID: "one", Path: "/one"}, {ID: "two", Path: "/two"}},
+	}
+	node := NewVolumeSets(r)
+	assertCheck := func(want string) {
+		t.Helper()
+		reply, err := node.VolumeSet(t.Context(), req, nil)
+		if err != nil || want == "" && reply.Problem != "" || !strings.Contains(reply.Problem, want) {
+			t.Fatalf("check = %+v, %v; want problem %q", reply, err, want)
+		}
+	}
+	assertCheck("not empty")
+	for _, v := range req.Volumes {
+		mustCaptureTest(t, os.Remove(filepath.Join(root, "pantalan-app-volume-"+v.ID, "_data", "payload")))
+	}
+	t.Setenv("SET_STALE_APP", "yes")
+	assertCheck("already has an App container")
+	t.Setenv("SET_STALE_APP", "")
+	assertCheck("")
+}
+
 type testSetArchive func(context.Context, string) (string, error)
 
 func (f testSetArchive) Extract(ctx context.Context, parent string) (string, error) {
@@ -175,7 +199,8 @@ case "$1,$2" in
 info,*) printf '%s' "$SET_DOCKER_ROOT" ;;
 volume,inspect) printf '{"Driver":"local","Mountpoint":"%s/volumes/%s/_data"}' "$SET_DOCKER_ROOT" "$5" ;;
 volume,create) : ;;
-ps,*) if [ "${SET_WRITER:-}" = yes ]; then printf 'writer\n'; fi ;;
+ps,*) if [ "${SET_WRITER:-}" = yes ]; then printf 'writer\n'; fi
+      if [ "${SET_STALE_APP:-}" = yes ]; then printf 'stale\n'; fi ;;
 container,inspect) printf '{"ID":"writer","Mounts":[{"Type":"bind","Source":"%s/volumes/pantalan-app-volume-two/_data","Destination":"/data"}]}' "$SET_DOCKER_ROOT" ;;
 *) exit 2 ;;
 esac

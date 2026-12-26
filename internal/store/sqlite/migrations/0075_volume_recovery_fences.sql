@@ -1,0 +1,2 @@
+ALTER TABLE apps ADD COLUMN fenced_volume_nodes TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE apps ADD COLUMN volume_start_required INTEGER NOT NULL DEFAULT 0;

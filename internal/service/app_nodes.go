@@ -422,6 +422,14 @@ func (n linkNode) PublicIP(ctx context.Context) string {
 	return cmp.Or(node.PublicIPOverride, read.PublicIP)
 }
 
+// For Recovery Mode's surviving agents: Pantalan owns the first Node's
+// table, but may not replace an added Node's unrelated survivor routes.
+func (a *AppNodes) withdrawRemoteAppDomains(ctx context.Context, node, app string) error {
+	return (linkNode{appNodes: a, id: node}).short(ctx, func(ctx context.Context, link NodeLink) error {
+		return link.WithdrawAppDomains(ctx, app)
+	})
+}
+
 func (n linkNode) ServeDomains(ctx context.Context, table []NodeDomain) error {
 	return n.short(ctx, func(ctx context.Context, link NodeLink) error { return link.ServeDomains(ctx, table) })
 }

@@ -311,6 +311,11 @@ func (r *RecoveryMode) resolveDatabase(ctx context.Context, s *domain.RecoverySt
 func (r *RecoveryMode) Refresh(ctx context.Context, node string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if !domain.IsFirstNode(node) {
+		if err := r.serving.withdrawFencedVolumeRoutes(ctx, node); err != nil {
+			return err
+		}
+	}
 	s, err := r.store.RecoveryState(ctx)
 	if err != nil || !s.Activated {
 		return err

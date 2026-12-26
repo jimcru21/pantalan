@@ -22,6 +22,9 @@ type VolumeRestoreRequest struct {
 	Object          domain.BackupObject
 	Trust           domain.InstallationBackupTrust
 	ReadCredentials *VolumeRestoreCredentials `json:"-"`
+	// FencedSourceNodeID confirms this specific source is isolated from traffic and writes.
+	ReplacementNodeID  string `json:"replacement_node_id,omitempty"`
+	FencedSourceNodeID string `json:"fenced_source_node_id,omitempty"`
 }
 
 type VolumeRestoreCredentials struct {
@@ -51,6 +54,7 @@ type VolumeRestorePreview struct {
 	ArtifactFingerprint string                `json:"artifact_fingerprint"`
 	Object              domain.BackupObject   `json:"object"`
 	Target              VolumeRestoreTarget   `json:"target"`
+	SourceNodeID        string                `json:"source_node_id,omitempty"`
 	CapturedAt          time.Time             `json:"captured_at"`
 	CapturedRevision    string                `json:"captured_revision,omitempty"`
 	RevisionDiffers     bool                  `json:"revision_differs"`
@@ -127,7 +131,11 @@ func (p *PreparedVolumeRestore) WithConfirmedArchive(ctx context.Context, confir
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	observed, _, _, err := p.preparer.inspect(ctx, p.preview.Target.AppID, p.preview.Volumes, p.size)
+	var replacement string
+	if p.preview.SourceNodeID != "" {
+		replacement = p.preview.Target.NodeID
+	}
+	observed, _, _, err := p.preparer.inspect(ctx, p.preview.Target.AppID, p.preview.Volumes, p.size, replacement, p.preview.SourceNodeID)
 	if err != nil {
 		return err
 	}
@@ -146,6 +154,9 @@ func (p *PreparedVolumeRestore) WithConfirmedArchive(ctx context.Context, confir
 func (s *VolumeRestorePreparer) Prepare(ctx context.Context, appID string, req VolumeRestoreRequest) (*PreparedVolumeRestore, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if (req.ReplacementNodeID == "") != (req.FencedSourceNodeID == "") {
+		return nil, domain.InvalidField("fenced_source_node_id", "Choose a replacement and confirm the assigned App Node cannot serve or write.")
 	}
 	if strings.TrimSpace(req.Trust.RecoveryKey) == "" {
 		return nil, domain.InvalidField("recovery_key", "Supply the Recovery Key from the independent Recovery Kit.")
@@ -202,7 +213,10 @@ func (s *VolumeRestorePreparer) Prepare(ctx context.Context, appID string, req V
 		return nil, domain.ConflictingField("app_id", "This Volume Backup belongs to a different App ID.")
 	}
 	size := restoreSize{data: uint64(verified.DataBytes), entries: verified.Entries, inodes: verified.Inodes}
-	observed, required, free, err := s.inspect(ctx, appID, verified.Volumes, size)
+	observed, required, free, err := s.inspect(ctx, appID, verified.Volumes, size, req.ReplacementNodeID, req.FencedSourceNodeID)
+	if err == nil && req.ReplacementNodeID != "" {
+		err = s.checkReplacement(ctx, observed, verified.Volumes, required, size.inodes)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -210,12 +224,12 @@ func (s *VolumeRestorePreparer) Prepare(ctx context.Context, appID string, req V
 		return nil, err
 	}
 	preview := VolumeRestorePreview{
-		Confirmation: domain.NewID(), ArtifactFingerprint: verified.Fingerprint, Object: object, Target: observed.target,
+		Confirmation: domain.NewID(), ArtifactFingerprint: verified.Fingerprint, Object: object, Target: observed.target, SourceNodeID: req.FencedSourceNodeID,
 		CapturedAt: verified.CapturedAt, CapturedRevision: verified.Revision,
 		RevisionDiffers: observed.target.Revision != "" && verified.Revision != "" && observed.target.Revision != verified.Revision,
 		Volumes:         verified.Volumes, DownloadBytes: info.Size(), DataBytes: verified.DataBytes,
 		RequiredBytes: required, RequiredInodes: size.inodes, TargetFreeBytes: free,
-		KeepsExistingData: true, DowntimeRequired: observed.running, LeavesAppStopped: true,
+		KeepsExistingData: req.ReplacementNodeID == "", DowntimeRequired: observed.running, LeavesAppStopped: true,
 	}
 	keep = true
 	return &PreparedVolumeRestore{preparer: s, preview: preview, observed: observed, size: size, file: f, archive: verified.Archive}, nil
@@ -250,7 +264,7 @@ type restoreTargetState struct {
 
 type restoreSize struct{ data, entries, inodes uint64 }
 
-func (s *VolumeRestorePreparer) inspect(ctx context.Context, appID string, volumes []VolumeRestoreVolume, size restoreSize) (restoreTargetState, uint64, uint64, error) {
+func (s *VolumeRestorePreparer) inspect(ctx context.Context, appID string, volumes []VolumeRestoreVolume, size restoreSize, replacement, fenced string) (restoreTargetState, uint64, uint64, error) {
 	app, err := s.deps.Store.GetApp(ctx, appID)
 	if err != nil {
 		return restoreTargetState{}, 0, 0, err
@@ -278,13 +292,33 @@ func (s *VolumeRestorePreparer) inspect(ctx context.Context, appID string, volum
 	if domain.IsFirstNode(target.NodeID) {
 		target.NodeID = domain.FirstNodeID
 	}
+	if replacement != "" {
+		if fenced != target.NodeID || replacement == target.NodeID || slices.Contains(app.FencedVolumeNodes, replacement) {
+			return restoreTargetState{}, 0, 0, domain.InvalidField("replacement_node_id", "Choose a different, unfenced App Node and confirm the current assignment is fenced.")
+		}
+		if s.deps.ReplacementNodes == nil {
+			return restoreTargetState{}, 0, 0, errors.New("replacement Volume Restore is not configured")
+		}
+		if _, err := s.deps.ReplacementNodes.nodes.SelectAppNode(ctx, replacement); err != nil {
+			return restoreTargetState{}, 0, 0, err
+		}
+	} else if slices.Contains(app.FencedVolumeNodes, target.NodeID) {
+		return restoreTargetState{}, 0, 0, ErrVolumeSourceFenced
+	}
+	containerID := ""
 	if live := deploys.Live; live != nil {
 		if live.NodeID != target.NodeID && !(domain.IsFirstNode(live.NodeID) && domain.IsFirstNode(target.NodeID)) {
 			return restoreTargetState{}, 0, 0, errNodeMovePending
 		}
-		target.DeploymentID, target.ContainerID, target.Revision = live.ID, live.ContainerID, live.Commit
+		target.DeploymentID, target.Revision = live.ID, live.Commit
+		if replacement == "" {
+			target.ContainerID, containerID = live.ContainerID, live.ContainerID
+		}
 	}
-	state, err := s.deps.Inspect(ctx, target.NodeID, target.ContainerID)
+	if replacement != "" {
+		target.NodeID = replacement
+	}
+	state, err := s.deps.Inspect(ctx, target.NodeID, containerID)
 	if err != nil {
 		return restoreTargetState{}, 0, 0, err
 	}
@@ -322,6 +356,21 @@ func (s *VolumeRestorePreparer) inspect(ctx context.Context, appID string, volum
 		target: target, runState: app.RunState, present: state.ContainerPresent, running: state.Running,
 		root: space.Root, filesystem: space.Filesystem,
 	}, size.data + size.entries*space.BlockBytes, space.FreeBytes, nil
+}
+
+func (s *VolumeRestorePreparer) checkReplacement(ctx context.Context, target restoreTargetState, volumes []VolumeRestoreVolume, bytes, inodes uint64) error {
+	node, err := s.deps.ReplacementNodes.Reach(target.target.NodeID)
+	if err != nil {
+		return err
+	}
+	reply, err := node.VolumeSet(ctx, VolumeSetRequest{
+		Action: VolumeSetCheck, ID: domain.NewID(), AppID: target.target.AppID, Volumes: volumes, CleanTarget: true,
+		Root: target.root, Filesystem: target.filesystem, RequiredBytes: bytes, RequiredInodes: inodes,
+	}, nil)
+	if err == nil && reply.Problem != "" {
+		err = domain.ConflictingField("volumes", reply.Problem)
+	}
+	return err
 }
 
 func volumeRestoreMismatch() error {

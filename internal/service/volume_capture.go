@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/pantalan/pantalan/internal/domain"
@@ -63,6 +64,10 @@ func (s VolumeCaptureStatus) Pending() bool {
 // Deployment admission, deletion, Volume changes and other Volume operations.
 // A restore must use the same gate before changing anything on its App Node.
 func (d *Deployer) BeginAppVolumeOperation(ctx context.Context, appID string) (func(), error) {
+	return d.beginAppVolumeOperation(ctx, appID, false)
+}
+
+func (d *Deployer) beginAppVolumeOperation(ctx context.Context, appID string, replacement bool) (func(), error) {
 	d.starting.Lock()
 	defer d.starting.Unlock()
 	if err := d.checkAppVolumeOperation(ctx, appID); err != nil {
@@ -74,6 +79,9 @@ func (d *Deployer) BeginAppVolumeOperation(ctx context.Context, appID string) (f
 	}
 	if app.PendingNodeID != "" {
 		return nil, errNodeMovePending
+	}
+	if !replacement && slices.Contains(app.FencedVolumeNodes, recoveryNodeID(app.NodeID)) {
+		return nil, ErrVolumeSourceFenced
 	}
 	if err := d.notInFlight(ctx, app); err != nil {
 		return nil, err

@@ -234,6 +234,131 @@ func TestVolumeRestoreAddedNodeDisconnectRequiresReconciliation(t *testing.T) {
 	}
 }
 
+func TestReplacementRestoreDoesNotNeedSourceAndStaysBlockedOnRestart(t *testing.T) {
+	for _, outcome := range []string{"aborted", "switched"} {
+		t.Run(outcome, func(t *testing.T) {
+			h := newHarness(t)
+			ctx := t.Context()
+			app := h.createApp(t, "web")
+			const source = "lost-node"
+			for _, err := range []error{
+				h.store.AddNode(ctx, domain.Node{ID: source, Role: domain.NodeRoleApp, State: domain.NodeReady, Name: source}, "test"),
+				h.store.AddNode(ctx, domain.Node{ID: "builder", Role: domain.NodeRoleBuild, State: domain.NodeReady, Name: "builder"}, "builder-secret"),
+				h.store.AddNode(ctx, domain.Node{ID: "offline", Role: domain.NodeRoleApp, State: domain.NodeReady, Name: "offline"}, "offline-secret"),
+				h.store.SetAppNode(ctx, app.ID, source),
+				h.store.AddVolume(ctx, app.ID, domain.Volume{ID: "volume-1", Path: "/data"}),
+			} {
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			f := newRestoreFixture(t)
+			f.artifact, f.request.Trust = restoreArtifact(t, app.ID, "/data")
+			f.request.ReplacementNodeID = domain.FirstNodeID
+			turns := service.NewTurns(time.Now, time.After)
+			nodes := service.NewNodeService(h.store, service.NodeAgentVersion{}, nil, turns)
+			dirty := false
+			node := volumeSetNodeFunc(func(_ context.Context, req service.VolumeSetRequest, _ service.VolumeRestoreArchive) (service.VolumeSetReply, error) {
+				if req.ContainerID != "" || !req.CleanTarget && req.Action == service.VolumeSetCheck {
+					t.Fatalf("replacement received unsafe request: %+v", req)
+				}
+				switch req.Action {
+				case service.VolumeSetCheck:
+					if dirty {
+						return service.VolumeSetReply{Problem: "the replacement Volume is not empty"}, nil
+					}
+				case service.VolumeSetSwitch:
+					return service.VolumeSetReply{}, errors.New("replacement disconnected during switch")
+				case service.VolumeSetReconcile:
+					return service.VolumeSetReply{Restored: outcome == "switched"}, nil
+				}
+				return service.VolumeSetReply{Restored: req.Restored}, nil
+			})
+			appNodes := service.NewAppNodes(service.AppNodeDeps{
+				Nodes: nodes, VolumeSets: node, Router: h.router,
+				Docker: service.NodeDocker{Runtime: h.runtime, RestoreSpace: func(context.Context) (service.VolumeRestoreSpace, error) {
+					return f.target.Space, nil
+				}},
+			})
+			prepare := service.NewVolumeRestorePreparer(service.VolumeRestoreDeps{
+				Store: h.store, Download: f.download, Verify: volumebackup.VerifyForRestore,
+				Inspect: appNodes.InspectVolumeRestore, ReplacementNodes: appNodes, ScratchDir: f.scratch,
+			})
+			f.request.ReadCredentials = &service.VolumeRestoreCredentials{AccessKey: "restore", SecretKey: "restore"}
+			if _, err := prepare.Prepare(ctx, app.ID, f.request); !errors.Is(err, domain.ErrInvalid) {
+				t.Fatalf("disconnected source without a fence = %v", err)
+			}
+			f.request.FencedSourceNodeID = source
+			for _, target := range []string{source, "builder", "offline", "unregistered"} {
+				bad := f.request
+				bad.ReplacementNodeID = target
+				if _, err := prepare.Prepare(ctx, app.ID, bad); !errors.Is(err, domain.ErrInvalid) {
+					t.Fatalf("unsafe target %s = %v", target, err)
+				}
+			}
+			p, err := prepare.Prepare(ctx, app.ID, f.request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer p.Close()
+			if view := p.Preview(); view.Target.NodeID != domain.FirstNodeID || view.SourceNodeID != source || view.DowntimeRequired {
+				t.Fatalf("replacement preview = %+v", view)
+			}
+			boot := func() *service.Deployer {
+				log := slog.New(slog.DiscardHandler)
+				serving := service.NewServing(service.ServingDeps{Apps: h.store, Deployments: h.store, AppNodes: appNodes, Log: log})
+				return service.NewDeployer(service.DeployerDeps{
+					Apps: h.store, Deployments: h.store, VolumeSets: h.store, AppNodes: appNodes,
+					Nodes: nodes, Turns: turns, Serving: serving, Scheduler: h.scheduler, Log: log,
+				})
+			}
+			d := boot()
+			if _, err := d.MoveApp(ctx, app.ID, domain.FirstNodeID); !errors.Is(err, domain.ErrConflict) {
+				t.Fatalf("ordinary move with Volumes = %v", err)
+			}
+			dirty = true
+			if _, err := d.RestoreVolumes(ctx, p, p.Preview().Confirmation); !errors.Is(err, domain.ErrConflict) {
+				t.Fatalf("replacement became nonempty after preview: %v", err)
+			}
+			dirty = false
+			p, err = prepare.Prepare(ctx, app.ID, f.request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer p.Close()
+			status, err := d.RestoreVolumes(ctx, p, p.Preview().Confirmation)
+			if !errors.Is(err, service.ErrVolumeSetReconcile) || !status.Pending() {
+				t.Fatalf("interrupted replacement = %+v, %v", status, err)
+			}
+			d = boot()
+			if err := d.Recover(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := d.Start(ctx, app.ID, "", false); !errors.Is(err, service.ErrVolumeSetReconcile) {
+				t.Fatalf("restart admitted deployment after interrupted switch: %v", err)
+			}
+			if got, err := h.store.GetApp(ctx, app.ID); err != nil || got.NodeID != source || got.RunState != domain.AppStopped {
+				t.Fatalf("restart changed interrupted assignment: %+v, %v", got, err)
+			}
+			resolved, err := d.ReconcileVolumeRestore(ctx, app.ID, status.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if outcome == "switched" {
+				got, err := h.store.GetApp(ctx, app.ID)
+				if err != nil || got.NodeID != domain.FirstNodeID || !resolved.Restored || got.RunState != domain.AppStopped {
+					t.Fatalf("lost acknowledgement did not reconcile the replacement, stopped: %+v, %+v, %v", got, resolved, err)
+				}
+				if _, err := d.StartFromPush(ctx, app.ID, "main"); !errors.Is(err, service.ErrVolumeRestoreNeedsDeployment) {
+					t.Fatalf("reconciling authorized an unattended Deployment: %v", err)
+				}
+			} else if _, err := d.Start(ctx, app.ID, "", false); !errors.Is(err, service.ErrVolumeSourceFenced) {
+				t.Fatalf("reconciling an aborted restore authorized the fenced source: %v", err)
+			}
+		})
+	}
+}
+
 type volumeSetScenario struct {
 	h                *harness
 	app              domain.App

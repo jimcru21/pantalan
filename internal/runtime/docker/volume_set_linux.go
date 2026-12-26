@@ -134,6 +134,11 @@ func (n *VolumeSets) runVolumeSet(ctx context.Context, req service.VolumeSetRequ
 		if err != nil {
 			return reply, err
 		}
+		if req.CleanTarget && req.Action != service.VolumeSetReconcile {
+			if err := n.checkCleanTarget(ctx, req, paths, tolerateMissing); err != nil {
+				return reply, err
+			}
+		}
 		sources := make([]volumebackup.Source, 0, len(paths)+1)
 		for i, p := range paths {
 			v := req.Volumes[i]
@@ -206,6 +211,39 @@ func (n *VolumeSets) runVolumeSet(ctx context.Context, req service.VolumeSetRequ
 	default:
 		return reply, errors.New("unknown Volume Restore action")
 	}
+}
+
+func (n *VolumeSets) checkCleanTarget(ctx context.Context, req service.VolumeSetRequest, paths []string, tolerateMissing bool) error {
+	for _, filter := range []string{"label=" + domain.AppLabel + "=" + req.AppID, "name=^/pantalan-" + req.AppID + "-"} {
+		out, err := execx.Output(n.runtime.command(ctx, "ps", "-aq", "--filter", filter))
+		if err != nil {
+			return err
+		}
+		if strings.TrimSpace(out) != "" {
+			return errors.New("the replacement already has an App container; reconcile it before restoring")
+		}
+	}
+	for i, path := range paths {
+		if _, err := directoryInode(path); err != nil {
+			if tolerateMissing && errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			return err
+		}
+		f, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		_, err = f.Readdirnames(1)
+		f.Close()
+		if err == nil {
+			return fmt.Errorf("the replacement Volume at %s is not empty", req.Volumes[i].Path)
+		}
+		if !errors.Is(err, io.EOF) {
+			return err
+		}
+	}
+	return nil
 }
 
 func checkVolumeSetRequest(req service.VolumeSetRequest) error {

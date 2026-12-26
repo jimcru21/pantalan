@@ -58,6 +58,8 @@ type RecoveryAppInspection struct {
 	SavedDeploymentID   string                      `json:"saved_deployment_id,omitempty"`
 	SavedContainerID    string                      `json:"saved_container_id,omitempty"`
 	Observed            []RecoveryObservedContainer `json:"observed"`
+	FencedObserved      []RecoveryObservedContainer `json:"fenced_observed,omitempty"`
+	FencedSourceNodeIDs []string                    `json:"fenced_source_node_ids,omitempty"`
 	ExpectedVolumeNames []string                    `json:"expected_volume_names"`
 	MissingVolumeIDs    []string                    `json:"missing_volume_ids"`
 	RemovedVolumeIDs    []string                    `json:"removed_volume_ids"`
@@ -170,7 +172,7 @@ func inspectRecovery(ctx context.Context, store RecoveryInventoryStore, inventor
 	knownVolumes := make(map[RecoveryObservedVolume]bool)
 	for _, app := range apps {
 		a := RecoveryAppInspection{
-			AppID: app.ID, NodeID: recoveryNodeID(app.NodeID), Observed: []RecoveryObservedContainer{},
+			AppID: app.ID, NodeID: recoveryNodeID(app.NodeID), Observed: []RecoveryObservedContainer{}, FencedSourceNodeIDs: app.FencedVolumeNodes,
 			ExpectedVolumeNames: []string{}, MissingVolumeIDs: []string{}, RemovedVolumeIDs: []string{},
 		}
 		deps, err := store.ListDeployments(ctx, app.ID)
@@ -201,6 +203,10 @@ func inspectRecovery(ctx context.Context, store RecoveryInventoryStore, inventor
 			dep := byDeployment[o.DeploymentID]
 			o.Saved = dep.ContainerID != "" && dep.ContainerID == o.ID && app.ID == o.AppID && o.DatabaseID == "" &&
 				o.Name == containerName(app.ID, dep.ID) && o.NodeID == recoveryNodeID(dep.NodeID)
+			if slices.Contains(app.FencedVolumeNodes, o.NodeID) {
+				a.FencedObserved = append(a.FencedObserved, o)
+				continue
+			}
 			a.Observed = append(a.Observed, o)
 			if o.Saved && dep.ID == a.SavedDeploymentID && o.NodeID == a.NodeID && a.Status != RecoveryConflict {
 				a.Status = RecoveryExact
@@ -208,9 +214,15 @@ func inspectRecovery(ctx context.Context, store RecoveryInventoryStore, inventor
 				a.Status = RecoveryConflict
 			}
 		}
+		if slices.Contains(app.FencedVolumeNodes, a.NodeID) {
+			a.Status = RecoveryConflict // placement hasn't committed to a replacement
+		}
 		for _, v := range app.Volumes {
 			name := volumeName(app.ID, v.ID)
 			knownVolumes[RecoveryObservedVolume{a.NodeID, name}] = true
+			for _, source := range app.FencedVolumeNodes {
+				knownVolumes[RecoveryObservedVolume{source, name}] = true
+			}
 			if a.SavedNodeID != "" && a.SavedNodeID != a.NodeID {
 				knownVolumes[RecoveryObservedVolume{a.SavedNodeID, name}] = true
 			}

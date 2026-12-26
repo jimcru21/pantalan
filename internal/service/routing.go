@@ -194,6 +194,8 @@ func (s *Serving) table(ctx context.Context, node string) []NodeDomain {
 	table := []NodeDomain{}
 	for _, app := range s.apps {
 		switch {
+		case slices.Contains(app.FencedVolumeNodes, node):
+			continue
 		case s.Node(ctx, app) == node:
 			live, _ := s.route(app.ID)
 			table = appendAppDomains(table, app, live)

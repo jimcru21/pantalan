@@ -73,8 +73,9 @@ func (h *handler) githubWebhook(w http.ResponseWriter, r *http.Request) {
 	}
 	ids := make([]string, 0, len(apps))
 	for _, app := range apps {
-		dep, err := h.deps.Deployer.Start(r.Context(), app.ID, push.After, false)
-		if errors.Is(err, service.ErrAppVolumeOperation) {
+		dep, err := h.deps.Deployer.StartFromPush(r.Context(), app.ID, push.After)
+		if errors.Is(err, service.ErrAppVolumeOperation) || errors.Is(err, service.ErrVolumeSetReconcile) ||
+			errors.Is(err, service.ErrVolumeSourceFenced) || errors.Is(err, service.ErrVolumeRestoreNeedsDeployment) {
 			continue // accept the push, without deploying this App later
 		}
 		if err != nil {

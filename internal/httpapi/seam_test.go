@@ -60,6 +60,7 @@ type seam struct {
 	apps          *service.AppService
 	notifications *service.NotificationService
 	deployer      *service.Deployer
+	volumeRestore *service.VolumeRestorePreparer
 	certificates  *service.CertificateService
 	nodes         *service.NodeService
 	// internet is where the NotificationService's client sends to the
@@ -504,6 +505,7 @@ func (s *seam) start() {
 	s.stop, s.cancel = func() { cancel(); running.Wait() }, cancel
 	s.registryRelay = running.BuildNodeRegistryRelay
 	s.admins, s.apps, s.notifications, s.deployer, s.certificates, s.nodes = running.Admins, running.Apps, running.Notifications, running.Deployer, running.Certificates, running.Nodes
+	s.volumeRestore = running.VolumeRestore
 	handler, tools := running.Handler(), running.AdminToolsHandler()
 	s.handler.Store(&handler)
 	s.toolsHandler.Store(&tools)

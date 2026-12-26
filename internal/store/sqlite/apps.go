@@ -28,7 +28,7 @@ const appColumns = `id, project_id, name, repo_url, branch, build_type, image, r
 // SetAppOutOfMemory writes, and run_state, which only SetAppRunState does.
 const selectApps = `SELECT ` + appColumns + `, rate_limit_revision, out_of_memory_at, run_state, http_access_capture,
 	COALESCE((SELECT move_node_id FROM deployments WHERE app_id = apps.id AND move_node_id != ''
-		AND status IN ('queued', 'building', 'starting')), '') FROM apps`
+		AND status IN ('queued', 'building', 'starting')), ''), fenced_volume_nodes, volume_start_required FROM apps`
 
 func (s *Store) CreateApp(ctx context.Context, app domain.App) error {
 	return s.appCreateError(ctx, app, insertApp(ctx, s.db, app))
@@ -245,8 +245,10 @@ func (s *Store) SetAppOutOfMemory(ctx context.Context, id string, at *time.Time)
 // empty, is still its live Deployment: a compare-and-set, so a state
 // read off one live Deployment never lands after another went live.
 func (s *Store) SetAppRunState(ctx context.Context, id string, state domain.AppRunState, whileLive string) error {
-	res, err := s.db.ExecContext(ctx, `UPDATE apps SET run_state = ? WHERE id = ? AND (? = '' OR EXISTS (
-		SELECT 1 FROM deployments WHERE id = ? AND app_id = apps.id AND status = ?))`,
+	res, err := s.db.ExecContext(ctx, `UPDATE apps SET run_state = ?1,
+		volume_start_required = CASE WHEN ?1 = 'running' THEN 0 ELSE volume_start_required END
+		WHERE id = ?2 AND (?3 = '' OR EXISTS (
+		SELECT 1 FROM deployments WHERE id = ?4 AND app_id = apps.id AND status = ?5))`,
 		string(state), id, whileLive, whileLive, string(domain.DeploymentLive))
 	if err != nil {
 		return err
@@ -456,6 +458,7 @@ func scanApp(row scanner) (domain.App, error) {
 		app         = domain.App{Domains: []domain.Domain{}, Volumes: []domain.Volume{}}
 		buildType   string
 		env         string
+		fenced      string
 		createdAt   string
 		outOfMem    string
 		runState    string
@@ -463,8 +466,13 @@ func scanApp(row scanner) (domain.App, error) {
 	)
 	if err := row.Scan(&app.ID, &app.ProjectID, &app.Name, &app.RepoURL, &app.Branch, &buildType, &app.Image, &app.RegistryUsername, &app.RegistryPassword, &app.Port,
 		&app.DockerfilePath, &app.DockerContext, &app.BuildStage, &app.CPULimit, &app.MemoryLimitMB, &env, &createdAt, &app.NodeID, &rate, &burst, &app.IPBanRevision, &app.HTTPHealthPath, &app.RateLimitRevision,
-		&outOfMem, &runState, &app.HTTPAccessCapture, &app.PendingNodeID); err != nil {
+		&outOfMem, &runState, &app.HTTPAccessCapture, &app.PendingNodeID, &fenced, &app.VolumeStartRequired); err != nil {
 		return domain.App{}, err
+	}
+	if fenced != "[]" {
+		if err := json.Unmarshal([]byte(fenced), &app.FencedVolumeNodes); err != nil {
+			return domain.App{}, fmt.Errorf("app %s Volume recovery fences: %w", app.ID, err)
+		}
 	}
 	if rate != nil {
 		app.RateLimit = &domain.AppRateLimit{RequestsPerSecond: *rate, Burst: *burst}

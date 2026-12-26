@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/pantalan/pantalan/internal/domain"
 )
@@ -45,6 +46,9 @@ func (d *Deployer) RestartApp(ctx context.Context, appID string) error {
 // once another went live (which records the App running itself). Both run
 // uncancelled, so a caller leaving can't split the container from its state.
 func (d *Deployer) setRunState(ctx context.Context, appID, verb string, state domain.AppRunState, act func(Runtime, context.Context, string) error) error {
+	if d.deps.Recovery != nil {
+		return ErrRecoveryConflict
+	}
 	d.starting.RLock()
 	defer d.starting.RUnlock()
 	if err := d.checkAppVolumeOperation(ctx, appID); err != nil {
@@ -54,6 +58,9 @@ func (d *Deployer) setRunState(ctx context.Context, appID, verb string, state do
 	app, err := d.deps.Apps.GetApp(ctx, appID)
 	if err != nil {
 		return err
+	}
+	if slices.Contains(app.FencedVolumeNodes, recoveryNodeID(app.NodeID)) {
+		return ErrVolumeSourceFenced
 	}
 	dep, err := d.deps.Deployments.LiveDeployment(ctx, appID)
 	if errors.Is(err, domain.ErrNotFound) {

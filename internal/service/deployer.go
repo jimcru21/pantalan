@@ -132,6 +132,15 @@ func NewDeployer(deps DeployerDeps) *Deployer {
 // hands it to the scheduler. An Image App deploys its Image, or with a
 // ref "sha256:<hex>", that digest of its Image's repository.
 func (d *Deployer) Start(ctx context.Context, appID, ref string, noCache bool) (domain.Deployment, error) {
+	return d.startDeployment(ctx, appID, ref, noCache, false)
+}
+
+// StartFromPush cannot activate an App left stopped by Volume Restore.
+func (d *Deployer) StartFromPush(ctx context.Context, appID, ref string) (domain.Deployment, error) {
+	return d.startDeployment(ctx, appID, ref, false, true)
+}
+
+func (d *Deployer) startDeployment(ctx context.Context, appID, ref string, noCache, push bool) (domain.Deployment, error) {
 	d.starting.RLock()
 	defer d.starting.RUnlock()
 	if err := d.checkAppVolumeOperation(ctx, appID); err != nil {
@@ -143,6 +152,12 @@ func (d *Deployer) Start(ctx context.Context, appID, ref string, noCache bool) (
 	}
 	if app.PendingNodeID != "" {
 		return domain.Deployment{}, errNodeMovePending
+	}
+	if slices.Contains(app.FencedVolumeNodes, recoveryNodeID(app.NodeID)) {
+		return domain.Deployment{}, ErrVolumeSourceFenced
+	}
+	if push && app.VolumeStartRequired {
+		return domain.Deployment{}, ErrVolumeRestoreNeedsDeployment
 	}
 	if d.deps.Recovery != nil {
 		if _, err := d.deps.Recovery.CheckDeployment(ctx, app); err != nil {
@@ -205,6 +220,9 @@ func (d *Deployer) checkTemplateApp(ctx context.Context, plan TemplateSetupAppPl
 	}
 	if err != nil {
 		return err
+	}
+	if app.VolumeStartRequired || slices.Contains(app.FencedVolumeNodes, recoveryNodeID(app.NodeID)) {
+		return ErrVolumeRestoreNeedsDeployment
 	}
 	if app.PendingNodeID != "" || app.ProjectID != accepted.ProjectID || app.NodeID != accepted.NodeID {
 		return domain.ConflictingField("node_id", fmt.Sprintf("%s's placement has changed. Restore it before resuming.", accepted.Name))
@@ -383,6 +401,10 @@ func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployme
 	if d.deps.Recovery != nil {
 		replaceID, err = d.deps.Recovery.CheckDeployment(ctx, app)
 		if err != nil {
+			return err
+		}
+	} else if app.VolumeStartRequired && len(app.FencedVolumeNodes) != 0 && !hasPrevious {
+		if err := checkRecoveredVolumes(ctx, docker, app); err != nil {
 			return err
 		}
 	}
@@ -962,6 +984,9 @@ func (d *Deployer) Redeploy(ctx context.Context, appID, deploymentID string) (do
 	}
 	if app.PendingNodeID != "" {
 		return domain.Deployment{}, errNodeMovePending
+	}
+	if slices.Contains(app.FencedVolumeNodes, recoveryNodeID(app.NodeID)) {
+		return domain.Deployment{}, ErrVolumeSourceFenced
 	}
 	if d.deps.Recovery != nil {
 		if _, err := d.deps.Recovery.CheckDeployment(ctx, app); err != nil {

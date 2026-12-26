@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/pantalan/pantalan/internal/domain"
 )
@@ -99,6 +100,9 @@ func (d *Deployer) ChangeVolumes(ctx context.Context, appID string, change func(
 	}
 	if before.PendingNodeID != "" {
 		return errNodeMovePending
+	}
+	if slices.Contains(before.FencedVolumeNodes, recoveryNodeID(before.NodeID)) {
+		return ErrVolumeSourceFenced
 	}
 	return change(before)
 }

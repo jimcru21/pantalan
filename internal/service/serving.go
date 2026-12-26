@@ -217,6 +217,9 @@ func (s *Serving) wentLive(ctx context.Context, app domain.App, dep domain.Deplo
 		s.handOver(ctx, before.node)
 	}
 	for _, dom := range app.Domains {
+		if app.VolumeStartRequired && len(app.FencedVolumeNodes) != 0 && !s.deps.RecoveryMode {
+			s.certs.Track(ctx, app, dom) // follow Serving without switching DNS
+		}
 		if dom.Enabled && dom.Serves() {
 			hostnames = append(hostnames, dom.Hostname)
 		}
@@ -439,6 +442,23 @@ func (s *Serving) Reached(ctx context.Context, node string) {
 	defer s.changing.Unlock()
 	s.readApps(ctx)
 	s.handOver(ctx, node)
+}
+
+// withdrawFencedVolumeRoutes never replaces the full table of a surviving Node.
+func (s *Serving) withdrawFencedVolumeRoutes(ctx context.Context, node string) error {
+	apps, err := s.deps.Apps.ListApps(ctx)
+	if err != nil {
+		return err
+	}
+	for _, app := range apps {
+		if !slices.Contains(app.FencedVolumeNodes, node) {
+			continue
+		}
+		if err := s.deps.AppNodes.withdrawRemoteAppDomains(ctx, node, app.ID); err != nil {
+			return fmt.Errorf("withdraw fenced App %s routes; keep the source isolated: %w", app.ID, err)
+		}
+	}
+	return nil
 }
 
 // route is where the App with ID appID is live, false when nothing is.

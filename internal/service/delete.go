@@ -51,6 +51,9 @@ func (d *Deployer) DeleteApp(ctx context.Context, appID string) error {
 	if err != nil {
 		return err
 	}
+	if slices.Contains(app.FencedVolumeNodes, recoveryNodeID(app.NodeID)) {
+		return ErrVolumeSourceFenced
+	}
 	deps, err := d.deps.Deployments.ListDeployments(ctx, appID)
 	if err != nil {
 		return fmt.Errorf("deployments of %s: %w", appID, err)
@@ -71,6 +74,7 @@ func (d *Deployer) DeleteApp(ctx context.Context, appID string) error {
 	}
 	slices.Sort(nodes)
 	nodes = slices.Compact(nodes)
+	nodes = slices.DeleteFunc(nodes, func(id string) bool { return slices.Contains(app.FencedVolumeNodes, id) })
 	for _, id := range nodes {
 		release, ok := d.deps.Turns.tryAlone(id)
 		if !ok {

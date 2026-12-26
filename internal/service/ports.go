@@ -101,11 +101,12 @@ type VolumeRestoreSpace struct {
 type VolumeRestoreInspect func(ctx context.Context, nodeID, containerID string) (VolumeRestoreNodeState, error)
 
 type VolumeRestoreDeps struct {
-	Store      VolumeRestoreStore
-	Download   VolumeRestoreDownload
-	Verify     VolumeRestoreVerify
-	Inspect    VolumeRestoreInspect
-	ScratchDir string // existing, private directory on Pantalan's Node
+	Store            VolumeRestoreStore
+	Download         VolumeRestoreDownload
+	Verify           VolumeRestoreVerify
+	Inspect          VolumeRestoreInspect
+	ReplacementNodes *AppNodes
+	ScratchDir       string // existing, private directory on Pantalan's Node
 }
 
 type RecoveryInventoryStore interface {
@@ -317,6 +318,7 @@ type NodeLink interface {
 	// ServeDomains has an added App Node's proxy serve table, all the
 	// Domains it serves, in place of what it served before.
 	ServeDomains(ctx context.Context, table []NodeDomain) error
+	WithdrawAppDomains(ctx context.Context, appID string) error
 	// TakeTraffic takes what the App Node's proxy counted (TrafficCounter).
 	TakeTraffic(ctx context.Context) (map[string]Traffic, error)
 	// WaitHealthy waits, on the App Node, until upstream answers HTTP, as

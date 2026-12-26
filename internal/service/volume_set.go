@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/pantalan/pantalan/internal/domain"
@@ -24,16 +25,20 @@ const (
 // A non-retained checkpoint needs explicit reconciliation; it never auto-resumes.
 // Restored identifies the selected set (false selects the pre-restore set).
 type VolumeSetStatus struct {
-	ID            string                `json:"id"`
-	AppID         string                `json:"app_id"`
-	NodeID        string                `json:"node_id"`
-	Phase         VolumeSetPhase        `json:"phase"`
-	Restored      bool                  `json:"restored"`
-	Sequence      uint64                `json:"sequence"`
-	Volumes       []VolumeRestoreVolume `json:"volumes"`
-	RetainedBytes int64                 `json:"retained_bytes"`
-	Root          string                `json:"root,omitempty"`
-	Filesystem    [2]int32              `json:"filesystem"`
+	ID           string `json:"id"`
+	AppID        string `json:"app_id"`
+	NodeID       string `json:"node_id"`
+	SourceNodeID string `json:"source_node_id,omitempty"`
+	// FencedSourceNodeIDs require explicit operator reconciliation, not cleanup.
+	FencedSourceNodeIDs []string              `json:"fenced_source_node_ids,omitempty"`
+	ActivationRequired  bool                  `json:"activation_required,omitempty"`
+	Phase               VolumeSetPhase        `json:"phase"`
+	Restored            bool                  `json:"restored"`
+	Sequence            uint64                `json:"sequence"`
+	Volumes             []VolumeRestoreVolume `json:"volumes"`
+	RetainedBytes       int64                 `json:"retained_bytes"`
+	Root                string                `json:"root,omitempty"`
+	Filesystem          [2]int32              `json:"filesystem"`
 }
 
 func (s VolumeSetStatus) Pending() bool { return s.ID != "" && s.Phase != VolumeSetRetained }
@@ -63,6 +68,7 @@ type VolumeSetRequest struct {
 	Root                                 string
 	Filesystem                           [2]int32
 	RequiredBytes, RequiredInodes        uint64
+	CleanTarget                          bool // the first switch may only replace empty destination Volumes
 }
 
 type VolumeSetReply struct {
@@ -73,8 +79,10 @@ type VolumeSetReply struct {
 }
 
 var (
-	ErrVolumeSetRetained  = fmt.Errorf("%w: resolve the retained Volume set first", domain.ErrConflict)
-	ErrVolumeSetReconcile = fmt.Errorf("%w: reconcile the interrupted Volume Restore on its App Node", domain.ErrConflict)
+	ErrVolumeSetRetained            = fmt.Errorf("%w: resolve the retained Volume set first", domain.ErrConflict)
+	ErrVolumeSetReconcile           = fmt.Errorf("%w: reconcile the interrupted Volume Restore on its App Node", domain.ErrConflict)
+	ErrVolumeSourceFenced           = fmt.Errorf("%w: the assigned App Node is fenced; recover on a replacement App Node", domain.ErrConflict)
+	ErrVolumeRestoreNeedsDeployment = fmt.Errorf("%w: explicitly start or deploy the restored App", domain.ErrConflict)
 )
 
 func (d *Deployer) volumeSet(ctx context.Context, appID string) (VolumeSetStatus, error) {
@@ -90,10 +98,13 @@ func (d *Deployer) volumeSet(ctx context.Context, appID string) (VolumeSetStatus
 // VolumeSetStatus reports the checkpoint even when the retained data's Node
 // cannot be reached to measure its current disk usage.
 func (d *Deployer) VolumeSetStatus(ctx context.Context, appID string) (VolumeSetStatus, error) {
-	if _, err := d.deps.Apps.GetApp(ctx, appID); err != nil {
+	app, err := d.deps.Apps.GetApp(ctx, appID)
+	if err != nil {
 		return VolumeSetStatus{}, err
 	}
 	s, err := d.volumeSet(ctx, appID)
+	s.FencedSourceNodeIDs = app.FencedVolumeNodes
+	s.ActivationRequired = app.VolumeStartRequired
 	if err != nil || s.Phase != VolumeSetRetained {
 		return s, err
 	}
@@ -104,7 +115,10 @@ func (d *Deployer) VolumeSetStatus(ctx context.Context, appID string) (VolumeSet
 }
 
 func (s VolumeSetStatus) request(action VolumeSetAction) VolumeSetRequest {
-	return VolumeSetRequest{Action: action, ID: s.ID, AppID: s.AppID, Volumes: s.Volumes, Restored: s.Restored, Sequence: s.Sequence, Root: s.Root, Filesystem: s.Filesystem}
+	return VolumeSetRequest{
+		Action: action, ID: s.ID, AppID: s.AppID, Volumes: s.Volumes, Restored: s.Restored,
+		Sequence: s.Sequence, Root: s.Root, Filesystem: s.Filesystem, CleanTarget: s.SourceNodeID != "",
+	}
 }
 
 func (d *Deployer) volumeSetCall(ctx context.Context, nodeID string, req VolumeSetRequest, archive VolumeRestoreArchive) (VolumeSetReply, error) {
@@ -120,7 +134,8 @@ func (d *Deployer) volumeSetCall(ctx context.Context, nodeID string, req VolumeS
 }
 
 // RestoreVolumes consumes an explicitly confirmed preparation. It never
-// starts the App, changes assignment, or publishes a partly switched set.
+// starts the App or publishes a partly switched set. Replacement assignment
+// commits only after the clean target has selected the complete restored set.
 func (d *Deployer) RestoreVolumes(ctx context.Context, p *PreparedVolumeRestore, confirmation string) (s VolumeSetStatus, err error) {
 	if p == nil {
 		return s, domain.InvalidField("confirmation", "Prepare a Volume Restore first.")
@@ -129,12 +144,13 @@ func (d *Deployer) RestoreVolumes(ctx context.Context, p *PreparedVolumeRestore,
 		return s, errors.New("Volume Restore is not configured")
 	}
 	preview := p.Preview()
-	release, err := d.BeginAppVolumeOperation(ctx, preview.Target.AppID)
+	release, err := d.beginAppVolumeOperation(ctx, preview.Target.AppID, preview.SourceNodeID != "")
 	if err != nil {
 		return s, err
 	}
 	defer release()
-	if previous, err := d.volumeSet(ctx, preview.Target.AppID); err != nil || previous.ID != "" {
+	if previous, err := d.volumeSet(ctx, preview.Target.AppID); err != nil ||
+		previous.ID != "" && (preview.SourceNodeID == "" || previous.NodeID != preview.SourceNodeID) {
 		if err != nil {
 			return previous, err
 		}
@@ -147,21 +163,29 @@ func (d *Deployer) RestoreVolumes(ctx context.Context, p *PreparedVolumeRestore,
 	defer turn()
 	err = p.WithConfirmedArchive(ctx, confirmation, func(archive VolumeRestoreArchive) error {
 		s = VolumeSetStatus{
-			ID: domain.NewID(), AppID: preview.Target.AppID, NodeID: preview.Target.NodeID, Volumes: preview.Volumes,
+			ID: domain.NewID(), AppID: preview.Target.AppID, NodeID: preview.Target.NodeID, Volumes: preview.Volumes, SourceNodeID: preview.SourceNodeID,
 			Phase: VolumeSetStaging, Root: p.observed.root, Filesystem: p.observed.filesystem,
 		}
 		req := s.request(VolumeSetCheck)
-		req.ContainerID, req.DeploymentID = preview.Target.ContainerID, preview.Target.DeploymentID
+		if s.SourceNodeID == "" {
+			req.ContainerID, req.DeploymentID = preview.Target.ContainerID, preview.Target.DeploymentID
+		}
 		req.RequiredBytes, req.RequiredInodes = preview.RequiredBytes, preview.RequiredInodes
 		if _, err := d.volumeSetCall(ctx, s.NodeID, req, nil); err != nil {
 			s = VolumeSetStatus{}
 			return err
 		}
-		if err := d.deps.VolumeSets.SaveVolumeSet(ctx, s); err != nil {
-			return err
-		}
-		if err := d.stopForVolumeSet(ctx, s, req); err != nil {
-			return errors.Join(err, ErrVolumeSetReconcile)
+		if s.SourceNodeID != "" {
+			if err := d.fenceVolumeSource(ctx, s); err != nil {
+				return err
+			}
+		} else {
+			if err := d.deps.VolumeSets.SaveVolumeSet(ctx, s); err != nil {
+				return err
+			}
+			if err := d.stopForVolumeSet(ctx, s, req); err != nil {
+				return errors.Join(err, ErrVolumeSetReconcile)
+			}
 		}
 		req.Action = VolumeSetReserve
 		_, err := d.volumeSetCall(ctx, s.NodeID, req, nil)
@@ -198,6 +222,9 @@ func (d *Deployer) RollbackVolumes(ctx context.Context, appID, setID string, con
 	s, err = d.matchesVolumeSet(ctx, appID, setID, false)
 	if err != nil {
 		return s, err
+	}
+	if s.SourceNodeID != "" {
+		return s, domain.ConflictingField("id", "A replacement restore has no previous data to roll back to.")
 	}
 	turn, req, err := d.volumeSetTarget(ctx, s, VolumeSetCheck)
 	if err != nil {
@@ -246,6 +273,7 @@ func (d *Deployer) finishVolumeSetSwitch(ctx context.Context, s VolumeSetStatus,
 		return s, errors.Join(err, ErrVolumeSetReconcile)
 	}
 	completed.RetainedBytes = reply.RetainedBytes
+	completed.ActivationRequired = true
 	return completed, nil
 }
 
@@ -311,8 +339,10 @@ func (d *Deployer) ReconcileVolumeRestore(ctx context.Context, appID, setID stri
 		}
 		return VolumeSetStatus{}, nil
 	}
-	if err := d.stopForVolumeSet(ctx, s, req); err != nil {
-		return s, err
+	if s.SourceNodeID == "" {
+		if err := d.stopForVolumeSet(ctx, s, req); err != nil {
+			return s, err
+		}
 	}
 	if s.Phase == VolumeSetSwitching {
 		reply, err := d.volumeSetCall(ctx, s.NodeID, req, nil)
@@ -325,7 +355,7 @@ func (d *Deployer) ReconcileVolumeRestore(ctx context.Context, appID, setID stri
 			return d.finishVolumeSetSwitch(ctx, s, reply)
 		}
 		s.Phase = VolumeSetStaging
-		if err := d.deps.VolumeSets.SaveVolumeSet(ctx, s); err != nil {
+		if err := d.saveVolumeSet(ctx, s); err != nil {
 			return s, err
 		}
 	}
@@ -363,7 +393,12 @@ func (d *Deployer) volumeSetTarget(ctx context.Context, s VolumeSetStatus, actio
 	if err != nil {
 		return nil, req, err
 	}
-	if cmp.Or(app.NodeID, domain.FirstNodeID) != s.NodeID || app.PendingNodeID != "" || len(app.Volumes) != len(s.Volumes) {
+	expectedNode := s.NodeID
+	onReplacement := s.Pending() && s.SourceNodeID != "" && s.Phase != VolumeSetDiscarding
+	if onReplacement {
+		expectedNode = s.SourceNodeID
+	}
+	if cmp.Or(app.NodeID, domain.FirstNodeID) != expectedNode || app.PendingNodeID != "" || len(app.Volumes) != len(s.Volumes) {
 		return nil, req, volumeRestoreMismatch()
 	}
 	for _, v := range app.Volumes {
@@ -374,17 +409,82 @@ func (d *Deployer) volumeSetTarget(ctx context.Context, s VolumeSetStatus, actio
 	if err := d.notInFlight(ctx, app); err != nil {
 		return nil, req, err
 	}
-	dep, err := d.deps.Deployments.LiveDeployment(ctx, app.ID)
-	if err == nil {
-		if cmp.Or(dep.NodeID, domain.FirstNodeID) != s.NodeID {
-			return nil, req, errNodeMovePending
+	if !onReplacement {
+		dep, err := d.deps.Deployments.LiveDeployment(ctx, app.ID)
+		if err == nil {
+			if cmp.Or(dep.NodeID, domain.FirstNodeID) != s.NodeID {
+				return nil, req, errNodeMovePending
+			}
+			req.DeploymentID, req.ContainerID = dep.ID, dep.ContainerID
+		} else if !errors.Is(err, domain.ErrNotFound) {
+			return nil, req, err
 		}
-		req.DeploymentID, req.ContainerID = dep.ID, dep.ContainerID
-	} else if !errors.Is(err, domain.ErrNotFound) {
-		return nil, req, err
 	}
 	turn, err := d.volumeSetTurn(ctx, s.NodeID)
 	return turn, req, err
+}
+
+func (d *Deployer) saveVolumeSet(ctx context.Context, s VolumeSetStatus) error {
+	if d.deps.Recovery != nil && s.SourceNodeID != "" && s.Phase == VolumeSetStaging {
+		d.deps.Recovery.mu.Lock()
+		defer d.deps.Recovery.mu.Unlock()
+	}
+	return d.deps.VolumeSets.SaveVolumeSet(ctx, s)
+}
+
+func (d *Deployer) fenceVolumeSource(ctx context.Context, state VolumeSetStatus) error {
+	s := d.deps.Serving
+	// Recovery route publications take Recovery.mu before Serving.changing.
+	if d.deps.Recovery != nil {
+		r := d.deps.Recovery
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		recovery, err := r.store.RecoveryState(ctx)
+		if err != nil {
+			return err
+		}
+		if !recovery.Activated || recovery.Complete {
+			return recoveryBlocked("activate Recovery Mode before reassigning an App")
+		}
+	}
+	s.changing.Lock()
+	defer s.changing.Unlock()
+	if s.retiring[state.AppID] != nil {
+		return errNodeMovePending
+	}
+	if err := d.deps.VolumeSets.SaveVolumeSet(ctx, state); err != nil {
+		return err
+	}
+	s.set(state.AppID, liveRoute{})
+	s.readApps(ctx)
+	if s.deps.RecoveryMode && !domain.IsFirstNode(state.SourceNodeID) {
+		if err := s.deps.AppNodes.withdrawRemoteAppDomains(ctx, state.SourceNodeID, state.AppID); err != nil && !errors.Is(err, ErrNotConnected) {
+			s.deps.Log.Warn("withdraw fenced App routes; keep the source isolated", "app", state.AppID, "node", state.SourceNodeID, "err", err)
+		}
+	} else {
+		s.handOver(ctx, state.SourceNodeID)
+	}
+	return nil
+}
+
+// Without Recovery Mode, a first manual Deployment still cannot silently
+// create empty storage or replace something newly observed on the replacement.
+func checkRecoveredVolumes(ctx context.Context, docker NodeDocker, app domain.App) error {
+	inventory, err := docker.readRecoveryInventory(ctx)
+	if err != nil {
+		return err
+	}
+	for _, ctr := range inventory.Containers {
+		if ctr.AppID == app.ID || strings.HasPrefix(ctr.Name, "pantalan-"+app.ID+"-") {
+			return domain.ConflictingField("app_id", "Reconcile the unexpected App container on the replacement before deploying.")
+		}
+	}
+	for _, v := range app.Volumes {
+		if v.Restored && !v.Removed && !slices.Contains(inventory.Volumes, volumeName(app.ID, v.ID)) {
+			return domain.ConflictingField("volumes", "The restored Volume is missing on the replacement. Restore its data before deploying.")
+		}
+	}
+	return nil
 }
 
 func (d *Deployer) stopForVolumeSet(ctx context.Context, s VolumeSetStatus, req VolumeSetRequest) error {
