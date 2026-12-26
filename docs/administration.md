@@ -841,11 +841,44 @@ Dashboard TLS identity, Node registrations and portable settings. It does not
 reuse a configured Public IP override from the old Node or apply its SSH or
 Firewall settings.
 
-The installed service first starts in Recovery Mode. It remains quarantined
-without starting the Dashboard, agents, workers, or ordinary startup recovery.
-Check `sudo systemctl status pantalan.service` for the Recovery Mode status.
-Restoring the installation does not recover App Volume files or Database
-contents.
+The installed service first starts in Recovery Mode. Sign in at the replacement
+Node's Dashboard address with the restored Admin credentials; old sessions
+cannot sign in. Surviving Node agents can reconnect with their existing secret
+and Dashboard key pin. If the Dashboard address changed, point each surviving
+agent at the replacement address. Recovery does not replay Operations, publish
+saved routes or run schedules. Check `sudo systemctl status pantalan.service`
+for the Recovery Mode status.
+
+Inspect the checklist at `GET /api/v1/recovery`. Use
+`POST /api/v1/recovery/actions` with an `action` and, where needed, a resource
+`id`. Review restored access (`review-access`) and acknowledge that you have
+fenced the original Node (`fence-original`) before `activate`. Fencing and
+review do not authorize an empty Volume or Database. Acknowledging an
+unavailable Node leaves its registrations and placement intact.
+
+Adopt an exact surviving App with `adopt-app` and its observed container ID as
+`token`, or approve `deploy-stateless` before manually deploying a missing App.
+For a missing App with Volumes, restore the data outside Pantalan and use
+`restore-app-data`, or explicitly use `accept-empty-volumes` with the sorted,
+comma-separated missing Volume IDs as `token`. For a missing Database use
+`restore-database-data`, `accept-empty-database`, or `recreate-ephemeral`, as
+appropriate. Use `adopt-database` with the observed container ID as `token`
+after verifying the data and credentials. Review unrecognized workloads on the
+Node; Pantalan does not take them over or remove them.
+
+Use `confirm-public-ip` with `public_ip` before reviewing a Domain with
+`GET /api/v1/recovery/domains/{hostname}`. Pass its exact review token to
+`apply-dns`. A conflict must be resolved separately and reviewed again. Use
+`use-certificate` for an existing Certificate or `reissue-certificate` for a
+missing or expired Certificate; keys stay on their owning Node. On an added
+App Node, `publish-node-routes` replaces its route table only after its Apps
+are verified. Until then, the surviving agent's routes are left alone.
+
+Resolved resources can be used after partial activation. Unresolved resources
+and schedules stay protected across restarts. When the checklist is fully
+reconciled, use `complete`, then run `sudo systemctl restart pantalan.service`
+to resume ordinary operation. Restoring the installation does not copy App
+Volume files or Database contents.
 
 ### Schedule off-Node protection
 

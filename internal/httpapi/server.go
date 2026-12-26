@@ -19,6 +19,7 @@ import (
 const NodeAgentPath = "/node-agent"
 
 type Deps struct {
+	Recovery *service.RecoveryMode
 	Apps     *service.AppService
 	Projects *service.ProjectService
 	// Nodes are the servers Pantalan manages.
@@ -104,6 +105,9 @@ func NewHandler(deps Deps) http.Handler {
 	h := &handler{deps: deps, diskUsage: sharedDiskUsage{now: deps.Now}}
 
 	api := http.NewServeMux()
+	api.HandleFunc("GET /api/v1/recovery", h.recoveryChecklist)
+	api.HandleFunc("GET /api/v1/recovery/domains/{hostname}", h.reviewRecoveryDomain)
+	api.HandleFunc("POST /api/v1/recovery/actions", h.recoveryAction)
 	api.HandleFunc("GET /api/v1/bans", h.listBans)
 	api.HandleFunc("GET /api/v1/nodes/{id}/bans", h.nodeBans)
 	api.HandleFunc("DELETE /api/v1/bans/ssh/{ip}", h.liftSharedSSHBan)
@@ -281,14 +285,23 @@ func NewHandler(deps Deps) http.Handler {
 	// Authenticate would, so it is out here too.
 	mux.HandleFunc("GET /api/v1/sessions/current", h.checkSession)
 	// Everything else under /api: the Admin Token or a live session cookie.
-	mux.Handle("/api/", requireCredential(deps.AdminToken, deps.Sessions, deps.Log, api))
+	var authenticated http.Handler = api
+	if deps.Recovery != nil {
+		authenticated = h.restrictRecoveryAPI(api)
+	}
+	mux.Handle("/api/", requireCredential(deps.AdminToken, deps.Sessions, deps.Log, authenticated))
 	// Authenticated by a Node's secret, and by nothing else; a Node's
 	// secret opens nothing else.
 	mux.Handle("GET "+NodeAgentPath, deps.NodeAgents)
-	mux.Handle(NodeAgentPath+"/registry/", deps.NodeAgents)
-	mux.Handle("POST "+NodeAgentPath+"/private", deps.NodeAgents)
-	// Authenticated by HMAC signature, not the admin token.
-	mux.HandleFunc("POST /webhooks/github", h.githubWebhook)
+	if deps.Recovery == nil {
+		mux.Handle(NodeAgentPath+"/registry/", deps.NodeAgents)
+		mux.Handle("POST "+NodeAgentPath+"/private", deps.NodeAgents)
+		// Authenticated by HMAC signature, not the admin token.
+		mux.HandleFunc("POST /webhooks/github", h.githubWebhook)
+	} else {
+		mux.Handle(NodeAgentPath+"/", http.NotFoundHandler())
+		mux.HandleFunc("POST /webhooks/github", h.blockRecovery)
+	}
 	// No other path under /webhooks/ is a Dashboard page.
 	mux.Handle("/webhooks/", http.NotFoundHandler())
 	// Every other path is the Dashboard's: a page, or a hashed asset.

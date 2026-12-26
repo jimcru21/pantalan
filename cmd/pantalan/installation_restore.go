@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"maps"
 	"net"
 	"os"
@@ -15,7 +16,9 @@ import (
 	"strings"
 
 	"github.com/pantalan/pantalan/internal/config"
+	"github.com/pantalan/pantalan/internal/domain"
 	"github.com/pantalan/pantalan/internal/installationstate"
+	"github.com/pantalan/pantalan/internal/store/sqlite"
 )
 
 // stageInstallationRestore is the installer's private extraction interface.
@@ -104,9 +107,8 @@ func stageInstallationRestore(ctx context.Context, inv invocation) error {
 	return nil
 }
 
-// recoveryBootCmd is the installer's quarantine entry point. Do not open the
-// store, listen, reconnect agents, or start normal recovery. Runtime recovery
-// can build on this entry point without changing the on-disk handoff.
+// recoveryBootCmd validates the installer's handoff before opening SQLite
+// and starts only the restored installation's gated runtime.
 func recoveryBootCmd(ctx context.Context, inv invocation) int {
 	check := len(inv.args) == 1 && inv.args[0] == "--check"
 	if len(inv.args) != 0 && !check {
@@ -121,29 +123,78 @@ func recoveryBootCmd(ctx context.Context, inv invocation) int {
 	if err != nil {
 		return fail(err)
 	}
-	err = installationstate.RequireRecovery(data)
-	release()
-	if err != nil {
+	generation, err := installationstate.RequireRecovery(data)
+	if err != nil && (!errors.Is(err, installationstate.ErrNoRecoveryHandoff) || check) {
+		release()
 		return fail(err)
 	}
 	if check {
+		release()
 		fmt.Fprintln(inv.stdio.Out, "pantalan-recovery-v1")
 		return 0
 	}
+	if generation == "" {
+		// After activation the installed systemd unit still uses recovery-boot.
+		// Never initialize an empty installation through this entry point.
+		info, err := os.Lstat(filepath.Join(data, "pantalan.db"))
+		if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+			release()
+			return fail(installationstate.ErrNoRecoveryHandoff)
+		}
+	}
 	address := inv.getenv("NOTIFY_SOCKET")
 	if address == "" {
+		release()
 		return fail(errors.New("run the restored service through systemd"))
 	}
+	cfg, err := config.Load(inv.getenv)
+	if err != nil {
+		release()
+		return fail(err)
+	}
+	store, err := sqlite.Open(ctx, data)
+	recovering := generation != ""
+	if err == nil {
+		// Check the generation as part of entry even if the backup's former
+		// installation had completed an earlier recovery.
+		if recovering {
+			err = store.BeginRecovery(ctx, generation)
+		}
+		if err == nil {
+			var s domain.RecoveryState
+			s, err = store.RecoveryState(ctx)
+			if err == nil && s.Complete && recovering {
+				err = installationstate.CompleteRecovery(data)
+				recovering = err != nil
+			} else if err == nil && !recovering && !s.Complete {
+				err = installationstate.ErrNoRecoveryHandoff
+			}
+		}
+	}
+	release()
+	if store != nil {
+		defer store.Close()
+	}
+	if err != nil {
+		return fail(err)
+	}
+	log := slog.New(slog.NewTextHandler(inv.stdio.Out, nil))
+	if err := serve(ctx, log, cfg, store, inv.getenv, inv.world, buildInfo(), recovering, address); err != nil {
+		return fail(err)
+	}
+	return 0
+}
+
+func notifyRecoveryReady(address string, recovering bool) error {
 	conn, err := net.DialUnix("unixgram", nil, &net.UnixAddr{Name: address, Net: "unixgram"})
 	if err != nil {
-		return fail(err)
+		return err
 	}
-	_, err = io.WriteString(conn, "READY=1\nSTATUS=Recovery Mode: normal startup is disabled")
-	conn.Close()
-	if err != nil {
-		return fail(err)
+	defer conn.Close()
+	status := "READY=1"
+	if recovering {
+		status += "\nSTATUS=Recovery Mode: normal startup is disabled"
 	}
-	fmt.Fprintln(inv.stdio.Out, "Recovery Mode: normal startup is disabled")
-	<-ctx.Done()
-	return 0
+	_, err = io.WriteString(conn, status)
+	return err
 }

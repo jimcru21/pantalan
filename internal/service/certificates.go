@@ -97,6 +97,7 @@ type CertificateService struct {
 	now           func() time.Time
 	after         func(time.Duration) <-chan time.Time
 	stopping      <-chan struct{}
+	recoveryMode  bool
 
 	noHTTPS error
 
@@ -153,6 +154,8 @@ type CertificateDeps struct {
 	After func(time.Duration) <-chan time.Time
 	// Stopping closes when Pantalan stops; no retry runs after it.
 	Stopping <-chan struct{}
+	// RecoveryMode permits only explicit Certificate adoption or issuance.
+	RecoveryMode bool
 	// NoHTTPS is why the first Node's HTTPS listener isn't up, nil when
 	// it is: without it, every Let's Encrypt Domain the first Node serves
 	// is failed and none is requested.
@@ -174,7 +177,7 @@ type CertificateDeps struct {
 }
 
 func NewCertificateService(deps CertificateDeps) *CertificateService {
-	c := &CertificateService{apps: deps.Apps, projects: deps.Projects, notifications: deps.Notifications, connections: deps.Connections, cloudflare: deps.Cloudflare, dns: deps.DNS, appNodes: deps.AppNodes, serving: deps.Serving, log: deps.Log, now: deps.Now, after: deps.After, stopping: deps.Stopping, noHTTPS: deps.NoHTTPS, hosts: map[string]*certificateRequest{}, queues: map[string]chan struct{}{}}
+	c := &CertificateService{apps: deps.Apps, projects: deps.Projects, notifications: deps.Notifications, connections: deps.Connections, cloudflare: deps.Cloudflare, dns: deps.DNS, appNodes: deps.AppNodes, serving: deps.Serving, log: deps.Log, now: deps.Now, after: deps.After, stopping: deps.Stopping, noHTTPS: deps.NoHTTPS, recoveryMode: deps.RecoveryMode, hosts: map[string]*certificateRequest{}, queues: map[string]chan struct{}{}}
 	if c.now == nil {
 		c.now = time.Now
 	}
@@ -188,6 +191,9 @@ func NewCertificateService(deps CertificateDeps) *CertificateService {
 // Node serving it: one held is issued, and one missing is requested. Call
 // it once, after Serving is rebuilt and before the listeners run.
 func (c *CertificateService) Recover(ctx context.Context) error {
+	if c.recoveryMode {
+		return nil
+	}
 	apps, err := c.apps.ListApps(ctx)
 	if err != nil {
 		return fmt.Errorf("list apps: %w", err)
@@ -205,6 +211,9 @@ func (c *CertificateService) Recover(ctx context.Context) error {
 // agent has connected: those waiting for it are read, and requested if
 // it holds none.
 func (c *CertificateService) Reached(ctx context.Context, node string) {
+	if c.recoveryMode {
+		return
+	}
 	c.mu.Lock()
 	var waiting []string
 	for hostname, r := range c.hosts {
@@ -272,10 +281,16 @@ func (c *CertificateService) certificatesOn(node string) Certificates {
 // App Node that can't be reached, it is pending until its Node agent
 // connects.
 func (c *CertificateService) Track(ctx context.Context, app domain.App, d domain.Domain) {
+	if c.recoveryMode {
+		return
+	}
 	c.track(ctx, c.serving.Node(ctx, app), d)
 }
 
 func (c *CertificateService) track(ctx context.Context, node string, d domain.Domain) {
+	if c.recoveryMode {
+		return
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if !d.GetsCertificate() {
@@ -389,6 +404,8 @@ func (c *CertificateService) askAgain(hostname string, r *certificateRequest, re
 // off or on none.
 func (c *CertificateService) Retry(ctx context.Context, app domain.App, d domain.Domain) error {
 	switch {
+	case c.recoveryMode:
+		return domain.ConflictingField("certificate", "reissue this Certificate from Recovery Mode")
 	case !d.Enabled:
 		return domain.ConflictingField("enabled", "the Domain is off: turn it on to get its Certificate")
 	case !d.GetsCertificate():
@@ -402,11 +419,17 @@ func (c *CertificateService) Retry(ctx context.Context, app domain.App, d domain
 // deletes its Certificates from every authority on the App Node that
 // holds them.
 func (c *CertificateService) Drop(ctx context.Context, app domain.App, hostname string) error {
+	if c.recoveryMode {
+		return nil
+	}
 	return c.drop(ctx, c.serving.Node(ctx, app), hostname)
 }
 
 // drop is Drop for a Domain served on App Node node.
 func (c *CertificateService) drop(ctx context.Context, node, hostname string) error {
+	if c.recoveryMode {
+		return nil
+	}
 	c.mu.Lock()
 	from := "" // removed mid-move: the App Node it moved from
 	if r, ok := c.hosts[hostname]; ok {
@@ -442,6 +465,9 @@ func (c *CertificateService) drop(ctx context.Context, node, hostname string) er
 // Cloudflare revoke it in the background, after the Track that stopped
 // serving it. A failure is logged, and blocks nothing.
 func (c *CertificateService) Revoke(ctx context.Context, app domain.App, hostname string) {
+	if c.recoveryMode {
+		return
+	}
 	node := c.serving.Node(ctx, app)
 	c.mu.Lock()
 	if r, ok := c.hosts[hostname]; ok {
@@ -539,6 +565,9 @@ func (c *CertificateService) installOrigin(ctx, installCtx context.Context, cert
 // prepareOrigin checks or installs the destination's Certificate without
 // changing who serves the Domain.
 func (c *CertificateService) prepareOrigin(ctx context.Context, dest Certificates, hostname string) (time.Time, error) {
+	if c.recoveryMode {
+		return time.Time{}, domain.ConflictingField("certificate", "automatic Certificate changes are blocked during recovery")
+	}
 	c.mu.Lock()
 	start, done := c.queue(hostname)
 	c.mu.Unlock()
@@ -558,6 +587,9 @@ func (c *CertificateService) prepareOrigin(ctx context.Context, dest Certificate
 }
 
 func (c *CertificateService) adoptOrigin(hostname, node string, expires time.Time) {
+	if c.recoveryMode {
+		return
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.replace(hostname, &certificateRequest{
@@ -725,6 +757,9 @@ func (c *CertificateService) notify(hostname string, failure error) {
 // which no autocert renews, is renewed here from 30 days before it
 // expires, a failed renewal turning it failed only once near expiry.
 func (c *CertificateService) CheckExpiry(ctx context.Context) {
+	if c.recoveryMode {
+		return
+	}
 	c.mu.Lock()
 	var hostnames []string
 	for hostname, r := range c.hosts {
@@ -814,7 +849,7 @@ func (c *CertificateService) Lookup(hostname string) (authority domain.Certifica
 func (c *CertificateService) Requested(hostname string) domain.CertificateAuthority {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if r, ok := c.hosts[hostname]; ok && domain.IsFirstNode(r.node) {
+	if r, ok := c.hosts[hostname]; ok && domain.IsFirstNode(r.node) && (!c.recoveryMode || r.cert.Status == domain.CertificatePending) {
 		return r.authority
 	}
 	return domain.AuthorityNone

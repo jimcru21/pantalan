@@ -37,8 +37,10 @@ type liveRoute struct {
 // liveAt is where an App is served with dep live; one that names no App
 // Node is on the first.
 func liveAt(dep domain.Deployment) liveRoute {
-	return liveRoute{node: cmp.Or(dep.NodeID, domain.FirstNodeID), upstream: dep.Upstream,
-		deploymentID: dep.ID, containerID: dep.ContainerID, port: dep.Port}
+	return liveRoute{
+		node: cmp.Or(dep.NodeID, domain.FirstNodeID), upstream: dep.Upstream,
+		deploymentID: dep.ID, containerID: dep.ContainerID, port: dep.Port,
+	}
 }
 
 // readApps reads every App again, for the tables handed over next. When
@@ -63,6 +65,9 @@ func (s *Serving) readApps(ctx context.Context, changed ...domain.App) {
 // the Apps as last read (readApps). One whose Node agent isn't connected
 // gets it when it connects (Reached). The caller holds changing.
 func (s *Serving) handOver(ctx context.Context, node string) {
+	if s.deps.RecoveryMode && !domain.IsFirstNode(node) {
+		return // an ordinary go-live must not replace a survivor's whole table
+	}
 	n, err := s.deps.AppNodes.Reach(node)
 	if err != nil {
 		delete(s.pendingRoutes, node) // Reached sends the current table on reconnect
@@ -196,6 +201,17 @@ func (s *Serving) table(ctx context.Context, node string) []NodeDomain {
 						table = appendDomain(table, app, dom, previous)
 					}
 				}
+			}
+		}
+	}
+	if s.deps.RecoveryMode {
+		table = slices.DeleteFunc(table, func(d NodeDomain) bool {
+			live, ok := s.route(d.AppID)
+			return !ok || live.node != node
+		})
+		for i := range table {
+			if !s.certs.servesOn(node, table[i].Hostname) {
+				table[i].Authority = domain.AuthorityNone
 			}
 		}
 	}

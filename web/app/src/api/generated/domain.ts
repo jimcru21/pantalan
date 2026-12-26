@@ -1389,6 +1389,46 @@ export const MinUploadLimitMB = 2;
 export const MaxUploadLimitMB = 10240;
 
 //////////
+// source: recovery.go
+
+/**
+ * RecoveryState records decisions made for this restoration, not the current
+ * inventory. Workload grants must still be checked against the live Node.
+ */
+export interface RecoveryState {
+  access_reviewed: boolean;
+  original_fenced: boolean;
+  activated: boolean;
+  complete: boolean;
+  public_ip: string;
+  resolutions: { [key: string]: string};
+}
+
+//////////
+// source: recovery_inventory.go
+
+/**
+ * RecoveryInventory is read-only Docker evidence from one App Node. Volume
+ * names establish existence, not contents or provenance.
+ */
+export interface RecoveryInventory {
+  containers: RecoveryContainer[];
+  volumes: string[];
+}
+/**
+ * RecoveryContainer identifies a container, including one that isn't running.
+ * AppID, DeploymentID and DatabaseID are observed labels, not saved identities.
+ */
+export interface RecoveryContainer {
+  id: string;
+  name: string;
+  app_id?: string;
+  deployment_id?: string;
+  database_id?: string;
+  state: string;
+}
+
+//////////
 // source: ssh_ban_view.go
 
 export type BanStatus = string;

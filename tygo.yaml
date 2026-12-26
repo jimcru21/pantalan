@@ -26,6 +26,8 @@ packages:
       - node.go
       - notification.go
       - project.go
+      - recovery.go
+      - recovery_inventory.go
       - ssh_ban_view.go
       - ssh_protection.go
       - ssh_status.go
@@ -57,6 +59,7 @@ packages:
       - node_types.go
       - notifications.go
       - projects.go
+      - recovery.go
       - respond.go
       - sessions.go
       - stream_events.go
@@ -69,8 +72,28 @@ packages:
     preserve_comments: types
     frontmatter: |
       import type * as domain from "./domain";
+      import type * as service from "./service";
     type_mappings:
+      service.RecoveryChecklist: service.RecoveryChecklist
       domain.CatalogTemplate: domain.CatalogTemplate
       domain.InstallationBackupKeys: domain.InstallationBackupKeys
       domain.InstallationBackupTarget: domain.InstallationBackupTarget
       json.RawMessage: string | number | boolean
+  - path: github.com/pantalan/pantalan/internal/service
+    output_path: web/app/src/api/generated/service.ts
+    include_files:
+      - recovery_domain_actions.go
+      - recovery_domains.go
+      - recovery_inventory.go
+      - recovery_types.go
+    preserve_comments: types
+    frontmatter: |
+      import type * as domain from "./domain";
+    type_mappings:
+      time.Time: string /* RFC 3339 */
+      domain.CertificateAuthority: domain.CertificateAuthority
+      domain.NodeRole: domain.NodeRole
+      domain.NodeState: domain.NodeState
+      domain.RecoveryContainer: domain.RecoveryContainer
+      domain.RecoveryInventory: domain.RecoveryInventory
+      domain.RecoveryState: domain.RecoveryState

@@ -277,14 +277,14 @@ func (s *InstallationBackupService) Download(ctx context.Context, id string) (*o
 	path := s.path(id)
 	info, err := os.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) || (err == nil && !info.Mode().IsRegular()) {
-		return nil, domain.ErrNotFound
+		return nil, errLocalBackupUnavailable
 	}
 	if err != nil {
 		return nil, err
 	}
 	file, err := os.Open(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, domain.ErrNotFound
+		return nil, errLocalBackupUnavailable
 	}
 	return file, err
 }

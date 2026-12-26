@@ -40,6 +40,7 @@ type DNSService struct {
 	after         func(time.Duration) <-chan time.Time
 	stopping      <-chan struct{}
 	log           *slog.Logger
+	recoveryMode  bool
 
 	writing sync.Mutex // one Domain's records changed at a time
 	mu      sync.Mutex
@@ -81,6 +82,8 @@ type DNSDeps struct {
 	// Stopping closes when Pantalan stops; no retry runs after it.
 	Stopping <-chan struct{}
 	Log      *slog.Logger
+	// RecoveryMode allows only reviewed, explicit Domain DNS changes.
+	RecoveryMode bool
 }
 
 func NewDNSService(deps DNSDeps) *DNSService {
@@ -90,7 +93,8 @@ func NewDNSService(deps DNSDeps) *DNSService {
 	return &DNSService{
 		apps: deps.Apps, projects: deps.Projects, connections: deps.Connections, cloudflare: deps.Cloudflare,
 		appNodes: deps.AppNodes, serving: deps.Serving, notifications: deps.Notifications, after: deps.After,
-		stopping: deps.Stopping, log: deps.Log, records: map[string]*domain.DNSRecord{}, sslModes: map[string]sslModeRead{}, turns: map[string]chan struct{}{},
+		stopping: deps.Stopping, log: deps.Log, recoveryMode: deps.RecoveryMode,
+		records: map[string]*domain.DNSRecord{}, sslModes: map[string]sslModeRead{}, turns: map[string]chan struct{}{},
 	}
 }
 
@@ -101,6 +105,9 @@ func NewDNSService(deps DNSDeps) *DNSService {
 // a marked A record, and is kept once it connects (Reached). Call it
 // once, after Serving is rebuilt and before the handlers run.
 func (s *DNSService) Recover(ctx context.Context) error {
+	if s.recoveryMode {
+		return nil
+	}
 	ctx, cancel := context.WithTimeout(ctx, recoverDNSTimeout)
 	defer cancel()
 	return s.keepEach(ctx, func(app domain.App, d domain.Domain) {
@@ -120,6 +127,9 @@ func (s *DNSService) Recover(ctx context.Context) error {
 // that waits for its Certificate (see Switch) is kept only once node
 // holds it; until then, its Certificate being issued there switches it.
 func (s *DNSService) Reached(ctx context.Context, node string) {
+	if s.recoveryMode {
+		return
+	}
 	err := s.keepEach(ctx, func(app domain.App, d domain.Domain) {
 		if !d.ManualDNSRecord && s.serving.Node(ctx, app) == node && (!waitsForCertificate(d) || s.serving.certs.servesOn(node, d.Hostname)) {
 			s.Keep(ctx, d.Hostname)
@@ -164,6 +174,9 @@ func (s *DNSService) Replace(ctx context.Context, hostname string) {
 }
 
 func (s *DNSService) keepRecord(ctx context.Context, hostname string, approval *string) *domain.DNSRecord {
+	if s.recoveryMode {
+		return nil
+	}
 	s.writing.Lock()
 	defer s.writing.Unlock()
 	return s.keepAfter(ctx, hostname, 0, approval)
@@ -328,6 +341,9 @@ func describeConflict(records []CloudflareRecord) string {
 // kept again: their records may be in conflict now, or no longer. A
 // Domain the Admin already sets by hand is left as it is.
 func (s *DNSService) EditRecords(ctx context.Context, edit func() (unkept string, names []string, err error)) error {
+	if s.recoveryMode {
+		return domain.ConflictingField("dns", "change DNS records independently at Cloudflare during recovery")
+	}
 	s.writing.Lock()
 	defer s.writing.Unlock()
 	unkept, names, err := edit()
@@ -367,6 +383,9 @@ func (s *DNSService) EditRecords(ctx context.Context, edit func() (unkept string
 // shortcut: it waits on Cloudflare for every Domain in turn; move it to
 // the background if saving a token with many Domains is ever felt slow.
 func (s *DNSService) KeepAll(ctx context.Context) error {
+	if s.recoveryMode {
+		return nil
+	}
 	strict := map[string]bool{} // the zones put on Full (strict), by ID
 	return s.keepEach(ctx, func(_ domain.App, d domain.Domain) {
 		if !d.ManualDNSRecord {
@@ -402,6 +421,9 @@ func (s *DNSService) keepEach(ctx context.Context, keep func(app domain.App, d d
 // none, as when the Cloudflare Connection is removed; it stops every
 // retry.
 func (s *DNSService) Forget() {
+	if s.recoveryMode {
+		return
+	}
 	s.writing.Lock()
 	defer s.writing.Unlock()
 	s.mu.Lock()
@@ -424,6 +446,9 @@ func (s *DNSService) Forget() {
 // records of one change in the order of the changes, as when a hostname
 // is removed then added again.
 func (s *DNSService) Changed(before, after []domain.Domain, addRecord func(context.Context, string)) (run func(context.Context)) {
+	if s.recoveryMode {
+		return func(context.Context) {}
+	}
 	type job struct {
 		hostname string
 		do       func(context.Context, string)
@@ -512,6 +537,9 @@ func (s *DNSService) SwitchDomain(ctx context.Context, hostname string) {
 // Drop deletes the marked records of Domain hostname, removed, and no
 // other. A failure is retried (see fail) until hostname is kept again.
 func (s *DNSService) Drop(ctx context.Context, hostname string) {
+	if s.recoveryMode {
+		return
+	}
 	s.writing.Lock()
 	defer s.writing.Unlock()
 	s.dropAfter(ctx, hostname, 0)
@@ -681,6 +709,9 @@ func (s *DNSService) fill(ctx context.Context, app *domain.App) {
 // only logged, never retried or notified: the Domain's row warns of the
 // mode.
 func (s *DNSService) putZoneOnStrict(ctx context.Context, hostname string) {
+	if s.recoveryMode {
+		return
+	}
 	s.rememberSSLMode(ctx, hostname, func(conn domain.CloudflareConnection, zone domain.CloudflareZone) sslModeRead {
 		mode, err := s.cloudflare.SSLMode(ctx, conn.Token, zone.ID)
 		if err != nil {

@@ -95,7 +95,6 @@ EOF
 		}
 		sh(t, dest, `test -f /var/lib/pantalan/pantalan.db && test -f /var/lib/pantalan/recovery-mode &&
 			test ! -e /etc/systemd/system/pantalan.service && ! systemctl is-active --quiet pantalan.service`)
-		before := sh(t, dest, `sha256sum /var/lib/pantalan/pantalan.db`)
 		if r := run("/tmp/artifact", "config"); r.Code == 0 {
 			t.Fatal("expected interruption during configuration publication")
 		}
@@ -108,9 +107,9 @@ EOF
 		sh(t, dest, `systemctl restart pantalan.service && systemctl is-active --quiet pantalan.service &&
 			! systemctl is-enabled --quiet pantalan-upgrade.path && test ! -e /etc/systemd/system/pantalan-firewall.socket &&
 			test ! -e /etc/systemd/system/pantalan-ssh-protection.socket && test ! -e /var/lib/pantalan.restore`)
-		if got := sh(t, dest, `sha256sum /var/lib/pantalan/pantalan.db`); got != before {
-			t.Fatal("restored database changed during first boot or restart")
-		}
+		sh(t, dest, `set -a; . /etc/pantalan/pantalan.env; set +a
+			curl -kfSs -H "Authorization: Bearer $PANTALAN_ADMIN_TOKEN" \
+				https://127.0.0.1:9443/api/v1/recovery | grep -q '"recovery_mode":true'`)
 		if sh(t, dest, "pantalan version") != newerTag || sh(t, dest, "pantalan admin show") != "alice" || sh(t, dest, "pantalan tls fingerprint") != identity {
 			t.Fatal("restore did not preserve the Admin and Dashboard identity on the newer Release")
 		}
@@ -124,7 +123,7 @@ EOF
 
 		// Refuse both an active installation and the files retained by uninstall.
 		const state = `sha256sum /etc/pantalan/pantalan.env /var/lib/pantalan/pantalan.db /var/lib/pantalan/tls/key.pem`
-		before = sh(t, dest, state)
+		before := sh(t, dest, state)
 		assertFailedNaming(t, run("/tmp/artifact", ""), "clean Node")
 		sh(t, dest, `systemctl is-active --quiet pantalan.service && test ! -e /var/lib/pantalan.restore-work`)
 		if r := (installer{}).run(t, dest, "--uninstall"); r.Code != 0 {

@@ -69,9 +69,10 @@ type AppNode interface {
 // NodeDocker is an App Node's Docker as the services use it: the
 // Runtime its containers run in, and what reads their Logs and Usage.
 type NodeDocker struct {
-	Runtime     Runtime
-	Containers  ContainerLogs
-	ImageDocker func() (ImageDocker, error)
+	RecoveryInventory func(context.Context) (domain.RecoveryInventory, error)
+	Runtime           Runtime
+	Containers        ContainerLogs
+	ImageDocker       func() (ImageDocker, error)
 	// Usage reads its containers' Usage (ReadContainers); the Node's own
 	// comes from elsewhere.
 	Usage UsageReader

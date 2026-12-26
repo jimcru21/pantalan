@@ -14,6 +14,25 @@ import (
 	"github.com/pantalan/pantalan/internal/domain"
 )
 
+type RecoveryInventoryStore interface {
+	ListNodes(context.Context) ([]domain.Node, error)
+	ListApps(context.Context) ([]domain.App, error)
+	ListDeployments(context.Context, string) ([]domain.Deployment, error)
+	ListDatabases(context.Context) ([]domain.Database, error)
+}
+
+// RecoveryStore keeps durable decisions separate from live observations.
+type RecoveryStore interface {
+	RecoveryInventoryStore
+	DashboardDomain(context.Context) (string, error)
+	RecoveryState(context.Context) (domain.RecoveryState, error)
+	SaveRecoveryState(context.Context, domain.RecoveryState) error
+	GetApp(context.Context, string) (domain.App, error)
+	GetDatabase(context.Context, string) (domain.Database, error)
+	GetNode(context.Context, string) (domain.Node, error)
+	LiveDeployment(context.Context, string) (domain.Deployment, error)
+}
+
 type AppRepository interface {
 	// CreateApp returns a domain.ErrInvalid about project_id when no
 	// Project has app.ProjectID, and a domain.ErrConflict about name

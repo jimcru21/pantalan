@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"errors"
 	"os"
 
+	"github.com/pantalan/pantalan/internal/domain"
 	"github.com/pantalan/pantalan/internal/installationstate"
 	"github.com/pantalan/pantalan/internal/store/sqlite"
 )
@@ -22,5 +24,14 @@ func openNormalStore(ctx context.Context, dataDir string) (*sqlite.Store, error)
 	if err := installationstate.CheckNormalStartup(dataDir); err != nil {
 		return nil, err
 	}
-	return sqlite.Open(ctx, dataDir)
+	store, err := sqlite.Open(ctx, dataDir)
+	if err != nil {
+		return nil, err
+	}
+	s, err := store.RecoveryState(ctx)
+	if err != nil && !errors.Is(err, domain.ErrNotFound) || err == nil && !s.Complete {
+		store.Close()
+		return nil, errors.New("Recovery Mode is not complete; refusing normal startup")
+	}
+	return store, nil
 }

@@ -511,6 +511,9 @@ func (s *seam) start() {
 	handler, tools := running.Handler(), running.AdminToolsHandler()
 	s.handler.Store(&handler)
 	s.toolsHandler.Store(&tools)
+	if s.edges.RecoveryMode {
+		return
+	}
 	// Each takes a tick only once its check at the start has ended.
 	for _, ticks := range []chan time.Time{s.backupTicks, s.idleTicks, s.nodeTicks} {
 		ticks <- time.Time{}

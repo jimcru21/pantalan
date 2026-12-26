@@ -13,6 +13,7 @@ import (
 
 	"filippo.io/age"
 	"github.com/pantalan/pantalan/internal/config"
+	"github.com/pantalan/pantalan/internal/store/sqlite"
 )
 
 func TestInstallationRestoreStagesVerifiedState(t *testing.T) {
@@ -60,7 +61,7 @@ func TestInstallationRestoreStagesVerifiedState(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = db.ExecContext(t.Context(), `DROP TABLE installation_backups;
-		DROP TABLE installation_backup_schedule; PRAGMA user_version=69;`)
+		DROP TABLE installation_backup_schedule; DROP TABLE installation_recovery; PRAGMA user_version=69;`)
 	if closeErr := db.Close(); err != nil || closeErr != nil {
 		t.Fatalf("prepare older schema: %v, %v", err, closeErr)
 	}
@@ -98,7 +99,11 @@ func TestInstallationRestoreStagesVerifiedState(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	bootEnv := []string{"PANTALAN_DATA_DIR=" + restored, "PANTALAN_ADMIN_TOKEN=test-private-token"}
+	bootEnv := []string{
+		"PANTALAN_DATA_DIR=" + restored, "PANTALAN_ADMIN_TOKEN=test-private-token",
+		"PANTALAN_DASHBOARD_ADDR=127.0.0.1:0", "PANTALAN_ADMIN_TOOLS_ADDR=127.0.0.1:0",
+		"PANTALAN_PROXY_ADDR=127.0.0.1:0", "PANTALAN_PROXY_TLS_ADDR=127.0.0.1:0",
+	}
 	if got := runCLI(t, t.Context(), bootEnv, "admin", "show"); got.code != 0 || strings.TrimSpace(got.stdout) != "alice" {
 		t.Fatalf("read restored Admin: %+v", got)
 	}
@@ -107,15 +112,19 @@ func TestInstallationRestoreStagesVerifiedState(t *testing.T) {
 	if got := runCLI(t, t.Context(), bootEnv, "serve"); got.code != 1 || !strings.Contains(got.stdout, "Recovery Mode") {
 		t.Fatalf("ordinary startup not blocked: %+v", got)
 	}
-	// Use a real systemd-style notification socket, not an exit code from a
-	// fake service. Restart twice; neither boot may open or migrate SQLite.
+	if !bytes.Equal(before, read(dbPath)) {
+		t.Fatal("ordinary startup changed the restored database")
+	}
+	// Restart twice through the installer's entry point, using a real
+	// systemd-style notification socket.
 	socket := "@pantalan-restore-" + filepath.Base(dir) + "-" + key.Recipient().String()
 	listener, err := net.ListenUnixgram("unixgram", &net.UnixAddr{Name: socket, Net: "unixgram"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer listener.Close()
-	for range 2 {
+	boot := func(want string) {
+		t.Helper()
 		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 		done := make(chan int, 1)
 		go func() { done <- runCLI(t, ctx, append(bootEnv, "NOTIFY_SOCKET="+socket), "recovery-boot").code }()
@@ -126,11 +135,36 @@ func TestInstallationRestoreStagesVerifiedState(t *testing.T) {
 		var reply [256]byte
 		n, _, err := listener.ReadFromUnix(reply[:])
 		cancel()
-		if code := <-done; code != 0 || err != nil || !bytes.Contains(reply[:n], []byte("READY=1\nSTATUS=Recovery Mode")) {
-			t.Fatalf("Recovery Mode did not notify readiness: code=%d, error=%v", code, err)
+		if code := <-done; code != 0 || err != nil || string(reply[:n]) != want {
+			t.Fatalf("unexpected readiness: code=%d, error=%v, reply=%q, want %q", code, err, reply[:n], want)
 		}
 	}
-	if !bytes.Equal(before, read(dbPath)) {
-		t.Fatal("quarantined startup changed the restored database")
+	for range 2 {
+		boot("READY=1\nSTATUS=Recovery Mode: normal startup is disabled")
 	}
+	if got := runCLI(t, t.Context(), bootEnv, "serve"); got.code != 1 || !strings.Contains(got.stdout, "Recovery Mode") {
+		t.Fatalf("ordinary startup not blocked after recovery boots: %+v", got)
+	}
+	// The API's complete action is tested at the HTTP seam. Here verify
+	// that the installed unit consumes its durable completion exactly once.
+	store, err := sqlite.Open(t.Context(), restored)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err := store.RecoveryState(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	state.AccessReviewed, state.OriginalFenced, state.Activated, state.Complete = true, true, true, true
+	if err := store.SaveRecoveryState(t.Context(), state); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	boot("READY=1")
+	if _, err := os.Stat(filepath.Join(restored, "recovery-mode")); !os.IsNotExist(err) {
+		t.Fatalf("fully reconciled installation retained recovery handoff: %v", err)
+	}
+	boot("READY=1")
 }
