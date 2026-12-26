@@ -86,7 +86,7 @@ A named group of **Apps** and **Databases** that the **Admin** manages together,
 _Avoid_: Workspace, stack, environment
 
 **App**:
-Something the Admin deploys from one **Source**, assigned to one **App Node** and belonging to exactly one **Project**. It can change Projects without changing Nodes, and can change Nodes only if it has no **Volumes**. It is served at its **Domains** if it has any; without one only Apps in its Project reach it, by its **Internal name**. An App is not deployed, deploying, running, stopped or failed. It is running while it has a live **Deployment** the Admin hasn't stopped, and deploying or failed while it has none and its newest Deployment is on its way or failed; a newer Deployment on its way or failed leaves the state of an App that has a live one as it is. Stopping it keeps it stopped, across restarts of the **Node** too, until the Admin starts it or a new **Deployment** goes live; restarting it restarts its live Deployment's revision without a new Deployment.
+Something the Admin deploys from one **Source**, assigned to one **App Node** and belonging to exactly one **Project**. It can change Projects without changing Nodes. An App with **Volumes** can change Nodes only during disaster recovery from a **Volume Backup**. It is served at its **Domains** if it has any; without one only Apps in its Project reach it, by its **Internal name**. An App is not deployed, deploying, running, stopped or failed. It is running while it has a live **Deployment** the Admin hasn't stopped, and deploying or failed while it has none and its newest Deployment is on its way or failed; a newer Deployment on its way or failed leaves the state of an App that has a live one as it is. Stopping it keeps it stopped, across restarts of the **Node** too, until the Admin starts it or a new **Deployment** goes live; restarting it restarts its live Deployment's revision without a new Deployment.
 _Avoid_: Service, application
 
 **Installation Backup**:
@@ -94,11 +94,11 @@ An encrypted copy of a Pantalan installation's state, configuration, secrets and
 _Avoid_: Backup, snapshot, clone
 
 **Recovery Key**:
-The private key the **Admin** keeps separately from Pantalan to decrypt **Installation Backups** made with its matching public key.
+The private key the **Admin** keeps separately from Pantalan to decrypt **Installation Backups** and **Volume Backups** made with its matching public key.
 _Avoid_: Admin Token, recovery password
 
 **Recovery Kit**:
-The material the **Admin** keeps off the **Node** to identify, retrieve, verify and decrypt an **Installation Backup**. It includes the **Recovery Key** and the installation's trusted signing fingerprint, but not access credentials for the backup destination.
+The material the **Admin** keeps off the **Node** to identify, retrieve, verify and decrypt an **Installation Backup**. Its **Recovery Key** and trusted signing fingerprint also let the Admin verify and decrypt **Volume Backups** from that installation; it does not include credentials for the backup destination.
 _Avoid_: Installation Backup, Recovery Key
 
 **Recovery Mode**:
@@ -144,6 +144,10 @@ _Avoid_: Restart, failure, die, exit
 **Volume**:
 A path inside an **App**'s container whose files Pantalan keeps across **Deployments**, restarts and rollbacks: the App's own storage. An App can have several; each stays with its App when the App is renamed or moves **Project**, and its files are lost when it is removed or its App is deleted.
 _Avoid_: Disk, mount, persistent storage, bind mount
+
+**Volume Backup**:
+An encrypted, signed copy of the files, ownership and permissions of all of one **App**'s **Volumes**, captured together while the App is stopped. It is kept off the **App Node** and restored as a unit, independently of an **Installation Backup**.
+_Avoid_: Backup, Installation Backup, snapshot
 
 **Domain**:
 A public hostname that belongs to one **App** and either serves it or redirects to another Domain of the same App that serves it, keeping the path and query. An App can have several of each. A Domain can be turned off: the proxy stops answering for it, but it stays the App's and no other App can take it.
