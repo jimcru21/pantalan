@@ -27,6 +27,18 @@ type VolumeCaptureNode interface {
 	VolumeCapture(context.Context, VolumeCaptureRequest) (VolumeCaptureReply, error)
 }
 
+// VolumeSetNode stages data and selects the complete set on its App Node.
+type VolumeSetNode interface {
+	VolumeSet(context.Context, VolumeSetRequest, VolumeRestoreArchive) (VolumeSetReply, error)
+}
+
+// VolumeSetStore checkpoints the selection and gates work until it is safe.
+type VolumeSetStore interface {
+	GetVolumeSet(context.Context, string) (VolumeSetStatus, error)
+	SaveVolumeSet(context.Context, VolumeSetStatus) error
+	DeleteVolumeSet(context.Context, string) error
+}
+
 type VolumeCaptureArtifacts interface {
 	OpenVolumeCapture(ctx context.Context, app, id string) (io.ReadCloser, error)
 	DiscardVolumeCapture(ctx context.Context, app, id string) error
@@ -564,6 +576,7 @@ type ContainerSpec struct {
 // Mount is a named volume mounted at Path.
 type Mount struct {
 	Volume, Path string
+	NoCopy       bool
 }
 
 type Container struct {

@@ -86,7 +86,7 @@ func (c *VolumeCapturer) VolumeCapture(ctx context.Context, req service.VolumeCa
 			return captureRefusal(fmt.Errorf("reserve Volume staging: %w", err)), nil
 		}
 		journal := captureJournal{Request: req, StartedAt: ctr.State.StartedAt, Phase: capturePrepared}
-		if err := writeCaptureJournal(dir, journal); err != nil {
+		if err := writeVolumeJournal(dir, journal); err != nil {
 			return captureRefusal(fmt.Errorf("reserve Volume capture: %w", err)), nil
 		}
 		if err := syncCaptureDir(base); err != nil {
@@ -214,7 +214,7 @@ func (c *VolumeCapturer) capture(ctx context.Context, dir, final string, req ser
 			return err
 		}
 		journal.Phase = captureStopping
-		if err := writeCaptureJournal(dir, journal); err != nil {
+		if err := writeVolumeJournal(dir, journal); err != nil {
 			return err
 		}
 		// Let Docker finish its bounded stop even when the link or requester
@@ -226,7 +226,7 @@ func (c *VolumeCapturer) capture(ctx context.Context, dir, final string, req ser
 			return fmt.Errorf("stop the App for Volume capture: %w", err)
 		}
 		journal.Phase = captureStopped
-		if err := writeCaptureJournal(dir, journal); err != nil {
+		if err := writeVolumeJournal(dir, journal); err != nil {
 			return err
 		}
 	}
@@ -292,7 +292,7 @@ func (c *VolumeCapturer) finish(ctx context.Context, dir, final string, req serv
 		}
 	}
 	journal.Phase, journal.Result = captureFinished, reply
-	return reply, writeCaptureJournal(dir, journal)
+	return reply, writeVolumeJournal(dir, journal)
 }
 
 func (c *VolumeCapturer) resumeCapture(ctx context.Context, dir string, req service.VolumeCaptureRequest, journal captureJournal) (service.VolumeCapturePriorState, bool, string, error) {
@@ -317,7 +317,7 @@ func (c *VolumeCapturer) resumeCapture(ctx context.Context, dir string, req serv
 		return service.VolumeCaptureRestartFailed, true, fmt.Sprintf("cannot safely restart the App: %v", err), nil
 	}
 	journal.Phase = captureRestarting
-	if err := writeCaptureJournal(dir, journal); err != nil {
+	if err := writeVolumeJournal(dir, journal); err != nil {
 		return "", true, "", err
 	}
 	if err := c.runtime.Resume(ctx, req.ContainerID); err != nil {
@@ -341,7 +341,7 @@ func readCaptureJournal(dir string) (journal captureJournal, err error) {
 	return journal, err
 }
 
-func writeCaptureJournal(dir string, journal captureJournal) error {
+func writeVolumeJournal(dir string, journal any) error {
 	data, err := json.Marshal(journal)
 	if err != nil {
 		return err
@@ -388,7 +388,7 @@ type captureContainer struct {
 
 func (c *VolumeCapturer) inspectCaptureContainer(ctx context.Context, id string) (ctr captureContainer, err error) {
 	const format = `{"ID":{{json .Id}},"Config":{"Labels":{{json (index .Config "Labels")}},"StopSignal":{{json (index .Config "StopSignal")}}},"State":{{json .State}},"Mounts":{{json .Mounts}}}`
-	out, err := execx.Output(c.runtime.command(ctx, "container", "inspect", "--format", format, id))
+	out, err := c.runtime.inspectState(ctx, id, format)
 	if err == nil {
 		err = json.Unmarshal([]byte(out), &ctr)
 	}
@@ -491,7 +491,7 @@ func (c *VolumeCapturer) checkVolumeWriters(ctx context.Context, req service.Vol
 				}
 			}
 			for i, source := range sources {
-				if m.Name == req.Volumes[i].Name || pathContains(realSource, source.Directory) || pathContains(source.Directory, realSource) {
+				if m.Name != "" && m.Name == req.Volumes[i].Name || pathContains(realSource, source.Directory) || pathContains(source.Directory, realSource) {
 					return fmt.Errorf("a container still mounts the App's Volume at %s", source.MountPath)
 				}
 			}

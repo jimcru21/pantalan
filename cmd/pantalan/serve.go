@@ -189,9 +189,11 @@ func serve(ctx context.Context, log *slog.Logger, cfg config.Config, store *sqli
 	}
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
+	volumeSets := docker.LocalVolumeSets(runtime)
 	running, err := pantalan.Start(ctx, pantalan.Edges{
 		Store: store, RecoveryMode: recovering, RecoveryInventory: runtime.RecoveryInventory,
 		VolumeCapture: docker.LocalVolumeCapturer(runtime, cfg.DataDir),
+		VolumeSets:    volumeSets,
 		Source:        source.Git{},
 		Builders: map[domain.BuildType]service.Builder{
 			domain.BuildDockerfile: build.Dockerfile{},
@@ -268,7 +270,9 @@ func serve(ctx context.Context, log *slog.Logger, cfg config.Config, store *sqli
 		VolumeRestoreDownload:  backupstorage.Download,
 		VolumeRestoreVerify:    volumebackup.VerifyForRestore,
 		VolumeRestoreContainer: runtime.VolumeRestoreContainer,
-		VolumeRestoreSpace:     dockerAPI.VolumeRestoreSpace,
+		VolumeRestoreSpace: func(ctx context.Context) (service.VolumeRestoreSpace, error) {
+			return docker.LocalVolumeSetSpace(ctx, volumeSets)
+		},
 		InstallationBackupCapture: installationbackup.Capture{
 			DataDir: cfg.DataDir, Release: bin.Version, State: installationBackupState(),
 			Settings: func() (map[string]string, error) { return config.InstallationSettings(getenv), nil },

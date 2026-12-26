@@ -272,6 +272,7 @@ ps)
   if [ "$CAPTURE_TEST_MODE" = writer ]; then printf 'writer\n'; fi
   : ;;
 stop) printf exited > "$CAPTURE_TEST_STATE" ;;
+update) : ;;
 start)
   if [ "$CAPTURE_TEST_MODE" = restart-failed ]; then exit 1; fi
   printf resumed > "$CAPTURE_TEST_STATE" ;;

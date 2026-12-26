@@ -47,6 +47,11 @@ func (f volumeCaptureFunc) VolumeCapture(ctx context.Context, req service.Volume
 
 func captureLink(t *testing.T, capture service.VolumeCaptureNode) *nodelink.Link {
 	t.Helper()
+	return testAppNodeLink(t, &nodelink.Agent{VolumeCapturer: capture})
+}
+
+func testAppNodeLink(t *testing.T, a *nodelink.Agent) *nodelink.Link {
+	t.Helper()
 	links := make(chan *nodelink.Link, 1)
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if l, err := nodelink.Upgrade(w, r); err == nil {
@@ -55,12 +60,10 @@ func captureLink(t *testing.T, capture service.VolumeCaptureNode) *nodelink.Link
 	}))
 	t.Cleanup(srv.Close)
 	ctx, cancel := context.WithCancel(t.Context())
-	a := &nodelink.Agent{
-		Server: srv.Listener.Addr().String(), Secret: "test",
-		Trusts:   func(c *x509.Certificate) bool { return c.Equal(srv.Certificate()) },
-		ProcRoot: t.TempDir(), VolumeCapturer: capture, Log: slog.New(slog.DiscardHandler),
-		Backoff: func(time.Duration) <-chan time.Time { return nil },
-	}
+	a.Server, a.Secret = srv.Listener.Addr().String(), "test"
+	a.Trusts = func(c *x509.Certificate) bool { return c.Equal(srv.Certificate()) }
+	a.ProcRoot, a.Log = t.TempDir(), slog.New(slog.DiscardHandler)
+	a.Backoff = func(time.Duration) <-chan time.Time { return nil }
 	done := make(chan struct{})
 	go func() { defer close(done); a.Run(ctx) }()
 	t.Cleanup(func() { cancel(); <-done })

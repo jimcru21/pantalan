@@ -100,6 +100,11 @@ func (d *Deployer) checkAppVolumeOperation(ctx context.Context, appID string) er
 	if d.volumeOperations[appID] != nil {
 		return ErrAppVolumeOperation
 	}
+	if state, err := d.volumeSet(ctx, appID); err != nil {
+		return err
+	} else if state.Pending() {
+		return ErrVolumeSetReconcile
+	}
 	if d.deps.VolumeCaptures != nil {
 		active, err := d.deps.VolumeCaptures.VolumeCapturePending(ctx, appID)
 		if err != nil {
