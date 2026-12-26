@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/pantalan/pantalan/internal/domain"
 )
@@ -79,10 +80,7 @@ func InspectRecovery(ctx context.Context, store RecoveryInventoryStore, nodes *A
 		if err != nil {
 			return domain.RecoveryInventory{}, err
 		}
-		if docker.RecoveryInventory == nil {
-			return domain.RecoveryInventory{}, ErrNotConnected
-		}
-		return docker.RecoveryInventory(ctx)
+		return docker.readRecoveryInventory(ctx)
 	}, nodes.nodes.Connected)
 }
 
@@ -103,37 +101,44 @@ func inspectRecovery(ctx context.Context, store RecoveryInventoryStore, inventor
 		Nodes: []RecoveryNodeInspection{}, Apps: []RecoveryAppInspection{}, Databases: []RecoveryDatabaseInspection{},
 		Orphans: []RecoveryObservedContainer{}, OrphanVolumes: []RecoveryObservedVolume{},
 	}
-	byNode := make(map[string]RecoveryNodeInspection, len(registered))
-	for _, n := range registered {
-		status := RecoveryNodeInspection{
-			NodeID: n.ID, Role: n.Role, State: n.State, Status: RecoveryAvailable,
-			Inventory: domain.RecoveryInventory{Containers: []domain.RecoveryContainer{}, Volumes: []string{}},
-		}
-		if n.Role == domain.NodeRoleApp {
-			readCtx, cancel := context.WithTimeout(ctx, nodeReadTimeout)
-			observed, err := inventory(readCtx, n.ID)
-			cancel()
-			if ctx.Err() != nil {
-				return RecoveryInspection{}, ctx.Err()
+	result.Nodes = make([]RecoveryNodeInspection, len(registered))
+	var reads sync.WaitGroup
+	for i, n := range registered {
+		reads.Go(func() {
+			status := RecoveryNodeInspection{
+				NodeID: n.ID, Role: n.Role, State: n.State, Status: RecoveryAvailable,
+				Inventory: domain.RecoveryInventory{Containers: []domain.RecoveryContainer{}, Volumes: []string{}},
 			}
-			switch {
-			case errors.Is(err, domain.ErrNotFound):
-				status.Status = RecoveryNodeMissing
-			case err != nil:
+			if n.Role == domain.NodeRoleApp {
+				observed, err := inventory(ctx, n.ID)
+				switch {
+				case errors.Is(err, domain.ErrNotFound):
+					status.Status = RecoveryNodeMissing
+				case err != nil:
+					status.Status = RecoveryUnreachable
+				default:
+					if observed.Containers != nil {
+						status.Inventory.Containers = observed.Containers
+					}
+					if observed.Volumes != nil {
+						status.Inventory.Volumes = observed.Volumes
+					}
+				}
+			} else if !connected(n.ID) {
 				status.Status = RecoveryUnreachable
-			default:
-				if observed.Containers != nil {
-					status.Inventory.Containers = observed.Containers
-				}
-				if observed.Volumes != nil {
-					status.Inventory.Volumes = observed.Volumes
-				}
 			}
-			byNode[n.ID] = status
-		} else if !connected(n.ID) {
-			status.Status = RecoveryUnreachable
+			result.Nodes[i] = status
+		})
+	}
+	reads.Wait()
+	if err := ctx.Err(); err != nil {
+		return RecoveryInspection{}, err
+	}
+	byNode := make(map[string]RecoveryNodeInspection, len(registered))
+	for _, n := range result.Nodes {
+		if n.Role == domain.NodeRoleApp {
+			byNode[n.NodeID] = n
 		}
-		result.Nodes = append(result.Nodes, status)
 	}
 	placement := func(id string) RecoveryNodeInspection {
 		if n, ok := byNode[id]; ok {

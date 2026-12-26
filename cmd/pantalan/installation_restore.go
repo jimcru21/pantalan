@@ -52,7 +52,10 @@ func stageInstallationRestore(ctx context.Context, inv invocation) error {
 		return err
 	}
 	defer release()
-	if err := installationstate.StageRecovery(data); err != nil {
+	// Retries verify the same encrypted artifact and must stage identical
+	// bytes. A new copy cannot inherit the earlier restore's checklist.
+	artifactDigest := digest.Sum(nil)
+	if err := installationstate.StageRecovery(data, [16]byte(artifactDigest[:16])); err != nil {
 		return err
 	}
 	settingsJSON, _ := verified.File("settings.json") // required by Verify
@@ -99,7 +102,7 @@ func stageInstallationRestore(ctx context.Context, inv invocation) error {
 	}
 	// The installer syncs the entire stage before publishing it. Bind retries
 	// to both the exact artifact stream and the selected Release.
-	receipt := fmt.Appendf(nil, "%s %x\n", buildInfo().Version, digest.Sum(nil))
+	receipt := fmt.Appendf(nil, "%s %x\n", buildInfo().Version, artifactDigest)
 	if err := os.WriteFile(filepath.Join(dir, "receipt"), receipt, 0o600); err != nil {
 		return err
 	}
@@ -166,6 +169,9 @@ func recoveryBootCmd(ctx context.Context, inv invocation) int {
 			if err == nil && s.Complete && recovering {
 				err = installationstate.CompleteRecovery(data)
 				recovering = err != nil
+				if errors.Is(err, installationstate.ErrRestorePublishing) {
+					err = nil // The installer can still retry and retire its receipt.
+				}
 			} else if err == nil && !recovering && !s.Complete {
 				err = installationstate.ErrNoRecoveryHandoff
 			}

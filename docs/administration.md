@@ -874,11 +874,13 @@ missing or expired Certificate; keys stay on their owning Node. On an added
 App Node, `publish-node-routes` replaces its route table only after its Apps
 are verified. Until then, the surviving agent's routes are left alone.
 
-Resolved resources can be used after partial activation. Unresolved resources
-and schedules stay protected across restarts. When the checklist is fully
-reconciled, use `complete`, then run `sudo systemctl restart pantalan.service`
-to resume ordinary operation. Restoring the installation does not copy App
-Volume files or Database contents.
+Resolved resources can be used after partial activation. `complete` accepts
+explicitly acknowledged discrepancies without releasing them; for example,
+daily Backups resume only for adopted Databases whose live identity still
+matches. Global automation stays suspended while any resources are held.
+When every resource is reconciled, use `complete` again, then run `sudo
+systemctl restart pantalan.service` to resume ordinary operation. Restoring
+the installation does not copy App Volume files or Database contents.
 
 ### Schedule off-Node protection
 

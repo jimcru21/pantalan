@@ -242,7 +242,7 @@ func TestServeFailsClosedBeforeOpeningDatabaseInRecoveryMode(t *testing.T) {
 				if lockErr != nil {
 					t.Fatal(lockErr)
 				}
-				err = installationstate.StageRecovery(dir)
+				err = installationstate.StageRecovery(dir, [16]byte{1})
 				release()
 			case "unknown":
 				err = os.WriteFile(path, []byte("pantalan-recovery-v99\n"), 0o600)

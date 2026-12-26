@@ -80,6 +80,15 @@ type NodeDocker struct {
 	SyncPrivateRelays func(ctx context.Context, project string, desired []PrivateRelay) error
 }
 
+func (d NodeDocker) readRecoveryInventory(ctx context.Context) (domain.RecoveryInventory, error) {
+	if d.RecoveryInventory == nil {
+		return domain.RecoveryInventory{}, ErrNotConnected
+	}
+	ctx, cancel := context.WithTimeout(ctx, nodeReadTimeout)
+	defer cancel()
+	return d.RecoveryInventory(ctx)
+}
+
 // shortUsage gives up reading all of an App Node's containers after
 // nodeReadTimeout, on the first Node too: one whose Docker is slow can't
 // hold up the minute's points of the others.

@@ -100,7 +100,7 @@ func (r *RecoveryMode) resolveDomain(ctx context.Context, s *domain.RecoveryStat
 	if !domain.IsFirstNode(ref.NodeID) {
 		return r.publishAdded(ctx, *s, ref.NodeID)
 	}
-	return nil
+	return r.refreshLocal(ctx, *s)
 }
 
 func (r *RecoveryMode) loadRecoveryCertificates(ctx context.Context, s domain.RecoveryState, node string) error {
@@ -132,27 +132,18 @@ func (r *RecoveryMode) loadRecoveryCertificates(ctx context.Context, s domain.Re
 	return nil
 }
 
-func (r *RecoveryMode) checkCompleteDomains(ctx context.Context, s domain.RecoveryState) error {
-	if r.nodes.PublicIP(ctx, domain.FirstNodeID) != s.PublicIP {
-		return recoveryBlocked("the replacement Node's configured or detected Public IP must match the confirmed address")
-	}
-	domains, err := r.domains(ctx)
+func (r *RecoveryMode) checkCompleteDomain(ctx context.Context, s domain.RecoveryState, ref RecoveryDomain) error {
+	_, d, err := r.recoveryDomain(ctx, ref.Hostname)
 	if err != nil {
 		return err
 	}
-	for _, ref := range domains {
-		_, d, err := r.recoveryDomain(ctx, ref.Hostname)
-		if err != nil {
-			return err
-		}
-		if err := r.serving.dns.CheckRecoveryDNS(ctx, ref.NodeID, d, s.PublicIP, s.Resolutions["dns/"+d.Hostname]); err != nil {
-			return recoveryBlocked(fmt.Sprintf("DNS for %s is not reconciled", d.Hostname))
-		}
-		if d.GetsCertificate() {
-			cert, err := r.serving.certs.ReviewRecoveryCertificate(ctx, ref.NodeID, d)
-			if err != nil || !cert.Held || cert.Expired || s.Resolutions["certificate/"+d.Hostname] != ref.NodeID {
-				return recoveryBlocked(fmt.Sprintf("Certificate for %s is not reconciled", d.Hostname))
-			}
+	if err := r.serving.dns.CheckRecoveryDNS(ctx, ref.NodeID, d, s.PublicIP, s.Resolutions["dns/"+d.Hostname]); err != nil {
+		return recoveryBlocked(fmt.Sprintf("DNS for %s is not reconciled", d.Hostname))
+	}
+	if d.GetsCertificate() {
+		cert, err := r.serving.certs.ReviewRecoveryCertificate(ctx, ref.NodeID, d)
+		if err != nil || !cert.Held || cert.Expired || s.Resolutions["certificate/"+d.Hostname] != ref.NodeID {
+			return recoveryBlocked(fmt.Sprintf("Certificate for %s is not reconciled", d.Hostname))
 		}
 	}
 	return nil

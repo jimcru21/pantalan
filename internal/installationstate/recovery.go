@@ -1,7 +1,6 @@
 package installationstate
 
 import (
-	"crypto/rand"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -32,7 +31,10 @@ func CheckNormalStartup(dataDir string) error {
 	return nil
 }
 
-var ErrNoRecoveryHandoff = errors.New("missing Recovery Mode handoff")
+var (
+	ErrNoRecoveryHandoff = errors.New("missing Recovery Mode handoff")
+	ErrRestorePublishing = errors.New("the installer is still finalizing the restore")
+)
 
 // RequireRecovery accepts only the recognized handoff, never ordinary state.
 // The caller must hold Lock.
@@ -54,6 +56,11 @@ func RequireRecovery(dataDir string) (string, error) {
 // CompleteRecovery removes the handoff only after the caller has verified
 // durable full activation for this generation while holding Lock.
 func CompleteRecovery(dataDir string) error {
+	if _, err := os.Lstat(filepath.Clean(dataDir) + ".restore"); err == nil {
+		return ErrRestorePublishing
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
 	if err := os.Remove(filepath.Join(dataDir, recoveryMarker)); err != nil {
 		return err
 	}
@@ -65,7 +72,7 @@ func CompleteRecovery(dataDir string) error {
 // before publishing the restored database or enabling/starting the service.
 // This ordering makes absence safe for an ordinary installation. Retry with
 // the same marker is safe; only explicit activation may clear the marker.
-func StageRecovery(dataDir string) error {
+func StageRecovery(dataDir string, generation [16]byte) error {
 	pending, err := readRecovery(dataDir)
 	if err != nil {
 		return fmt.Errorf("cannot stage Recovery Mode: %w", err)
@@ -78,10 +85,7 @@ func StageRecovery(dataDir string) error {
 		defer os.Remove(f.Name())
 		writeErr := f.Chmod(0o644) // the installer can stage as root; the service must read it
 		if writeErr == nil {
-			var nonce [16]byte
-			// A new restore must never inherit an earlier restore's grants.
-			rand.Read(nonce[:])
-			_, writeErr = f.WriteString(recoveryPending + hex.EncodeToString(nonce[:]))
+			_, writeErr = f.WriteString(recoveryPending + hex.EncodeToString(generation[:]))
 		}
 		if writeErr == nil {
 			writeErr = f.Sync()

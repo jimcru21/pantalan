@@ -207,7 +207,10 @@ func (s *Serving) table(ctx context.Context, node string) []NodeDomain {
 	if s.deps.RecoveryMode {
 		table = slices.DeleteFunc(table, func(d NodeDomain) bool {
 			live, ok := s.route(d.AppID)
-			return !ok || live.node != node
+			// Removing Origin CA authority would also drop the proxy's
+			// Cloudflare-only protection. Keep that route closed instead.
+			return !ok || live.node != node ||
+				d.Authority == domain.AuthorityCloudflareOriginCA && !s.certs.servesOn(node, d.Hostname)
 		})
 		for i := range table {
 			if !s.certs.servesOn(node, table[i].Hostname) {

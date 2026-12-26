@@ -293,8 +293,9 @@ func NewHandler(deps Deps) http.Handler {
 	// Authenticated by a Node's secret, and by nothing else; a Node's
 	// secret opens nothing else.
 	mux.Handle("GET "+NodeAgentPath, deps.NodeAgents)
+	// Registry access needs an in-flight authorized build on either boot path.
+	mux.Handle(NodeAgentPath+"/registry/", deps.NodeAgents)
 	if deps.Recovery == nil {
-		mux.Handle(NodeAgentPath+"/registry/", deps.NodeAgents)
 		mux.Handle("POST "+NodeAgentPath+"/private", deps.NodeAgents)
 		// Authenticated by HMAC signature, not the admin token.
 		mux.HandleFunc("POST /webhooks/github", h.githubWebhook)

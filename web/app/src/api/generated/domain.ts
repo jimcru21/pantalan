@@ -1400,6 +1400,7 @@ export interface RecoveryState {
   original_fenced: boolean;
   activated: boolean;
   complete: boolean;
+  partially_complete: boolean;
   public_ip: string;
   resolutions: { [key: string]: string};
 }

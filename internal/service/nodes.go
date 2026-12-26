@@ -244,6 +244,8 @@ func (s *NodeService) Connect(ctx context.Context, id, hostname, version string,
 	s.links[id] = link
 	if !s.recoveryLink {
 		s.versionLocked(id, version, link)
+	} else {
+		s.changedLocked()
 	}
 	if stop := s.linked[id]; stop != nil {
 		stop()

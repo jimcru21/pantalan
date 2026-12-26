@@ -209,6 +209,7 @@ func TestRecoveryModeRequiresExplicitPersistentDatabaseDataDecision(t *testing.T
 	s := newSeam(t)
 	db := s.createDatabase("postgres")
 	s.waitForDatabase(db)
+	blocked := s.runningDatabaseID("unreviewed")
 	redis := s.runningRedis(persistenceOff...)
 	if err := s.runtime.Remove(t.Context(), domain.DatabaseContainerPrefix+redis); err != nil {
 		t.Fatal(err)
@@ -240,13 +241,88 @@ func TestRecoveryModeRequiresExplicitPersistentDatabaseDataDecision(t *testing.T
 	if got := s.runtime.volume(name); got != "restored from external backup" {
 		t.Fatalf("restored data overwritten: %q", got)
 	}
+	matched := false
 	for _, entry := range s.recoveryChecklist().Inventory.Databases {
 		if entry.DatabaseID == db && len(entry.Observed) == 1 {
 			s.recoveryAction(http.StatusNoContent, "adopt-database", db, entry.Observed[0].ID)
-			return
+			matched = true
 		}
 	}
-	t.Fatal("explicitly started Database is not in the live inventory")
+	if !matched {
+		t.Fatal("explicitly started Database is not in the live inventory")
+	}
+	s.publicIP.set("192.0.2.47")
+	if got := s.do(http.MethodPost, "/api/v1/recovery/actions", `{"action":"confirm-public-ip","public_ip":"192.0.2.47"}`, withToken(adminToken)); got.status != http.StatusNoContent {
+		t.Fatalf("confirm replacement Public IP: %d %s", got.status, got.body)
+	}
+	s.recoveryAction(http.StatusNoContent, "acknowledge-database", blocked, "")
+	s.recoveryAction(http.StatusNoContent, "acknowledge-database", redis, "")
+	s.recoveryAction(http.StatusNoContent, "complete", "", "")
+	if state := s.recoveryChecklist().State; state.Complete || !state.PartiallyComplete {
+		t.Fatalf("acknowledged Databases were released by partial completion: %+v", state)
+	}
+	s.stop()
+	if err := s.store.BeginRecovery(t.Context(), "database-fixture"); err != nil {
+		t.Fatal(err)
+	}
+	s.startAfterRestart()
+	tick(s.backupTicks)
+	for id, want := range map[string]bool{db: true, blocked: false} {
+		got := s.get("/api/v1/databases/"+id+"/backups", withToken(adminToken))
+		rows := decode[[]domain.Backup](t, got)
+		scheduled := len(rows) == 1 && rows[0].Kind == domain.BackupScheduled && rows[0].State == domain.BackupDone
+		if want && !scheduled || !want && len(rows) != 0 {
+			t.Errorf("scheduled Backups after partial completion for Database %s: %s", id, got.body)
+		}
+	}
+	if got := s.do(http.MethodPost, "/api/v1/databases/"+blocked+"/backups", "", withToken(adminToken)); got.status != http.StatusConflict {
+		t.Fatalf("manual Backup bypassed hold: %d %s", got.status, got.body)
+	}
+}
+
+func TestRecoveryModeManualBuildUsesReconnectedBuildNode(t *testing.T) {
+	s := newSeam(t)
+	id, _, agent := s.readyBuildNode("build-1")
+	app := s.createPrivateApp("missing-git-app")
+	s.enterRecovery("build-fixture")
+	s.recoveryAction(http.StatusNoContent, "review-access", "", "")
+	s.recoveryAction(http.StatusNoContent, "fence-original", "", "")
+	s.recoveryAction(http.StatusNoContent, "activate", "", "")
+	s.recoveryAction(http.StatusNoContent, "deploy-stateless", app, "")
+	if got := s.do(http.MethodPost, "/api/v1/apps/"+app+"/deployments", "", withToken(adminToken)); got.status != http.StatusConflict {
+		t.Fatalf("an unavailable Build Node fell back to the App Node: %d %s", got.status, got.body)
+	}
+	s.reconnected(id, agent)
+	dep := s.deployNow(app, "v2")
+	if status := s.deploymentStatus(app, dep); status != "live" || !strings.Contains(s.plainLog(app, dep), "building on the Build Node") {
+		t.Fatalf("manual Git Deployment = %s: %s", status, s.plainLog(app, dep))
+	}
+}
+
+func TestRecoveryModeDoesNotExposeOriginCAWithoutApprovedCertificate(t *testing.T) {
+	s := newSeam(t, withProxy())
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, "Cloudflare-only app")
+	}))
+	defer upstream.Close()
+	s.runtime.listenAt(strings.TrimPrefix(upstream.URL, "http://"))
+	app := s.createPrivateApp("origin-app")
+	const host = "origin.example.test"
+	if err := s.store.AddDomain(t.Context(), app, domain.Domain{Hostname: host, Enabled: true, CertificateAuthority: domain.AuthorityCloudflareOriginCA}); err != nil {
+		t.Fatal(err)
+	}
+	s.deployNow(app, "v1")
+	container := s.liveContainer(app)
+	s.enterRecovery("origin-fixture")
+	s.recoveryAction(http.StatusNoContent, "review-access", "", "")
+	s.recoveryAction(http.StatusNoContent, "fence-original", "", "")
+	s.recoveryAction(http.StatusNoContent, "adopt-app", app, container)
+	s.recoveryAction(http.StatusNoContent, "activate", "", "")
+	got := httptest.NewRecorder()
+	s.proxy.ServeHTTP(got, httptest.NewRequest(http.MethodGet, "http://"+host+"/", nil))
+	if got.Code != http.StatusNotFound {
+		t.Fatalf("unapproved Origin CA route = %d %q", got.Code, got.Body.String())
+	}
 }
 
 func TestRecoveryModeCompletesOnlyWithConfirmedReplacementAddress(t *testing.T) {

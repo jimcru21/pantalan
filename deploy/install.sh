@@ -2220,8 +2220,15 @@ restore_installation() {
 		if path_present "$DATA_DIR"; then
 			ri_data=$DATA_DIR
 		fi
-		if ! diff -qr --no-dereference "$ri_stage/data" "$ri_data" >/dev/null 2>&1 ||
-			! cmp -s "$ri_stage/pantalan.env" "$RESTORE_DIR/pantalan.env" ||
+		if path_present "$RESTORE_DIR/runtime-start"; then
+			# The verified directory inode is still the published one.
+			# Recovery may have migrated SQLite and recorded progress.
+			[ "$ri_data" = "$DATA_DIR" ] || restore_occupied "$RESTORE_DIR"
+			restore_same_file "$ri_stage/data/recovery-mode" "$ri_data/recovery-mode"
+		elif ! diff -qr --no-dereference "$ri_stage/data" "$ri_data" >/dev/null 2>&1; then
+			die "the staged installation state changed; refusing to start it"
+		fi
+		if ! cmp -s "$ri_stage/pantalan.env" "$RESTORE_DIR/pantalan.env" ||
 			! cmp -s "$ri_stage/pantalan.service" "$RESTORE_DIR/pantalan.service" ||
 			! cmp -s "$NEW_BIN" "$RESTORE_DIR/pantalan"; then
 			die "the staged installation state changed; refusing to start it"
@@ -2263,6 +2270,9 @@ restore_installation() {
 	step "Starting in Recovery Mode"
 	systemctl daemon-reload
 	restore_check_destination
+	# Persist the boundary before the service can migrate or write state.
+	(umask 077; : >"$RESTORE_DIR/runtime-start")
+	sync -f "$RESTORE_DIR"
 	systemctl enable --quiet --now pantalan.service
 	unit_active pantalan.service || die "the service did not enter Recovery Mode; see systemctl status pantalan.service"
 	sync -f "$UNIT_FILE"

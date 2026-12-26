@@ -936,6 +936,11 @@ func (d *Deployer) Redeploy(ctx context.Context, appID, deploymentID string) (do
 	if app.PendingNodeID != "" {
 		return domain.Deployment{}, errNodeMovePending
 	}
+	if d.deps.Recovery != nil {
+		if _, err := d.deps.Recovery.CheckDeployment(ctx, app); err != nil {
+			return domain.Deployment{}, err
+		}
+	}
 	earlier, err := d.Get(ctx, appID, deploymentID)
 	if err != nil {
 		return domain.Deployment{}, err

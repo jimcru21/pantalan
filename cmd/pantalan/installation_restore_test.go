@@ -82,7 +82,12 @@ func TestInstallationRestoreStagesVerifiedState(t *testing.T) {
 		}
 	}
 	cli("installation-backup", "restore-stage", stage, artifact, kitPath, keyPath)
+	retry := filepath.Join(dir, "retry")
+	cli("installation-backup", "restore-stage", retry, artifact, kitPath, keyPath)
 	restored := filepath.Join(stage, "data")
+	if !bytes.Equal(read(filepath.Join(restored, "recovery-mode")), read(filepath.Join(retry, "data", "recovery-mode"))) {
+		t.Fatal("retrying the same artifact changed the recovery handoff")
+	}
 	if !bytes.Equal(read(filepath.Join(source, "tls/key.pem")), read(filepath.Join(restored, "tls/key.pem"))) {
 		t.Fatal("restore did not preserve the Dashboard TLS identity")
 	}
@@ -160,6 +165,13 @@ func TestInstallationRestoreStagesVerifiedState(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(restored+".restore", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	boot("READY=1\nSTATUS=Recovery Mode: normal startup is disabled")
+	if err := os.Remove(restored + ".restore"); err != nil {
 		t.Fatal(err)
 	}
 	boot("READY=1")

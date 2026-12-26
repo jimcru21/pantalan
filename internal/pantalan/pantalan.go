@@ -265,7 +265,11 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	r := &Running{}
 	// On real time, not e.Now and e.After: a build takes as long as it takes.
 	turns := service.NewTurns(time.Now, time.After)
-	nodes := service.NewNodeService(store, service.NodeAgentVersion{Version: e.Version, Binary: e.Binary, After: e.After}, e.PinnedContainers, turns)
+	pinned := e.PinnedContainers
+	if e.RecoveryMode {
+		pinned = nil // an approved build can use the existing registry, not replace it
+	}
+	nodes := service.NewNodeService(store, service.NodeAgentVersion{Version: e.Version, Binary: e.Binary, After: e.After}, pinned, turns)
 	if e.RecoveryMode {
 		nodes.PreserveRecoveryLinks()
 	}
@@ -335,7 +339,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	// address it got.
 	var buildNodeRegistry net.Listener
 	relay := ""
-	if !e.RecoveryMode && e.BuildNodeRegistryRelay != "" {
+	if e.BuildNodeRegistryRelay != "" {
 		var err error
 		if buildNodeRegistry, err = net.Listen("tcp", e.BuildNodeRegistryRelay); err != nil {
 			return nil, fmt.Errorf("relay the Build Node's registry: %w", err)
@@ -356,17 +360,19 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		}
 	}
 	notificationSender := notifications
+	var recovery *service.RecoveryMode
+	var recoveryBackup func(context.Context, string, domain.BackupKind) error
 	if e.RecoveryMode {
 		notificationSender = nil
+		recoveryBackup = func(ctx context.Context, id string, kind domain.BackupKind) error {
+			return recovery.CheckBackup(ctx, id, kind)
+		}
 	}
-	databases := service.NewDatabaseService(service.DatabaseDeps{Databases: store, Apps: store, Runtime: runtime, AppNodes: appNodes, Private: private, AdminTools: adminTools, BackupDir: e.BackupDir, BackupDestinations: store, BackupUpload: e.BackupUpload, Projects: store, Notifications: notificationSender, Nodes: nodes, Turns: turns, Log: log, Now: e.Now, After: e.After})
-	var recovery *service.RecoveryMode
-	builders := e.Builders
+	databases := service.NewDatabaseService(service.DatabaseDeps{Databases: store, Apps: store, Runtime: runtime, AppNodes: appNodes, Private: private, AdminTools: adminTools, BackupDir: e.BackupDir, BackupDestinations: store, BackupUpload: e.BackupUpload, RecoveryBackup: recoveryBackup, Projects: store, Notifications: notificationSender, Nodes: nodes, Turns: turns, Log: log, Now: e.Now, After: e.After})
 	if e.RecoveryMode {
 		recovery = service.NewRecoveryMode(store, appNodes, serving, databases)
-	} else {
-		builders = nodes.Builders(e.Builders, e.BuildNodeBuilders, e.BuildNodeRegistry, relay)
 	}
+	builders := nodes.Builders(e.Builders, e.BuildNodeBuilders, e.BuildNodeRegistry, relay)
 	deployer := service.NewDeployer(service.DeployerDeps{
 		Recovery:         recovery,
 		Apps:             store,
@@ -473,7 +479,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	}
 
 	var buildNodeDocker net.Listener
-	if !e.RecoveryMode && e.BuildNodeSocket != "" {
+	if e.BuildNodeSocket != "" {
 		var err error
 		if buildNodeDocker, err = listenOwnerOnly(e.BuildNodeSocket); err != nil {
 			return nil, fmt.Errorf("serve the Build Node's Docker: %w", err)
@@ -543,9 +549,17 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		Log:                    log,
 	}
 	r.handler, r.adminTools = httpapi.NewHandler(deps), httpapi.NewAdminToolsHandler(deps)
+	if buildNodeDocker != nil {
+		r.workers.Go(func() { nodes.ServeBuildNodeDocker(ctx, buildNodeDocker, log) })
+	}
+	if buildNodeRegistry != nil {
+		r.workers.Go(func() { nodes.ServeBuildNodeRegistry(ctx, buildNodeRegistry, e.BuildNodeRegistry, log) })
+	}
+	started = true
 	if recovery != nil {
 		r.adminTools = http.NotFoundHandler()
 		r.spawn(func() { e.Sampler.Run(ctx, e.SampleTicks) })
+		r.spawn(func() { databases.RunSchedule(ctx, e.BackupTicks) })
 		r.spawn(func() { e.Queue.Run(ctx, e.Workers, deployer.Run, log) })
 		return r, nil
 	}
@@ -575,13 +589,6 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	if private != nil {
 		r.workers.Go(func() { private.Run(ctx) })
 	}
-	if buildNodeDocker != nil {
-		r.workers.Go(func() { nodes.ServeBuildNodeDocker(ctx, buildNodeDocker, log) })
-	}
-	if buildNodeRegistry != nil {
-		r.workers.Go(func() { nodes.ServeBuildNodeRegistry(ctx, buildNodeRegistry, e.BuildNodeRegistry, log) })
-	}
-	started = true
 	return r, nil
 }
 

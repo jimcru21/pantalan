@@ -52,6 +52,9 @@ exec /usr/bin/sync "$@"
 EOF
 			cat >/tmp/restore-probes/mv <<'EOF'
 #!/bin/sh
+case "$3:$RESTORE_INTERRUPT" in
+	*/complete:runtime) kill -KILL "$PPID"; exit 137 ;;
+esac
 /usr/bin/mv "$@" || exit
 case "$3:$RESTORE_INTERRUPT" in
 	/var/lib/pantalan.restore:account | /var/lib/pantalan:activation) kill -TERM "$PPID" ;;
@@ -99,6 +102,10 @@ EOF
 			t.Fatal("expected interruption during configuration publication")
 		}
 		sh(t, dest, `test -f /etc/pantalan.restore/pantalan.env && test ! -e /etc/pantalan && ! systemctl is-active --quiet pantalan.service`)
+		if r := run("/tmp/artifact", "runtime"); r.Code != 137 {
+			t.Fatalf("interruption after service readiness before receipt retirement = %d: %s", r.Code, r.Output())
+		}
+		sh(t, dest, `test -f /var/lib/pantalan.restore/runtime-start && systemctl is-active --quiet pantalan.service`)
 		if r := run("/tmp/artifact", "completion"); r.Code != 137 {
 			t.Fatalf("interruption after restore completion = %d: %s", r.Code, r.Output())
 		}

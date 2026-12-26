@@ -58,7 +58,7 @@ func (s *DatabaseService) backUpDue(ctx context.Context) {
 		case errors.Is(err, errNodeBusy):
 			s.deps.Log.Info("scheduled Backup skipped while its App Node is busy; the next check takes it", "database", listed.ID)
 			continue
-		case errors.Is(err, errBackingUp), errors.Is(err, errRestoring), errors.Is(err, domain.ErrNotFound):
+		case errors.Is(err, errBackingUp), errors.Is(err, errRestoring), errors.Is(err, domain.ErrNotFound), errors.Is(err, ErrRecoveryConflict):
 			continue
 		case err != nil:
 			s.notify(domain.NotificationBackupFailed, listed, "couldn't start its scheduled Backup: "+err.Error())

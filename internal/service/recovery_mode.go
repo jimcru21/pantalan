@@ -105,7 +105,7 @@ func (r *RecoveryMode) Decide(ctx context.Context, d RecoveryDecision) error {
 			return recoveryBlocked("review restored access and acknowledge that the original Node is fenced first")
 		}
 		state.Activated, republish = true, true
-	case "acknowledge-node", "acknowledge-app", "acknowledge-database":
+	case "acknowledge-node", "acknowledge-app", "acknowledge-database", "acknowledge-domain":
 		if err := r.acknowledge(ctx, &state, d); err != nil {
 			return err
 		}
@@ -132,10 +132,11 @@ func (r *RecoveryMode) Decide(ctx context.Context, d RecoveryDecision) error {
 		}
 		state.Resolutions["routes/"+d.ID] = "reviewed"
 	case "complete":
-		if err := r.checkComplete(ctx, state); err != nil {
+		partial, err := r.checkComplete(ctx, state)
+		if err != nil {
 			return err
 		}
-		state.Complete = true
+		state.Complete, state.PartiallyComplete = !partial, partial
 	default:
 		return domain.InvalidField("action", "unknown recovery action")
 	}
@@ -161,6 +162,10 @@ func (r *RecoveryMode) acknowledge(ctx context.Context, state *domain.RecoverySt
 		}
 	case "database":
 		if _, err := r.store.GetDatabase(ctx, d.ID); err != nil {
+			return err
+		}
+	case "domain":
+		if _, _, err := r.recoveryDomain(ctx, d.ID); err != nil {
 			return err
 		}
 	}
@@ -231,8 +236,10 @@ func (r *RecoveryMode) CheckDeployment(ctx context.Context, app domain.App) (rep
 	}
 	a := inspectedApp(i, app.ID)
 	grant := s.Resolutions["app/"+app.ID]
-	if app.BuildType != domain.BuildImage && slices.ContainsFunc(i.Nodes, func(n RecoveryNodeInspection) bool { return n.Role == domain.NodeRoleBuild }) {
-		return "", recoveryBlocked("Git Deployments on the configured Build Node require completed recovery; Pantalan will not switch the build to another Node")
+	if app.BuildType != domain.BuildImage && slices.ContainsFunc(i.Nodes, func(n RecoveryNodeInspection) bool {
+		return n.Role == domain.NodeRoleBuild && (n.State != domain.NodeReady || n.Status != RecoveryAvailable)
+	}) {
+		return "", recoveryBlocked("the configured Build Node is unavailable; Pantalan will not switch the build to another Node")
 	}
 	if usableApp(a) && grant == "adopt:"+a.SavedContainerID {
 		if !domain.IsFirstNode(a.NodeID) {
@@ -316,7 +323,10 @@ func (r *RecoveryMode) Refresh(ctx context.Context, node string) error {
 		if err := r.refreshLocal(ctx, s); err != nil {
 			return err
 		}
-		return r.loadRecoveryCertificates(ctx, s, domain.FirstNodeID)
+		if err := r.loadRecoveryCertificates(ctx, s, domain.FirstNodeID); err != nil {
+			return err
+		}
+		return r.refreshLocal(ctx, s)
 	}
 	if err := r.loadRecoveryCertificates(ctx, s, node); err != nil {
 		return err
@@ -370,6 +380,7 @@ func (r *RecoveryMode) verifiedRoutes(ctx context.Context, state domain.Recovery
 }
 
 func (r *RecoveryMode) refreshLocal(ctx context.Context, state domain.RecoveryState) error {
+	version := r.serving.recoveryRouteVersion()
 	i, err := InspectRecovery(ctx, r.store, r.nodes)
 	if err != nil {
 		return err
@@ -378,10 +389,11 @@ func (r *RecoveryMode) refreshLocal(ctx context.Context, state domain.RecoverySt
 	if err != nil {
 		return err
 	}
-	return r.serving.setRecoveryRoutes(ctx, domain.FirstNodeID, routes)
+	return r.serving.setRecoveryRoutes(ctx, domain.FirstNodeID, version, routes)
 }
 
 func (r *RecoveryMode) publishAdded(ctx context.Context, state domain.RecoveryState, node string) error {
+	version := r.serving.recoveryRouteVersion()
 	i, err := InspectRecovery(ctx, r.store, r.nodes)
 	if err != nil {
 		return err
@@ -395,42 +407,106 @@ func (r *RecoveryMode) publishAdded(ctx context.Context, state domain.RecoverySt
 	if err != nil {
 		return err
 	}
-	return r.serving.setRecoveryRoutes(ctx, node, routes)
+	return r.serving.setRecoveryRoutes(ctx, node, version, routes)
 }
 
-func (r *RecoveryMode) checkComplete(ctx context.Context, state domain.RecoveryState) error {
+func (r *RecoveryMode) checkComplete(ctx context.Context, state domain.RecoveryState) (partial bool, err error) {
 	if !state.Activated || state.PublicIP == "" {
-		return recoveryBlocked("activate and confirm the replacement Public IP first")
+		return false, recoveryBlocked("activate and confirm the replacement Public IP first")
+	}
+	if r.nodes.PublicIP(ctx, domain.FirstNodeID) != state.PublicIP {
+		return false, recoveryBlocked("the replacement Node's configured or detected Public IP must match the confirmed address")
+	}
+	i, err := InspectRecovery(ctx, r.store, r.nodes)
+	if err != nil {
+		return false, err
+	}
+	held := func(kind, id, node string) bool {
+		if state.Resolutions[kind+"/"+id] != "acknowledged" && state.Resolutions["node/"+node] != "acknowledged" {
+			return false
+		}
+		partial = true
+		return true
+	}
+	for _, n := range i.Nodes {
+		if n.Status != RecoveryAvailable || n.State != domain.NodeReady {
+			if !held("node", n.NodeID, n.NodeID) {
+				return false, recoveryBlocked("acknowledge the unavailable Nodes or reconnect them")
+			}
+		}
+	}
+	for _, workload := range i.Orphans {
+		if !held("node", workload.NodeID, workload.NodeID) {
+			return false, recoveryBlocked("review Nodes with unrecognized workloads")
+		}
+	}
+	for _, volume := range i.OrphanVolumes {
+		if !held("node", volume.NodeID, volume.NodeID) {
+			return false, recoveryBlocked("review Nodes with unrecognized storage")
+		}
+	}
+	heldApps := make(map[string]bool)
+	for _, a := range i.Apps {
+		if !usableApp(a) || state.Resolutions["app/"+a.AppID] != "adopt:"+a.SavedContainerID {
+			if !held("app", a.AppID, a.NodeID) && !held("node", a.SavedNodeID, a.SavedNodeID) {
+				return false, recoveryBlocked("resolve or acknowledge the remaining Apps")
+			}
+			heldApps[a.AppID] = true
+		}
+	}
+	for _, d := range i.Databases {
+		if !reviewedDatabase(state, d) && !held("database", d.DatabaseID, d.NodeID) {
+			return false, recoveryBlocked("resolve or acknowledge the remaining Databases")
+		}
+	}
+	domains, err := r.domains(ctx)
+	if err != nil {
+		return false, err
+	}
+	for _, ref := range domains {
+		if heldApps[ref.AppID] {
+			continue
+		}
+		if err := r.checkCompleteDomain(ctx, state, ref); err != nil && !held("domain", ref.Hostname, ref.NodeID) {
+			return false, err
+		}
+	}
+	if !partial {
+		for _, n := range i.Nodes {
+			if n.Role == domain.NodeRoleApp {
+				if _, err := r.verifiedRoutes(ctx, state, i, n.NodeID, true); err != nil {
+					return false, err
+				}
+			}
+		}
+	}
+	return partial, nil
+}
+
+func reviewedDatabase(s domain.RecoveryState, d RecoveryDatabaseInspection) bool {
+	return d.Status == RecoveryUnverified && len(d.Observed) == 1 && d.Observed[0].State == "running" &&
+		(d.VolumeName == "" || d.VolumePresent) && s.Resolutions["database/"+d.DatabaseID] == "adopt:"+d.Observed[0].ID
+}
+
+func (r *RecoveryMode) CheckBackup(ctx context.Context, databaseID string, kind domain.BackupKind) error {
+	s, err := r.store.RecoveryState(ctx)
+	if err != nil {
+		return err
+	}
+	if !s.Activated || s.Complete || kind == domain.BackupScheduled && !s.PartiallyComplete ||
+		!strings.HasPrefix(s.Resolutions["database/"+databaseID], "adopt:") {
+		return ErrRecoveryConflict
 	}
 	i, err := InspectRecovery(ctx, r.store, r.nodes)
 	if err != nil {
 		return err
 	}
-	if len(i.Orphans) != 0 || len(i.OrphanVolumes) != 0 {
-		return recoveryBlocked("unrecognized workloads or storage remain")
-	}
-	for _, n := range i.Nodes {
-		if n.Status != RecoveryAvailable || n.State != domain.NodeReady {
-			return recoveryBlocked("unavailable Nodes remain protected")
-		}
-		if n.Role == domain.NodeRoleApp {
-			if _, err := r.verifiedRoutes(ctx, state, i, n.NodeID, true); err != nil {
-				return err
-			}
-		}
-	}
-	for _, a := range i.Apps {
-		if !usableApp(a) || state.Resolutions["app/"+a.AppID] != "adopt:"+a.SavedContainerID {
-			return recoveryBlocked("unresolved Apps remain protected")
-		}
-	}
 	for _, d := range i.Databases {
-		if d.Status != RecoveryUnverified || len(d.Observed) != 1 || d.Observed[0].State != "running" || d.VolumeName != "" && !d.VolumePresent ||
-			state.Resolutions["database/"+d.DatabaseID] != "adopt:"+d.Observed[0].ID {
-			return recoveryBlocked("unresolved Databases remain protected")
+		if d.DatabaseID == databaseID && reviewedDatabase(s, d) {
+			return nil
 		}
 	}
-	return r.checkCompleteDomains(ctx, state)
+	return ErrRecoveryConflict
 }
 
 // RecoveryConflict is the refusal used by ordinary entry points in recovery.

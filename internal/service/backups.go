@@ -49,6 +49,11 @@ func (s *DatabaseService) BackUp(ctx context.Context, id string) (domain.Backup,
 // with ID id and makes it the Database's activity; the caller takes it
 // with take. Its App Node must be reachable.
 func (s *DatabaseService) startBackup(ctx context.Context, id string, kind domain.BackupKind) (db domain.Database, b domain.Backup, take func(), err error) {
+	if s.deps.RecoveryBackup != nil {
+		if err := s.deps.RecoveryBackup(ctx, id, kind); err != nil {
+			return domain.Database{}, domain.Backup{}, nil, err
+		}
+	}
 	s.runs.mu.Lock()
 	defer s.runs.mu.Unlock()
 	db, err = s.databaseWithBackups(ctx, id)

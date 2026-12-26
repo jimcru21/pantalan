@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/pantalan/pantalan/internal/domain"
 )
@@ -59,7 +60,7 @@ func (s *DatabaseService) adoptRecoveryDatabase(ctx context.Context, db domain.D
 // setRecoveryRoutes publishes only a freshly verified table, never saved
 // upstreams. On an added Node this replaces the entire table and is only
 // reached with explicit Node-specific approval.
-func (s *Serving) setRecoveryRoutes(ctx context.Context, node string, routes map[string]domain.Deployment) error {
+func (s *Serving) setRecoveryRoutes(ctx context.Context, node string, version uint64, routes map[string]domain.Deployment) error {
 	n, err := s.deps.AppNodes.Reach(node)
 	if err != nil {
 		return err
@@ -70,8 +71,16 @@ func (s *Serving) setRecoveryRoutes(ctx context.Context, node string, routes map
 	}
 	s.changing.Lock()
 	defer s.changing.Unlock()
-	for id, live := range s.routesOnLocked(node) {
-		if _, ok := routes[id]; !ok && live.node == node {
+	for id, live := range s.live {
+		if live.node != node {
+			continue
+		}
+		if live.update.version > version {
+			if !domain.IsFirstNode(node) {
+				return recoveryBlocked("a Deployment went live during the route review; review the routes again")
+			}
+			delete(routes, id) // the manual local Deployment has fresher evidence
+		} else if _, ok := routes[id]; !ok {
 			s.set(id, liveRoute{})
 		}
 	}
@@ -85,19 +94,25 @@ func (s *Serving) setRecoveryRoutes(ctx context.Context, node string, routes map
 		s.handOver(ctx, node)
 		return nil
 	}
-	return n.ServeDomains(ctx, s.table(ctx, node))
-}
-
-// routesOnLocked is used when replacing a verified table and does not advance
-// the version of outstanding Docker reads. The caller holds changing.
-func (s *Serving) routesOnLocked(node string) map[string]liveRoute {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	routes := make(map[string]liveRoute)
-	for id, live := range s.live {
-		if live.node == node {
-			routes[id] = live
+	table := s.table(ctx, node)
+	var policies map[string]domain.AppBanPolicy
+	now := time.Now()
+	for _, d := range table {
+		if d.Upstream != "" && d.IPBanRevision.Enabled() {
+			if policies == nil {
+				policies = make(map[string]domain.AppBanPolicy)
+			}
+			policies[d.AppID] = s.banPolicy(s.apps[d.AppID], now)
 		}
 	}
-	return routes
+	if len(policies) != 0 {
+		return s.syncAppBans(ctx, n, node, AppBanSync{Policies: policies, Domains: &table})
+	}
+	return n.ServeDomains(ctx, table)
+}
+
+func (s *Serving) recoveryRouteVersion() uint64 {
+	s.changing.Lock()
+	defer s.changing.Unlock()
+	return s.routeVersion
 }
