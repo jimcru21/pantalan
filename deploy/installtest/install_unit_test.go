@@ -211,11 +211,11 @@ func TestRestoreInstallerRefusesRetainedStateBeforeDownloading(t *testing.T) {
 	for _, path := range []string{"data/pantalan.db", "config/pantalan.env", "bin/pantalan", "unit/pantalan.service"} {
 		t.Run(path, func(t *testing.T) {
 			r := runSourced(t, map[string]string{path: "existing installation"}, `
-DATA_DIR=$HOST_ROOT/data
-CONFIG_DIR=$HOST_ROOT/config
+DATA_DIR=/data
+CONFIG_DIR=/config
 FINISHED_FILE=$CONFIG_DIR/installed
-BIN=$HOST_ROOT/bin/pantalan
-UNIT_FILE=$HOST_ROOT/unit/pantalan.service
+BIN=/bin/pantalan
+UNIT_FILE=/unit/pantalan.service
 DROPIN_DIR=$UNIT_FILE.d
 require_root() { :; }
 lock_installer() { :; }
@@ -292,11 +292,8 @@ printf 'Selected release installer: <%s>\n' "$@"
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			dir := t.TempDir()
-			if err := os.Mkdir(filepath.Join(dir, "run"), 0o700); err != nil {
-				t.Fatal(err)
-			}
 			script := strings.Replace(string(source), "@VERSION@", c.builtIn, 1)
-			script = strings.Replace(script, "HOST_ROOT=\n", "HOST_ROOT="+dir+"\n", 1)
+			script = strings.Replace(script, "INSTALLER_LOCK=/run/pantalan-installer.lock", "INSTALLER_LOCK="+filepath.Join(dir, "installer.lock"), 1)
 			script = strings.Replace(script, "LOG_FILE=/var/log/pantalan-install.log", "LOG_FILE="+filepath.Join(dir, "test.log"), 1)
 			flags := []string{"--admin-user", "Alice", "--version=" + selected, "--no-firewall"}
 			args := []string{"-s", "--"}

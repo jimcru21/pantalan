@@ -53,6 +53,7 @@ SSH_STATUS_SOCKET_UNIT=/etc/systemd/system/pantalan-ssh-status.socket
 SSH_STATUS_UNIT=/etc/systemd/system/pantalan-ssh-status@.service
 # What the root helper locks while it changes the Firewall (firewall.LockFile).
 FIREWALL_LOCK=/run/pantalan-firewall.lock
+INSTALLER_LOCK=/run/pantalan-installer.lock
 LOG_FILE=/var/log/pantalan-install.log
 SERVICE_USER=pantalan
 DEFAULT_DASHBOARD_PORT=8443
@@ -420,6 +421,7 @@ on_exit() {
 	fi
 	stop_log
 	[ -z "$TMP_DIR" ] || rm -rf "$TMP_DIR"
+	[ -z "${RESTORE_WORK:-}" ] || rmdir "$RESTORE_WORK" 2>/dev/null || :
 	exit "$oe_code"
 }
 
@@ -950,8 +952,9 @@ refuse_recovery_install() {
 ensure_service_user() {
 	if ! getent passwd "$SERVICE_USER" >/dev/null; then
 		useradd --system --user-group --home-dir "$DATA_DIR" --no-create-home \
-			--shell /usr/sbin/nologin --comment "Pantalan service" "$SERVICE_USER"
+			--shell /usr/sbin/nologin --comment "${1:-Pantalan service}" "$SERVICE_USER"
 	fi
+	[ $# -eq 0 ] || restore_check_account "$1" required
 	# The docker group is effectively root: the unit's hardening is defence
 	# in depth, not a boundary.
 	usermod --append --groups docker "$SERVICE_USER"
@@ -1989,8 +1992,8 @@ turn_on_live_restore() {
 
 # Serialize restore with this installer's ordinary install and removal paths.
 lock_installer() {
-	(umask 077; : >>"$HOST_ROOT/run/pantalan-installer.lock")
-	exec 7<"$HOST_ROOT/run/pantalan-installer.lock"
+	(umask 077; : >>"$INSTALLER_LOCK")
+	exec 7<"$INSTALLER_LOCK"
 	flock -n 7 || die "another Pantalan installer is running; try again"
 }
 
@@ -2006,54 +2009,104 @@ restore_same_file() {
 	fi
 }
 
-restore_check_destination() {
-	! path_present "$FINISHED_FILE" || restore_occupied "$FINISHED_FILE"
-	for rc_path in "$DROPIN_DIR" "$BIN.new" "$UNIT_FILE.new" "$UPGRADE_PATH_UNIT" "$UPGRADE_UNIT" \
-		"$FIREWALL_SOCKET_UNIT" "$FIREWALL_UNIT" "$SSH_PROTECTION_SOCKET_UNIT" "$SSH_PROTECTION_UNIT" \
-		"$SSH_STATUS_SOCKET_UNIT" "$SSH_STATUS_UNIT"; do
-		! path_present "$rc_path" || restore_occupied "$rc_path"
-	done
+restore_private_dir() {
+	[ ! -L "$1" ] && [ -d "$1" ] && [ "$(stat -c '%u:%a' "$1")" = '0:700' ]
+}
+
+restore_check_account() {
+	ra_user=$(getent passwd "$SERVICE_USER") || ra_user=
+	ra_group=$(getent group "$SERVICE_USER") || ra_group=
+	if [ -z "$ra_user" ] && [ -z "$ra_group" ]; then
+		[ "${2:-}" != required ] || die "could not create the restore service account"
+		return 0
+	fi
+	[ $# -ge 1 ] || restore_occupied "the Pantalan service account"
+	IFS=: read -r ra_name _ ra_uid ra_gid ra_comment ra_home ra_shell <<EOF
+$ra_user
+EOF
+	IFS=: read -r ra_group_name _ ra_group_id ra_members <<EOF
+$ra_group
+EOF
+	if [ "$ra_name" != "$SERVICE_USER" ] || [ "$ra_comment" != "$1" ] || [ "$ra_uid" = 0 ] ||
+		[ "$ra_group_name" != "$SERVICE_USER" ] || [ "$ra_gid" != "$ra_group_id" ] || [ -n "$ra_members" ] ||
+		[ "$ra_home" != "$DATA_DIR" ] || [ "$ra_shell" != /usr/sbin/nologin ]; then
+		restore_occupied "the Pantalan service account"
+	fi
+}
+
+restore_probe_service() {
 	rc_fragment=$(systemctl show --property FragmentPath --value pantalan.service) ||
 		die "cannot check for an existing pantalan.service"
 	rc_dropins=$(systemctl show --property DropInPaths --value pantalan.service) ||
 		die "cannot check for existing pantalan.service overrides"
+}
+
+restore_extra_config_entries() {
+	find "$1" -mindepth 1 -maxdepth 1 ! -name pantalan.env -print -quit
+}
+
+restore_check_config_stage() {
+	if [ -L "$1" ] || [ ! -d "$1" ]; then
+		restore_occupied "$1"
+	fi
+	rp_owner=$(stat -c '%u:%a' "$1") || restore_occupied "$1"
+	case "$rp_owner" in
+	0:700 | 0:750) ;;
+	*) restore_occupied "$1" ;;
+	esac
+	rp_extra=$(restore_extra_config_entries "$1") || die "cannot inspect the restore configuration stage"
+	[ -z "$rp_extra" ] || restore_occupied "$1"
+}
+
+restore_check_destination() {
+	! path_present "$HOST_ROOT$FINISHED_FILE" || restore_occupied "$FINISHED_FILE"
+	for rc_path in "$DROPIN_DIR" "$BIN.new" "$UNIT_FILE.new" "$UPGRADE_PATH_UNIT" "$UPGRADE_UNIT" \
+		"$FIREWALL_SOCKET_UNIT" "$FIREWALL_UNIT" "$SSH_PROTECTION_SOCKET_UNIT" "$SSH_PROTECTION_UNIT" \
+		"$SSH_STATUS_SOCKET_UNIT" "$SSH_STATUS_UNIT"; do
+		! path_present "$HOST_ROOT$rc_path" || restore_occupied "$rc_path"
+	done
+	restore_probe_service
 	[ -z "$rc_dropins" ] || restore_occupied "pantalan.service overrides"
-	if ! path_present "$RESTORE_DIR"; then
-		for rc_path in "$DATA_DIR" "$CONFIG_DIR" "$BIN" "$UNIT_FILE"; do
-			! path_present "$rc_path" || restore_occupied "$rc_path"
+	rc_receipt=$HOST_ROOT$RESTORE_DIR
+	if ! path_present "$rc_receipt"; then
+		for rc_path in "$DATA_DIR" "$CONFIG_DIR" "$CONFIG_DIR.restore" "$BIN" "$UNIT_FILE"; do
+			! path_present "$HOST_ROOT$rc_path" || restore_occupied "$rc_path"
 		done
 		if [ -n "$rc_fragment" ] || unit_active pantalan.service || unit_enabled pantalan.service; then
 			restore_occupied "pantalan.service"
 		fi
-		if getent passwd "$SERVICE_USER" >/dev/null || getent group "$SERVICE_USER" >/dev/null; then
-			restore_occupied "the Pantalan service account"
-		fi
+		restore_check_account
 		return 0
 	fi
 
 	# A private receipt is the only evidence that existing paths could
 	# belong to this restore. The files and directory inode must also match.
-	if [ -L "$RESTORE_DIR" ] || [ ! -d "$RESTORE_DIR" ] || [ "$(stat -c '%u:%a' "$RESTORE_DIR")" != '0:700' ] ||
-		[ ! -f "$RESTORE_DIR/receipt" ]; then
+	if ! restore_private_dir "$rc_receipt" || [ ! -f "$rc_receipt/receipt" ]; then
 		restore_occupied "$RESTORE_DIR"
 	fi
+	rc_account=$(cat "$rc_receipt/account") || restore_occupied "$RESTORE_DIR"
+	[ -n "$rc_account" ] || restore_occupied "$RESTORE_DIR"
+	restore_check_account "$rc_account"
 	[ -z "$rc_fragment" ] || [ "$rc_fragment" = "$UNIT_FILE" ] || restore_occupied "pantalan.service"
-	if path_present "$DATA_DIR"; then
-		if [ -L "$DATA_DIR" ] || [ "$(stat -c '%d:%i' "$DATA_DIR")" != "$(cat "$RESTORE_DIR/data-inode")" ]; then
+	rc_data=$HOST_ROOT$DATA_DIR
+	if path_present "$rc_data"; then
+		rc_inode=$(stat -c '%d:%i' "$rc_data") || restore_occupied "$DATA_DIR"
+		if [ -L "$rc_data" ] || [ "$rc_inode" != "$(cat "$rc_receipt/data-inode")" ]; then
 			restore_occupied "$DATA_DIR"
 		fi
 	fi
-	if path_present "$CONFIG_DIR"; then
-		if [ -L "$CONFIG_DIR" ] || [ ! -d "$CONFIG_DIR" ]; then
+	rc_config=$HOST_ROOT$CONFIG_DIR
+	! path_present "$rc_config.restore" || restore_check_config_stage "$rc_config.restore"
+	if path_present "$rc_config"; then
+		if [ -L "$rc_config" ] || [ ! -d "$rc_config" ]; then
 			restore_occupied "$CONFIG_DIR"
 		fi
-		rc_extra=$(find "$CONFIG_DIR" -mindepth 1 -maxdepth 1 ! -name pantalan.env -print -quit) ||
-			die "cannot inspect the existing configuration directory"
+		rc_extra=$(restore_extra_config_entries "$rc_config") || die "cannot inspect the existing configuration directory"
 		[ -z "$rc_extra" ] || restore_occupied "$CONFIG_DIR"
-		restore_same_file "$RESTORE_DIR/pantalan.env" "$ENV_FILE"
+		restore_same_file "$rc_receipt/pantalan.env" "$HOST_ROOT$ENV_FILE"
 	fi
-	! path_present "$BIN" || restore_same_file "$RESTORE_DIR/pantalan" "$BIN"
-	! path_present "$UNIT_FILE" || restore_same_file "$RESTORE_DIR/pantalan.service" "$UNIT_FILE"
+	! path_present "$HOST_ROOT$BIN" || restore_same_file "$rc_receipt/pantalan" "$HOST_ROOT$BIN"
+	! path_present "$HOST_ROOT$UNIT_FILE" || restore_same_file "$rc_receipt/pantalan.service" "$HOST_ROOT$UNIT_FILE"
 }
 
 # The scratch and destination for each rename are on the same filesystem.
@@ -2081,8 +2134,13 @@ restore_publish_file() (
 
 restore_publish_config() (
 	path_present "$CONFIG_DIR" && return 0
-	rp_config=$(mktemp -d "$CONFIG_DIR.restore.XXXXXX")
-	trap 'rm -f "$rp_config/pantalan.env"; rmdir "$rp_config" 2>/dev/null || :' EXIT
+	rp_config=$CONFIG_DIR.restore
+	if path_present "$rp_config"; then
+		restore_check_config_stage "$rp_config"
+		rm -f "$rp_config/pantalan.env"
+	else
+		mkdir -m 0700 "$rp_config"
+	fi
 	install -m 0640 -o root -g "$SERVICE_USER" "$RESTORE_DIR/pantalan.env" "$rp_config/pantalan.env"
 	chown "root:$SERVICE_USER" "$rp_config"
 	chmod 0750 "$rp_config"
@@ -2090,20 +2148,53 @@ restore_publish_config() (
 	restore_publish_dir "$rp_config" "$CONFIG_DIR"
 )
 
+# Only this lock holder may remove the private, reserved work area. A killed
+# restore (including SIGKILL) can leave a partially decrypted scratch tree.
+restore_clean_work() {
+	rw_path=$DATA_DIR.restore-work
+	if path_present "$rw_path"; then
+		restore_private_dir "$rw_path" || restore_occupied "$rw_path"
+		rw_extra=$(find "$rw_path" -mindepth 1 -maxdepth 1 ! -name pantalan-restore-v1 -print -quit) ||
+			die "cannot inspect the restore work directory"
+		[ -z "$rw_extra" ] || restore_occupied "$rw_path"
+		rm -rf "$rw_path/pantalan-restore-v1"
+		rmdir "$rw_path"
+	fi
+}
+
+refuse_ordinary_restore() {
+	if path_present "$DATA_DIR.restore" ||
+		{ path_present "$DATA_DIR.restore-work" && ! path_present "$DATA_DIR/recovery-mode"; }; then
+		die "an Installation Backup restore is incomplete; retry it with the original inputs"
+	fi
+	if [ -z "$OPT_UNINSTALL$OPT_PURGE" ]; then
+		refuse_recovery_install
+	fi
+}
+
 restore_installation() {
 	RESTORE_DIR=$DATA_DIR.restore
 	step "Checking the replacement Node"
 	check_os
 	check_arch
-	check_systemd
-	check_tools
-	restore_check_destination
+ 	check_systemd
+ 	check_tools
+ 	# If power failed after retiring the receipt, remove only the private
+ 	# scratch. The completed installation is still occupied and is refused.
+ 	if ! path_present "$RESTORE_DIR" && path_present "$DATA_DIR/recovery-mode"; then
+ 		restore_clean_work
+ 	fi
+ 	restore_check_destination
 	resolve_version
 	classify_docker
 
 	# Use the selected Release's binary, not another Release's installer:
 	# an older script cannot be trusted to recognize the restore flags.
-	TMP_DIR=$(mktemp -d "${DATA_DIR%/*}/.pantalan-restore.XXXXXX")
+	restore_clean_work
+	RESTORE_WORK=$DATA_DIR.restore-work
+	mkdir -m 0700 "$RESTORE_WORK"
+	TMP_DIR=$RESTORE_WORK/pantalan-restore-v1
+	mkdir -m 0700 "$TMP_DIR"
 	trap on_exit EXIT
 	trap 'exit 130' INT
 	trap 'exit 143' TERM
@@ -2117,6 +2208,9 @@ restore_installation() {
 		die "the selected Release cannot start in Recovery Mode"
 	[ "$ri_protocol" = pantalan-recovery-v1 ] || die "the selected Release does not support this Recovery Mode handoff"
 
+	if ! path_present "$RAILPACK_BIN"; then
+		download_railpack
+	fi
 	restore_check_destination
 	print_unit notify recovery-boot >"$ri_stage/pantalan.service"
 	if path_present "$RESTORE_DIR"; then
@@ -2132,9 +2226,13 @@ restore_installation() {
 			! cmp -s "$NEW_BIN" "$RESTORE_DIR/pantalan"; then
 			die "the staged installation state changed; refusing to start it"
 		fi
+		rm -rf "$ri_stage"
 	else
 		install -m 0755 "$NEW_BIN" "$ri_stage/pantalan"
 		stat -c '%d:%i' "$ri_stage/data" >"$ri_stage/data-inode"
+		ri_nonce=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+		[ "${#ri_nonce}" -eq 32 ] || die "could not identify this restore's service account"
+		printf 'Pantalan restore %s\n' "$ri_nonce" >"$ri_stage/account"
 		sync -f "$ri_stage"
 		restore_publish_dir "$ri_stage" "$RESTORE_DIR"
 	fi
@@ -2142,12 +2240,13 @@ restore_installation() {
 	# Don't log paths to the Recovery Kit or Key.
 	start_log --restore
 	step "Installing packages"
-	if ! path_present "$RAILPACK_BIN"; then
-		download_railpack
+	if [ -n "$NEW_RAILPACK" ]; then
 		restore_publish_file "$NEW_RAILPACK" "$RAILPACK_BIN" 0755
 	fi
 	install_packages
-	ensure_service_user
+	ri_account=$(cat "$RESTORE_DIR/account")
+	restore_check_account "$ri_account"
+	ensure_service_user "$ri_account"
 
 	step "Publishing the restored installation"
 	restore_check_destination
@@ -2167,9 +2266,9 @@ restore_installation() {
 	systemctl enable --quiet --now pantalan.service
 	unit_active pantalan.service || die "the service did not enter Recovery Mode; see systemctl status pantalan.service"
 	sync -f "$UNIT_FILE"
-	printf '%s\n' 'Restored in Recovery Mode.' >"$TMP_DIR/installed"
-	restore_publish_file "$TMP_DIR/installed" "$FINISHED_FILE" 0644
-	rm -rf "$RESTORE_DIR"
+	# Retire the receipt atomically. Before this rename any interruption can
+	# retry; afterwards all installed files and service readiness are durable.
+	restore_publish_dir "$RESTORE_DIR" "$TMP_DIR/complete"
 	say "Pantalan is in Recovery Mode. No workloads or ordinary startup recovery were started."
 }
 
@@ -2184,24 +2283,15 @@ main() {
 		restore_installation
 		return
 	fi
-	if path_present "$DATA_DIR.restore" && ! path_present "$FINISHED_FILE"; then
-		die "an Installation Backup restore is incomplete; retry it with the original inputs"
-	fi
-	if [ -z "$OPT_UNINSTALL$OPT_PURGE" ]; then
-		refuse_recovery_install
-	fi
+	refuse_ordinary_restore
 	if [ -n "$OPT_VERSION" ] && [ "$OPT_VERSION" != "$DEFAULT_VERSION" ]; then
 		resolve_version
 		run_release_installer "$@"
 		return
 	fi
 	lock_installer
-	if path_present "$DATA_DIR.restore" && ! path_present "$FINISHED_FILE"; then
-		die "an Installation Backup restore is incomplete; retry it with the original inputs"
-	fi
-	if [ -z "$OPT_UNINSTALL$OPT_PURGE" ]; then
-		refuse_recovery_install
-	fi
+	refuse_ordinary_restore
+	restore_clean_work
 	start_log "$@"
 	trap on_exit EXIT
 	trap 'exit 130' INT
