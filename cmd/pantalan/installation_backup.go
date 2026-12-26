@@ -1,0 +1,158 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+
+	"github.com/pantalan/pantalan/internal/config"
+	"github.com/pantalan/pantalan/internal/installationbackup"
+	"github.com/pantalan/pantalan/internal/store/sqlite"
+)
+
+func installationBackupCmd(ctx context.Context, inv invocation) int {
+	args := inv.args
+	state := installationbackup.State{Snapshot: sqlite.CaptureInstallation, Check: sqlite.CheckInstallation}
+	out := json.NewEncoder(inv.stdio.Out)
+	out.SetIndent("", "  ")
+	var err error
+	switch {
+	case len(args) == 2 && args[0] == "create" && !strings.HasPrefix(args[1], "--"), len(args) == 3 && args[0] == "create" && args[1] == "--from-env":
+		dataDir := config.DataDir(inv.getenv)
+		if err := becomeDataDirOwner(dataDir); err != nil {
+			fmt.Fprintln(inv.stdio.Err, "installation-backup:", err)
+			return 1
+		}
+		capture := installationbackup.Capture{
+			DataDir: dataDir, Release: buildInfo().Version, State: state,
+			Settings: func() (map[string]string, error) {
+				if len(args) == 3 {
+					return config.InstallationSettings(inv.getenv), nil
+				}
+				// An Upgrade might have replaced our executable while we
+				// waited for the lock. Do not label its state with our Release.
+				running, runningErr := os.Stat("/proc/self/exe")
+				installed, installedErr := os.Stat("/usr/local/bin/pantalan")
+				if runningErr != nil || installedErr != nil || !os.SameFile(running, installed) {
+					return nil, errors.New("run the installed /usr/local/bin/pantalan to capture installed settings, or use --from-env for a custom service")
+				}
+				return config.InstalledSettings(envFile, dataDir)
+			},
+		}
+		var metadata installationbackup.Metadata
+		metadata, err = capture.Create(ctx, args[len(args)-1], inv.world.now())
+		if err == nil {
+			err = out.Encode(metadata)
+		}
+	case (len(args) == 3 || len(args) == 4) && args[0] == "verify":
+		var result installationbackup.Verified
+		result, err = verifyInstallationBackup(ctx, inv, state)
+		if err == nil {
+			err = out.Encode(result)
+		}
+	default:
+		fmt.Fprintln(inv.stdio.Err, `Usage: pantalan installation-backup create [--from-env] <destination>
+       pantalan installation-backup verify <artifact> <recovery-kit> [recovery-key-file]`)
+		return 2
+	}
+	if err != nil {
+		fmt.Fprintln(inv.stdio.Err, "installation-backup:", err)
+		return 1
+	}
+	return 0
+}
+
+func verifyInstallationBackup(ctx context.Context, inv invocation, state installationbackup.State) (installationbackup.Verified, error) {
+	artifact, err := os.Open(inv.args[1])
+	if err != nil {
+		return installationbackup.Verified{}, err
+	}
+	defer artifact.Close()
+	kit, err := readRecoveryInput(inv.args[2], "Recovery Kit")
+	if err != nil {
+		return installationbackup.Verified{}, err
+	}
+	trust, err := parseRecoveryKit(kit)
+	if err != nil {
+		return installationbackup.Verified{}, err
+	}
+	if len(inv.args) == 4 {
+		key, err := readRecoveryInput(inv.args[3], "Recovery Key")
+		if err != nil {
+			return installationbackup.Verified{}, err
+		}
+		trust.RecoveryKey, err = readAgeKey(key)
+		if err != nil {
+			return installationbackup.Verified{}, err
+		}
+	}
+	return state.Verify(ctx, artifact, trust, buildInfo().Version, inv.world.now())
+}
+
+func readRecoveryInput(path, name string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", fmt.Errorf("cannot open %s file", name)
+	}
+	defer f.Close()
+	const limit = 64 << 10
+	data, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil || len(data) > limit {
+		return "", fmt.Errorf("cannot read %s file or it exceeds the supported size", name)
+	}
+	return string(data), nil
+}
+
+func parseRecoveryKit(body string) (installationbackup.Trust, error) {
+	var trust installationbackup.Trust
+	if strings.HasPrefix(strings.TrimSpace(body), "{") {
+		// The key-management CLI emits JSON for an external recipient.
+		var kit struct {
+			InstallationID     string `json:"installation_id"`
+			SigningFingerprint string `json:"signing_fingerprint"`
+			RecoveryKey        string `json:"recovery_key"`
+		}
+		if err := json.Unmarshal([]byte(body), &kit); err != nil {
+			return trust, errors.New("invalid Recovery Kit JSON")
+		}
+		trust = installationbackup.Trust{InstallationID: kit.InstallationID, SigningFingerprint: kit.SigningFingerprint, RecoveryKey: kit.RecoveryKey}
+	} else {
+		// The Dashboard downloads an age-compatible key with trusted metadata in comments.
+		for line := range strings.SplitSeq(body, "\n") {
+			if id, ok := strings.CutPrefix(line, "# Installation ID: "); ok {
+				trust.InstallationID = strings.TrimSpace(id)
+			}
+			if fingerprint, ok := strings.CutPrefix(line, "# Trusted signing fingerprint: "); ok {
+				trust.SigningFingerprint = strings.TrimSpace(fingerprint)
+			}
+		}
+		key, err := readAgeKey(body)
+		if err != nil {
+			return trust, err
+		}
+		trust.RecoveryKey = key
+	}
+	if trust.InstallationID == "" || trust.SigningFingerprint == "" {
+		return trust, errors.New("Recovery Kit must provide the independent installation ID and trusted signing fingerprint")
+	}
+	return trust, nil
+}
+
+func readAgeKey(body string) (string, error) {
+	key := ""
+	for line := range strings.SplitSeq(body, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		if key != "" {
+			return "", errors.New("Recovery Key file must contain one age private key")
+		}
+		key = line
+	}
+	return key, nil
+}

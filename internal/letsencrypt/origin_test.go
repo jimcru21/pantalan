@@ -1,12 +1,14 @@
 package letsencrypt_test
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
+	"errors"
 	"math/big"
 	"os"
 	"path/filepath"
@@ -14,6 +16,7 @@ import (
 	"time"
 
 	"github.com/pantalan/pantalan/internal/domain"
+	"github.com/pantalan/pantalan/internal/installationstate"
 	"github.com/pantalan/pantalan/internal/letsencrypt"
 )
 
@@ -69,7 +72,7 @@ func TestAnOriginCACertificateIsSignedForAKeyThatStaysInItsOwnDirectoryAndIsServ
 	if held, ok, _ := a.Held(t.Context(), "shop.example.com", originCA); !ok || !held.Equal(expires) {
 		t.Errorf("held = %v, %t, want %v", held, ok, expires)
 	}
-	if _, err := os.Stat(filepath.Join(dir, "cloudflare-origin-ca", "shop.example.com")); err != nil {
+	if _, err := os.Stat(filepath.Join(dir, "certs", "cloudflare-origin-ca", "shop.example.com")); err != nil {
 		t.Errorf("no file in the authority's own directory: %v", err)
 	}
 	cert, err := a.GetCertificate(&tls.ClientHelloInfo{ServerName: "shop.example.com"})
@@ -107,6 +110,35 @@ func TestACertificateSignedForAnotherKeyIsRefused(t *testing.T) {
 	}
 	if _, ok, _ := a.Held(t.Context(), "shop.example.com", originCA); ok {
 		t.Error("a refused Certificate is held")
+	}
+}
+
+func TestOriginCertificateCannotBeDiscardedDuringInstallationCapture(t *testing.T) {
+	const host = "shop.example.com"
+	dir := t.TempDir()
+	a := letsencrypt.New(dir, servesOriginCA{})
+	csr, err := a.Request(t.Context(), host, originCA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Install(t.Context(), host, originCA, sign(t, csr, 1, time.Now().AddDate(15, 0, 0))); err != nil {
+		t.Fatal(err)
+	}
+
+	release, err := installationstate.Lock(t.Context(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+
+	_, err = a.Discard(ctx, host, originCA)
+	release()
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("discard during capture = %v; want deadline exceeded", err)
+	}
+	if _, held, err := a.Held(t.Context(), host, originCA); err != nil || !held {
+		t.Fatalf("certificate after refused discard = held %v, error %v", held, err)
 	}
 }
 

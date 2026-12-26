@@ -162,10 +162,10 @@ func TestANodeAgentRefusesAServerThatIsntPantalan(t *testing.T) {
 	// A server with a certificate of its own, as any other would have:
 	// httptest's own is the seam's.
 	dir := t.TempDir()
-	if _, err := dashtls.Generate(dir, time.Now()); err != nil {
+	if _, err := dashtls.Generate(t.Context(), dir, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	cert, err := tls.LoadX509KeyPair(filepath.Join(dir, "cert.pem"), filepath.Join(dir, "key.pem"))
+	cert, err := tls.LoadX509KeyPair(filepath.Join(dir, "tls", "cert.pem"), filepath.Join(dir, "tls", "key.pem"))
 	if err != nil {
 		t.Fatal(err)
 	}

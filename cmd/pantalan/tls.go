@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"path/filepath"
 	"time"
 
 	"github.com/pantalan/pantalan/internal/config"
@@ -14,16 +13,11 @@ import (
 	"github.com/pantalan/pantalan/internal/service"
 )
 
-// tlsDir is where the Dashboard's certificate lives under the data dir.
-func tlsDir(dataDir string) string {
-	return filepath.Join(dataDir, "tls")
-}
-
 // renewCertificate replaces the Dashboard certificate in service when it
 // nears expiry. A failure keeps the current one serving, so a full disk
 // doesn't take the Dashboard down with it, and is logged and notified.
 func renewCertificate(ctx context.Context, log *slog.Logger, certs *dashtls.Manager, notifications *service.NotificationService) {
-	renewed, err := certs.RenewIfExpiring(time.Now())
+	renewed, err := certs.RenewIfExpiring(ctx, time.Now())
 	if err != nil {
 		log.Error("tls certificate renewal failed", "err", err, "expires", certs.Current().Leaf().NotAfter)
 		subject := domain.NotificationSubject{ID: "dashboard-certificate", Name: "Dashboard certificate"}
@@ -39,14 +33,14 @@ func renewCertificate(ctx context.Context, log *slog.Logger, certs *dashtls.Mana
 }
 
 // tlsCmd is `pantalan tls fingerprint|regenerate`.
-func tlsCmd(_ context.Context, inv invocation) int {
+func tlsCmd(ctx context.Context, inv invocation) int {
 	if len(inv.args) != 1 {
 		return tlsUsage(inv)
 	}
-	dir := tlsDir(config.DataDir(inv.getenv))
+	dataDir := config.DataDir(inv.getenv)
 	switch inv.args[0] {
 	case "fingerprint":
-		c, err := dashtls.Load(dir)
+		c, err := dashtls.Load(ctx, dataDir)
 		if errors.Is(err, dashtls.ErrNoCertificate) {
 			fmt.Fprintln(inv.stdio.Err, "pantalan: no TLS certificate yet; the service creates one when it starts")
 			return 1
@@ -58,7 +52,7 @@ func tlsCmd(_ context.Context, inv invocation) int {
 		fmt.Fprintln(inv.stdio.Out, c.Fingerprint())
 		return 0
 	case "regenerate":
-		c, err := dashtls.Generate(dir, time.Now())
+		c, err := dashtls.Generate(ctx, dataDir, time.Now())
 		if err != nil {
 			fmt.Fprintln(inv.stdio.Err, "pantalan:", err)
 			return 1

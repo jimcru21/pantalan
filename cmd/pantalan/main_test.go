@@ -12,6 +12,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/pantalan/pantalan/internal/installationstate"
 )
 
 // cli is one in-process invocation of the pantalan entrypoint.
@@ -224,6 +226,71 @@ func TestServeLogsVersionRevisionAndGoVersionAtStartup(t *testing.T) {
 	want := regexp.MustCompile(`msg=starting version=\(devel\) revision="" go=go1\.\d+`)
 	if !want.MatchString(s.stdout.String()) {
 		t.Errorf("startup log does not match %s; output:\n%s", want, s.stdout)
+	}
+}
+
+func TestServeFailsClosedBeforeOpeningDatabaseInRecoveryMode(t *testing.T) {
+	for _, marker := range []string{"pending", "unknown", "broken symlink", "directory"} {
+		t.Run(marker, func(t *testing.T) {
+			env := serveEnv(t)
+			dir := dataDir(t, env)
+			path := filepath.Join(dir, "recovery-mode")
+			var err error
+			switch marker {
+			case "pending":
+				release, lockErr := installationstate.Lock(t.Context(), dir)
+				if lockErr != nil {
+					t.Fatal(lockErr)
+				}
+				err = installationstate.StageRecovery(dir)
+				release()
+			case "unknown":
+				err = os.WriteFile(path, []byte("pantalan-recovery-v99\n"), 0o600)
+			case "broken symlink":
+				err = os.Symlink(filepath.Join(dir, "missing"), path)
+			case "directory":
+				err = os.Mkdir(path, 0o700)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+			defer cancel()
+			for range 2 {
+				got := runCLI(t, ctx, env, "serve")
+				if got.code != 1 || !strings.Contains(got.stdout+got.stderr, "Recovery Mode") {
+					t.Fatalf("serve = %d, stdout %q, stderr %q; want Recovery Mode refusal", got.code, got.stdout, got.stderr)
+				}
+			}
+			entries, err := os.ReadDir(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(entries) != 1 || entries[0].Name() != "recovery-mode" {
+				t.Fatalf("data directory changed during refused startup: %v", entries)
+			}
+		})
+	}
+}
+
+func TestServeDoesNotOpenDatabaseDuringInstallationCapture(t *testing.T) {
+	env := serveEnv(t)
+	dir := dataDir(t, env)
+	release, err := installationstate.Lock(t.Context(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	got := runCLI(t, ctx, env, "serve")
+	if got.code != 1 || !strings.Contains(got.stdout+got.stderr, "context deadline exceeded") {
+		t.Fatalf("serve = %d, stdout %q, stderr %q; want lock wait to time out", got.code, got.stdout, got.stderr)
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+		t.Fatalf("data directory changed during capture: entries %v, error %v", entries, err)
 	}
 }
 

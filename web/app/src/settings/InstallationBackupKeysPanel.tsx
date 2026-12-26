@@ -205,7 +205,7 @@ export function InstallationBackupKeysPanel() {
             </h2>
             <p id={descriptionId} className="m-0 text-meta">
               Only future Installation Backups will use the new key. Keep your old keys for older
-              copies. Take a fresh Installation Backup once capture is available.
+              copies. Take a fresh Installation Backup from the CLI.
             </p>
             <div className="flex flex-wrap justify-end gap-2">
               <Button variant="secondary" ref={cancel} onClick={close}>

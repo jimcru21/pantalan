@@ -106,9 +106,9 @@ func (s *InstallationBackupKeyService) storageInstructions(ctx context.Context) 
 
 const recoveryInstructions = `Keep this kit and the matching Recovery Key offline, separate from Pantalan and the backup destination. If you supplied a public recipient, keep the corresponding private key you already hold; Pantalan does not have it. Store destination access separately. Confirm safekeeping before scheduling Installation Backups.
 
-To recover, retrieve the encrypted copy and the kit for its recipient fingerprint. Use a clean supported Node running the same or a newer compatible Pantalan Release. Use that Release's CLI recovery procedure to verify the copy against this kit's installation ID and signing fingerprint and decrypt with the matching Recovery Key before restoring. Never restore over a running installation. Fence the original Node before activating the replacement. This Release does not provide artifact capture or restore through this setup flow.
+To recover, retrieve the encrypted copy and the kit for its recipient fingerprint. Use the same or a newer compatible Pantalan Release to run installation-backup verify with the artifact and this kit. Verify offline before restoring; verification is not a recovery drill. Never restore over a running installation. Fence the original Node before activating the replacement.
 
-After replacing a key, take a fresh Installation Backup once that feature is available. Older copies still require their old Recovery Keys. If both the installation and the matching Recovery Key are lost, the backup cannot be recovered. Pantalan cannot recover your key.`
+After replacing a key, run installation-backup create to take a fresh Installation Backup. Older copies still require their old Recovery Keys. If both the installation and the matching Recovery Key are lost, the backup cannot be recovered. Pantalan cannot recover your key.`
 
 func backupKeyStatus(keys domain.InstallationBackupKeyRecord) domain.InstallationBackupKeys {
 	public := ed25519.NewKeyFromSeed(keys.SigningSeed).Public().(ed25519.PublicKey)

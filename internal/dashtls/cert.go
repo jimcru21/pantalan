@@ -4,6 +4,7 @@
 package dashtls
 
 import (
+	"context"
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -23,6 +24,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/pantalan/pantalan/internal/installationstate"
 )
 
 const (
@@ -73,9 +76,22 @@ func KeyPin(cert *x509.Certificate) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// Load reads the certificate and key from dir. It returns an error
-// wrapping ErrNoCertificate when either file is missing.
-func Load(dir string) (*Cert, error) {
+// Load reads the Dashboard certificate and key from dataDir/tls. It returns
+// an error wrapping ErrNoCertificate when either file is missing.
+func Load(ctx context.Context, dataDir string) (*Cert, error) {
+	dir := filepath.Join(dataDir, "tls")
+	release, err := installationstate.Lock(ctx, dataDir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("%w in %s", ErrNoCertificate, dir)
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	return load(dir)
+}
+
+func load(dir string) (*Cert, error) {
 	certPEM, err := os.ReadFile(filepath.Join(dir, certFile))
 	if err == nil {
 		var keyPEM []byte
@@ -95,10 +111,25 @@ func Load(dir string) (*Cert, error) {
 }
 
 // Generate creates a new self-signed certificate valid from now, writes it
-// to dir (replacing any there) and returns it. It covers loopback, every
-// global IP on the Node's interfaces and the Node's hostname. Its key is
-// new, so a Node agent no longer trusts it.
-func Generate(dir string, now time.Time) (*Cert, error) {
+// to dataDir/tls (replacing any there) and returns it. It covers loopback,
+// every global IP on the Node's interfaces and the Node's hostname. Its
+// key is new, so a Node agent no longer trusts it.
+func Generate(ctx context.Context, dataDir string, now time.Time) (*Cert, error) {
+	if err := os.MkdirAll(dataDir, 0o750); err != nil {
+		return nil, err
+	}
+	release, err := installationstate.Lock(ctx, dataDir)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	if err := installationstate.CheckNormalStartup(dataDir); err != nil {
+		return nil, err
+	}
+	return generateNew(filepath.Join(dataDir, "tls"), now)
+}
+
+func generateNew(dir string, now time.Time) (*Cert, error) {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		return nil, err

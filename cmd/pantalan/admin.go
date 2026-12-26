@@ -91,7 +91,7 @@ func withAdmins(ctx context.Context, inv invocation, f func(*service.AdminServic
 	if err := becomeDataDirOwner(dataDir); err != nil {
 		return fail(inv, err)
 	}
-	store, err := sqlite.Open(ctx, dataDir)
+	store, err := openNormalStore(ctx, dataDir)
 	if err != nil {
 		return fail(inv, err)
 	}

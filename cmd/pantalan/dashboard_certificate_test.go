@@ -14,12 +14,13 @@ import (
 )
 
 func TestAFailedRenewalOfTheDashboardCertificateNotifies(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "tls")
+	dataDir := t.TempDir()
+	dir := filepath.Join(dataDir, "tls")
 	// 825-day certificate made 800 days ago: 25 days left.
-	if _, err := dashtls.Generate(dir, time.Now().Add(-800*24*time.Hour)); err != nil {
+	if _, err := dashtls.Generate(t.Context(), dataDir, time.Now().Add(-800*24*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	certs, _, err := dashtls.Open(dir, time.Now())
+	certs, _, err := dashtls.Open(t.Context(), dataDir, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}

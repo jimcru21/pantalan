@@ -118,6 +118,7 @@ var commands = map[string]command{
 	"serve":                    {opensDataDir: true, run: serveCmd},
 	"tls":                      {opensDataDir: true, run: tlsCmd},
 	"installation-backup-keys": {opensDataDir: true, run: installationBackupKeysCmd},
+	"installation-backup":      {run: installationBackupCmd},
 	// Stays root: it runs the installer (ADR 0013).
 	"upgrade": {run: upgradeCmd},
 	"version": {run: versionCmd},
@@ -164,6 +165,7 @@ Commands:
   serve     run the Pantalan service (what the systemd unit runs)
   tls       show or replace the Dashboard's TLS certificate
   installation-backup-keys  manage the public recipient for Installation Backups
+  installation-backup       create or verify an encrypted Installation Backup
   upgrade   run the requested Upgrade (what pantalan-upgrade.service runs)
   version   print the version
 `

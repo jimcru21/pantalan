@@ -1,0 +1,142 @@
+package config
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+// Only portable Pantalan settings belong in an Installation Backup. Host
+// security, arbitrary systemd variables, and local paths do not travel.
+var installationSettings = []string{
+	"PANTALAN_ADMIN_TOKEN", "PANTALAN_WEBHOOK_SECRET", "PANTALAN_WORKERS", "PANTALAN_PUBLIC_IP",
+	"PANTALAN_DASHBOARD_ADDR", "PANTALAN_ADMIN_TOOLS_ADDR", "PANTALAN_PROXY_ADDR", "PANTALAN_PROXY_TLS_ADDR",
+}
+
+func InstallationSettings(getenv func(string) string) map[string]string {
+	settings := make(map[string]string, len(installationSettings))
+	for _, key := range installationSettings {
+		if value := getenv(key); value != "" {
+			settings[key] = value
+		}
+	}
+	return settings
+}
+
+func CheckInstallationSettings(settings map[string]string) error {
+	if settings["PANTALAN_ADMIN_TOKEN"] == "" {
+		return errors.New("Installation Backup is missing PANTALAN_ADMIN_TOKEN")
+	}
+	for _, v := range settings {
+		if strings.ContainsRune(v, 0) {
+			return errors.New("Installation Backup contains an invalid configuration value")
+		}
+	}
+	getenv := func(key string) string { return settings[key] }
+	if len(InstallationSettings(getenv)) != len(settings) {
+		return errors.New("Installation Backup contains unsupported or empty configuration fields")
+	}
+	cfg, err := Load(getenv)
+	if err != nil {
+		// Load's errors may contain the original (operator-supplied) value.
+		return errors.New("invalid Installation Backup configuration; check PANTALAN_WORKERS and PANTALAN_PUBLIC_IP")
+	}
+	for _, item := range []struct{ field, address string }{
+		{"PANTALAN_DASHBOARD_ADDR", cfg.DashboardAddr},
+		{"PANTALAN_ADMIN_TOOLS_ADDR", cfg.AdminToolsAddr},
+		{"PANTALAN_PROXY_ADDR", cfg.ProxyAddr},
+		{"PANTALAN_PROXY_TLS_ADDR", cfg.ProxyTLSAddr},
+	} {
+		if _, port, err := net.SplitHostPort(item.address); err != nil || port == "" {
+			return fmt.Errorf("invalid Installation Backup listener address: %s", item.field)
+		}
+	}
+	return nil
+}
+
+// InstalledSettings reads the installer's systemd EnvironmentFile without
+// executing shell or expanding variables. It is called under the capture lock.
+func InstalledSettings(filename, dataDir string) (map[string]string, error) {
+	f, err := os.Open(filename)
+	if err != nil {
+		return nil, fmt.Errorf("read installed configuration (or use --from-env for a custom service): %w", err)
+	}
+	defer f.Close()
+	const limit = 64 << 10
+	data, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil || len(data) > limit {
+		return nil, errors.New("cannot read installed configuration or it exceeds the supported size")
+	}
+	values, err := environmentFile(string(data))
+	if err != nil {
+		return nil, err
+	}
+	getenv := func(key string) string { return values[key] }
+	if filepath.Clean(DataDir(getenv)) != filepath.Clean(dataDir) {
+		return nil, errors.New("PANTALAN_DATA_DIR must match the installed configuration before taking an Installation Backup")
+	}
+	return InstallationSettings(getenv), nil
+}
+
+// environmentFile implements systemd's EnvironmentFile quoting: only a quote
+// before any value content starts quoting; an unquoted backslash escapes the
+// next character, and a backslash-newline continues an unquoted/double-quoted
+// value. No expansions (including $, backticks, or shell expressions) occur.
+func environmentFile(input string) (map[string]string, error) {
+	values := make(map[string]string)
+	for input != "" {
+		line, rest, _ := strings.Cut(input, "\n")
+		trimmed := strings.TrimSpace(line)
+		key, _, assignment := strings.Cut(line, "=")
+		if !assignment || trimmed == "" || trimmed[0] == '#' || trimmed[0] == ';' {
+			input = rest
+			continue
+		}
+		key = strings.TrimSpace(key)
+		input = strings.TrimLeft(input[strings.IndexByte(line, '=')+1:], " \t\r")
+		var quote byte
+		if len(input) > 0 && (input[0] == '\'' || input[0] == '"') {
+			quote, input = input[0], input[1:]
+		}
+		var value strings.Builder
+		keep := 0
+		i := 0
+		for ; i < len(input); i++ {
+			ch := input[i]
+			switch {
+			case ch == '\n' && quote == 0:
+				goto endValue
+			case quote != 0 && ch == quote:
+				quote = 0
+			case ch == '\\' && quote != '\'' && i+1 < len(input):
+				next := input[i+1]
+				if next == '\n' {
+					i++
+					continue
+				}
+				if quote == 0 || strings.ContainsRune("\"\\`$", rune(next)) {
+					ch = next
+					i++
+				}
+				value.WriteByte(ch)
+				keep = value.Len()
+			default:
+				value.WriteByte(ch)
+				if quote != 0 || !strings.ContainsRune(" \t\r", rune(ch)) {
+					keep = value.Len()
+				}
+			}
+		}
+	endValue:
+		if quote != 0 {
+			return nil, errors.New("installed configuration contains an unterminated quoted value")
+		}
+		values[key] = value.String()[:keep]
+		input = input[min(i+1, len(input)):]
+	}
+	return values, nil
+}
