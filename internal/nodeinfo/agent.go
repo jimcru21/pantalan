@@ -23,6 +23,8 @@ type AgentReader struct {
 	// none.
 	PublicIP interface{ IP() string }
 	Now      func() time.Time
+	// RestoreSpace reads current free space inside Docker's volume filesystem.
+	RestoreSpace func(dockerRoot string) (service.VolumeRestoreSpace, error)
 
 	mu      sync.Mutex
 	readAt  time.Time // zero before the first read
@@ -40,6 +42,11 @@ func (a *AgentReader) Read(ctx context.Context) service.NodeAgentReading {
 	summary, err := a.Summary(ctx)
 	if err == nil {
 		out.DockerVersion = summary.Info.ServerVersion
+		if a.RestoreSpace != nil {
+			if space, err := a.RestoreSpace(summary.Info.DockerRootDir); err == nil {
+				out.RestoreSpace = &space
+			}
+		}
 	}
 	host := a.Host.Snapshot()
 	out.Node = StatusReading(host, summary, err)

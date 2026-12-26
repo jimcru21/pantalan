@@ -108,7 +108,11 @@ func (r *Runtime) Start(ctx context.Context, spec service.ContainerSpec) (servic
 		args = append(args, "--shm-size", strconv.FormatInt(spec.ShmSize, 10))
 	}
 	for _, m := range spec.Mounts {
-		args = append(args, "--mount", "type=volume,source="+m.Volume+",target="+m.Path)
+		mount := "type=volume,source=" + m.Volume + ",target=" + m.Path
+		if m.NoCopy {
+			mount += ",volume-nocopy"
+		}
+		args = append(args, "--mount", mount)
 	}
 	for _, k := range slices.Sorted(maps.Keys(spec.Labels)) {
 		args = append(args, "--label", k+"="+spec.Labels[k])
@@ -315,8 +319,12 @@ func (r *Runtime) Stop(ctx context.Context, containerID string) error {
 	return err
 }
 
-// Resume starts the stopped container again with docker start.
+// Resume restores the normal restart policy (which Volume Restore may have
+// disabled) and starts the stopped container again.
 func (r *Runtime) Resume(ctx context.Context, containerID string) error {
+	if _, err := execx.Output(r.command(ctx, "update", "--restart=unless-stopped", containerID)); err != nil {
+		return err
+	}
 	_, err := execx.Output(r.command(ctx, "start", containerID))
 	return err
 }

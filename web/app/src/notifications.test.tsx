@@ -295,6 +295,28 @@ describe("the Notifications panel", () => {
         kind: "upgrade_failed",
         subject: { id: "upgrade", name: "Upgrades", project_id: "", project_name: "" },
       }),
+      aNotification({
+        id: "volume-backup-failed",
+        kind: "volume_backup_failed",
+        subject: {
+          id: "app-1",
+          app_id: "app-1",
+          name: "storefront",
+          project_id: "",
+          project_name: "",
+        },
+      }),
+      aNotification({
+        id: "volume-backup-stale",
+        kind: "volume_backup_stale",
+        subject: {
+          id: "app-1",
+          app_id: "app-1",
+          name: "storefront",
+          project_id: "",
+          project_name: "",
+        },
+      }),
     ]);
 
     const cards = within(
@@ -323,6 +345,8 @@ describe("the Notifications panel", () => {
       ["Node status worse", "Open Overview", "/"],
       ["Node status worse", "Open build-1", "/nodes/b1"],
       ["Automatic Upgrade failed", "Open Upgrades", "/settings#upgrades"],
+      ["Scheduled Volume Backup failed", "Open storefront", "/apps/app-1/backups"],
+      ["Volume Backup is stale", "Open storefront", "/apps/app-1/backups"],
     ]);
   });
 

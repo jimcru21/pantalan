@@ -12,6 +12,8 @@ import {
   NotificationNodeStatusWorse,
   NotificationOutOfMemory,
   NotificationUpgradeFailed,
+  NotificationVolumeBackupFailed,
+  NotificationVolumeBackupStale,
   type Notification,
   type NotificationKind,
   type NotificationSubject,
@@ -25,6 +27,10 @@ type Kind = {
 };
 
 const app = (s: NotificationSubject) => ({ to: `/apps/${encodeURIComponent(s.id)}`, name: s.name });
+const appBackups = (s: NotificationSubject) => ({
+  to: `/apps/${encodeURIComponent(s.id)}/backups`,
+  name: s.name,
+});
 const database = (s: NotificationSubject) => ({
   to: `/databases/${encodeURIComponent(s.id)}`,
   name: s.name,
@@ -35,6 +41,8 @@ const overview = () => ({ to: "/", name: "Overview" });
 const kinds: Record<NotificationKind, Kind> = {
   [NotificationDeploymentFailed]: { title: "Deployment failed", page: app },
   [NotificationBackupFailed]: { title: "Backup failed", page: database },
+  [NotificationVolumeBackupFailed]: { title: "Scheduled Volume Backup failed", page: appBackups },
+  [NotificationVolumeBackupStale]: { title: "Volume Backup is stale", page: appBackups },
   [NotificationInstallationBackupFailed]: {
     title: "Scheduled Installation Backup failed",
     page: () => ({ to: "/settings#installation-backups", name: "Installation Backups" }),

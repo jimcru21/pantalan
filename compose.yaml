@@ -84,6 +84,7 @@ services:
     volumes:
       - .:/src
       - docker-socket:/var/run/dind
+      - docker-data:/var/lib/docker:ro
       - data:/data
       - build-output:/src/tmp
       - go-mod:/go/pkg/mod

@@ -1,0 +1,6 @@
+ALTER TABLE volumes ADD COLUMN restored INTEGER NOT NULL DEFAULT 0 CHECK (restored IN (0, 1));
+
+CREATE TABLE volume_set (
+    app_id TEXT PRIMARY KEY NOT NULL REFERENCES apps(id) ON DELETE CASCADE,
+    status TEXT NOT NULL
+);

@@ -8,6 +8,7 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/pantalan/pantalan/internal/domain"
@@ -42,6 +43,7 @@ type Deps struct {
 	Databases              *service.DatabaseService
 	InstallationBackupKeys *service.InstallationBackupKeyService
 	InstallationBackups    *service.InstallationBackupService
+	VolumeRestore          *service.VolumeRestorePreparer
 	Deployer               *service.Deployer
 	// AppNodes reach the App Nodes' Docker, for their containers' stats,
 	// and give each one's Public IP, for its Apps' A records.
@@ -90,9 +92,11 @@ type Deps struct {
 }
 
 type handler struct {
-	deps          Deps
-	diskUsage     sharedDiskUsage
-	dockerSummary sharedDockerSummary
+	deps            Deps
+	diskUsage       sharedDiskUsage
+	dockerSummary   sharedDockerSummary
+	restoreMu       sync.Mutex
+	restorePreviews map[string]*restorePreparation
 }
 
 func NewHandler(deps Deps) http.Handler {
@@ -102,7 +106,7 @@ func NewHandler(deps Deps) http.Handler {
 	if deps.After == nil {
 		deps.After = time.After
 	}
-	h := &handler{deps: deps, diskUsage: sharedDiskUsage{now: deps.Now}}
+	h := &handler{deps: deps, diskUsage: sharedDiskUsage{now: deps.Now}, restorePreviews: make(map[string]*restorePreparation)}
 
 	api := http.NewServeMux()
 	api.HandleFunc("GET /api/v1/recovery", h.recoveryChecklist)
@@ -177,6 +181,21 @@ func NewHandler(deps Deps) http.Handler {
 	api.HandleFunc("POST /api/v1/apps/{id}/volumes", h.addVolume)
 	api.HandleFunc("PATCH /api/v1/apps/{id}/volumes/{volumeID}", h.updateVolume)
 	api.HandleFunc("DELETE /api/v1/apps/{id}/volumes/{volumeID}", h.removeVolume)
+	api.HandleFunc("GET /api/v1/apps/{id}/volume-backup-schedule", h.getVolumeBackupSchedule)
+	api.HandleFunc("PUT /api/v1/apps/{id}/volume-backup-schedule", h.setVolumeBackupSchedule)
+	api.HandleFunc("GET /api/v1/apps/{id}/volume-backups", h.listVolumeBackups)
+	api.HandleFunc("POST /api/v1/apps/{id}/volume-backups", h.startVolumeBackup)
+	api.HandleFunc("GET /api/v1/apps/{id}/volume-backups/{backupID}", h.getVolumeBackup)
+	api.HandleFunc("POST /api/v1/apps/{id}/volume-backups/{backupID}/retry", h.retryVolumeBackup)
+	api.HandleFunc("POST /api/v1/apps/{id}/volume-backups/{backupID}/discard", h.discardVolumeBackup)
+	api.HandleFunc("DELETE /api/v1/apps/{id}/volume-backups/{backupID}", h.removeVolumeBackup)
+	api.HandleFunc("GET /api/v1/apps/{id}/volume-restore", h.getVolumeRestore)
+	api.HandleFunc("POST /api/v1/apps/{id}/volume-restore/preview", h.prepareVolumeRestore)
+	api.HandleFunc("POST /api/v1/apps/{id}/volume-restore/preview/cancel", h.cancelVolumeRestore)
+	api.HandleFunc("POST /api/v1/apps/{id}/volume-restore", h.applyVolumeRestore)
+	for _, action := range []string{"rollback", "discard", "reconcile", "abandon"} {
+		api.HandleFunc("POST /api/v1/apps/{id}/volume-restore/{setID}/"+action, h.changeVolumeSet(action))
+	}
 	api.HandleFunc("GET /api/v1/apps/{id}/deployments", h.listDeployments)
 	api.HandleFunc("POST /api/v1/apps/{id}/deployments", h.deploy)
 	api.HandleFunc("GET /api/v1/apps/{id}/deployments/{deploymentID}", h.getDeployment)

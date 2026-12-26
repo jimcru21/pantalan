@@ -131,6 +131,8 @@ func serve(ctx context.Context, log *slog.Logger, cfg config.Config, store *sqli
 	defer backupTicks.Stop()
 	installationBackupTicks := time.NewTicker(time.Minute)
 	defer installationBackupTicks.Stop()
+	volumeBackupTicks := time.NewTicker(time.Minute)
+	defer volumeBackupTicks.Stop()
 	defer idleTicks.Stop()
 	defer nodeTicks.Stop()
 	// The Node refresh of added Nodes may wait for builds, so it has a
@@ -178,6 +180,7 @@ func serve(ctx context.Context, log *slog.Logger, cfg config.Config, store *sqli
 		return pantalan.AppNodeDocker{
 			Runtime: rt, Containers: api, Usage: nodeinfo.UsageReader{Docker: api}, Events: nodeinfo.NewEventStream(api, log),
 			RecoveryInventory: rt.RecoveryInventory,
+			RestoreContainer:  rt.VolumeRestoreContainer,
 			PrivateRelays: func(ctx context.Context, project string, desired []service.PrivateRelay) error {
 				return rt.PrivateRelays(ctx, "/usr/local/bin/pantalan", nodelink.RelaySocketDir, project, desired)
 			},
@@ -185,9 +188,12 @@ func serve(ctx context.Context, log *slog.Logger, cfg config.Config, store *sqli
 	}
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
+	volumeSets := docker.LocalVolumeSets(runtime)
 	running, err := pantalan.Start(ctx, pantalan.Edges{
 		Store: store, RecoveryMode: recovering, RecoveryInventory: runtime.RecoveryInventory,
-		Source: source.Git{},
+		VolumeCapture: docker.LocalVolumeCapturer(runtime, cfg.DataDir),
+		VolumeSets:    volumeSets,
+		Source:        source.Git{},
 		Builders: map[domain.BuildType]service.Builder{
 			domain.BuildDockerfile: build.Dockerfile{},
 			domain.BuildRailpack:   build.Railpack{},
@@ -251,19 +257,28 @@ func serve(ctx context.Context, log *slog.Logger, cfg config.Config, store *sqli
 		NodeAgents: func(nodes *service.NodeService, private *service.PrivateApps, stopping <-chan struct{}) http.Handler {
 			return nodelink.Endpoint{Nodes: nodes, Stopping: stopping, Log: log, Private: private.Dial}
 		},
-		DashboardKey:     func() string { return dashtls.KeyPin(certs.Current().Leaf()) },
-		DashboardPort:    dashboardPort,
-		CertificatesMade: func(c *service.CertificateService) { certificates.CertificateService = c },
-		Log:              log,
-		Now:              world.now,
-		DataDir:          cfg.DataDir,
-		BackupDir:        filepath.Join(cfg.DataDir, "backups"),
-		BackupUpload:     backupstorage.Upload,
+		DashboardKey:           func() string { return dashtls.KeyPin(certs.Current().Leaf()) },
+		DashboardPort:          dashboardPort,
+		CertificatesMade:       func(c *service.CertificateService) { certificates.CertificateService = c },
+		Log:                    log,
+		Now:                    world.now,
+		DataDir:                cfg.DataDir,
+		BackupDir:              filepath.Join(cfg.DataDir, "backups"),
+		BackupUpload:           backupstorage.Upload,
+		VolumeBackupUpload:     backupstorage.UploadVersion,
+		SealVolumeBackup:       sealVolumeBackup,
+		VolumeRestoreDownload:  backupstorage.Download,
+		VolumeRestoreVerify:    verifyVolumeRestore,
+		VolumeRestoreContainer: runtime.VolumeRestoreContainer,
+		VolumeRestoreSpace: func(ctx context.Context) (service.VolumeRestoreSpace, error) {
+			return docker.LocalVolumeSetSpace(ctx, volumeSets)
+		},
 		InstallationBackupCapture: installationbackup.Capture{
 			DataDir: cfg.DataDir, Release: bin.Version, State: installationBackupState(),
 			Settings: func() (map[string]string, error) { return config.InstallationSettings(getenv), nil },
 		},
 		InstallationBackupTicks: installationBackupTicks.C,
+		VolumeBackupTicks:       volumeBackupTicks.C,
 		Files:                   web.Dist(),
 		Hostname:                hostname,
 		AdminToken:              cfg.AdminToken,

@@ -244,17 +244,25 @@ func (t *Turns) countedDatabaseWork(n domain.Node, k work) (done func(), err err
 	if err != nil {
 		return nil, err
 	}
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.upgradeState() == domain.UpgradeRunning {
+	end, err := t.startCountedWork(k)
+	if err != nil {
 		release()
-		return nil, errUpgrading
+		return nil, err
 	}
-	end := t.begin(k)
 	return func() {
 		end()
 		release()
 	}, nil
+}
+
+// An upload counts against Upgrade, but needs no exclusive or shared Node work turn.
+func (t *Turns) startCountedWork(k work) (func(), error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.upgradeState() == domain.UpgradeRunning {
+		return nil, errUpgrading
+	}
+	return t.begin(k), nil
 }
 
 // share takes a share of the gate of Node id, what, until done. While other

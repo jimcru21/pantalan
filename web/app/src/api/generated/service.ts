@@ -105,9 +105,12 @@ export interface RecoveryAppInspection {
   saved_deployment_id?: string;
   saved_container_id?: string;
   observed: RecoveryObservedContainer[];
+  fenced_observed?: RecoveryObservedContainer[];
+  fenced_source_node_ids?: string[];
   expected_volume_names: string[];
   missing_volume_ids: string[];
   removed_volume_ids: string[];
+  restored_stopped?: boolean;
 }
 export interface RecoveryDatabaseInspection {
   database_id: string;
@@ -165,4 +168,73 @@ export interface RecoveryDecision {
   id?: string;
   public_ip?: string;
   token?: string;
+}
+
+//////////
+// source: volume_restore_types.go
+
+export interface VolumeRestoreTarget {
+  app_id: string;
+  app_name: string;
+  project_id: string;
+  node_id: string;
+  node_name: string;
+  deployment_id?: string;
+  container_id?: string;
+  revision?: string;
+}
+export interface VolumeRestoreVolume {
+  id: string;
+  path: string;
+}
+export interface VolumeRestorePreview {
+  confirmation: string;
+  artifact_fingerprint: string;
+  object: domain.BackupObject;
+  target: VolumeRestoreTarget;
+  source_node_id?: string;
+  captured_at: string /* RFC 3339 */;
+  captured_revision?: string;
+  revision_differs: boolean;
+  volumes: VolumeRestoreVolume[];
+  download_bytes: number /* int64 */;
+  data_bytes: number /* int64 */;
+  /**
+   * RequiredBytes is an estimate on the target filesystem, excluding data
+   * already there. Existing data, if present, is kept separately for rollback.
+   */
+  required_bytes: number /* uint64 */;
+  required_inodes: number /* uint64 */;
+  target_free_bytes: number /* uint64 */;
+  keeps_existing_data: boolean;
+  downtime_required: boolean;
+  leaves_app_stopped: boolean;
+}
+export type VolumeSetPhase = string;
+export const VolumeSetStaging: VolumeSetPhase = "staging";
+export const VolumeSetSwitching: VolumeSetPhase = "switching";
+export const VolumeSetRetained: VolumeSetPhase = "retained";
+export const VolumeSetDiscarding: VolumeSetPhase = "discarding";
+/**
+ * VolumeSetStatus is the durable checkpoint for an App's restore and retained set.
+ * A non-retained checkpoint needs explicit reconciliation; it never auto-resumes.
+ * Restored identifies the selected set (false selects the pre-restore set).
+ */
+export interface VolumeSetStatus {
+  id: string;
+  app_id: string;
+  node_id: string;
+  source_node_id?: string;
+  /**
+   * FencedSourceNodeIDs require explicit operator reconciliation, not cleanup.
+   */
+  fenced_source_node_ids?: string[];
+  activation_required?: boolean;
+  phase: VolumeSetPhase;
+  restored: boolean;
+  sequence: number /* uint64 */;
+  volumes: VolumeRestoreVolume[];
+  retained_bytes: number /* int64 */;
+  root?: string;
+  filesystem: number /* int32 */[];
 }

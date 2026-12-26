@@ -232,9 +232,27 @@ func (s *DNSService) keep(ctx context.Context, hostname string, approval *string
 		return nil, "", false, err
 	}
 	node = s.serving.Node(ctx, app)
+	if slices.Contains(app.FencedVolumeNodes, node) || len(app.FencedVolumeNodes) != 0 && app.VolumeStartRequired && approval == nil {
+		return nil, node, false, nil
+	}
 	p, ok, err := s.plan(ctx, node, hostname)
 	if !ok || err != nil {
 		return nil, node, false, err
+	}
+	if p.managedElsewhere && len(app.FencedVolumeNodes) != 0 {
+		// A retry approved against the source address cannot take over DNS.
+		if approval == nil || *approval != "" && *approval != p.conflictToken(hostname) {
+			var elsewhere []CloudflareRecord
+			for _, record := range p.records {
+				if record.Managed && record.Type == "A" && record.Content != p.ip {
+					elsewhere = append(elsewhere, record)
+				}
+			}
+			return &domain.DNSRecord{Status: domain.DNSRecordConflict, Conflict: describeConflict(elsewhere)}, node, true, nil
+		}
+		if *approval == "" {
+			*approval = p.conflictToken(hostname)
+		}
 	}
 	if len(p.conflicts) > 0 {
 		if approval == nil {

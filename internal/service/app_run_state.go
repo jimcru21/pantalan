@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/pantalan/pantalan/internal/domain"
 )
@@ -45,11 +46,21 @@ func (d *Deployer) RestartApp(ctx context.Context, appID string) error {
 // once another went live (which records the App running itself). Both run
 // uncancelled, so a caller leaving can't split the container from its state.
 func (d *Deployer) setRunState(ctx context.Context, appID, verb string, state domain.AppRunState, act func(Runtime, context.Context, string) error) error {
+	if d.deps.Recovery != nil {
+		return ErrRecoveryConflict
+	}
 	d.starting.RLock()
 	defer d.starting.RUnlock()
-
-	if _, err := d.deps.Apps.GetApp(ctx, appID); err != nil {
+	if err := d.checkAppVolumeOperation(ctx, appID); err != nil {
 		return err
+	}
+
+	app, err := d.deps.Apps.GetApp(ctx, appID)
+	if err != nil {
+		return err
+	}
+	if slices.Contains(app.FencedVolumeNodes, recoveryNodeID(app.NodeID)) {
+		return ErrVolumeSourceFenced
 	}
 	dep, err := d.deps.Deployments.LiveDeployment(ctx, appID)
 	if errors.Is(err, domain.ErrNotFound) {
@@ -70,7 +81,24 @@ func (d *Deployer) setRunState(ctx context.Context, appID, verb string, state do
 		return err
 	}
 	if state == domain.AppRunning {
-		d.deps.Serving.refreshLiveRoute(ctx, appID)
+		if _, ok := d.deps.Serving.route(appID); !ok {
+			// A restored App had no public route. Never republish its old
+			// loopback port, which Docker could have assigned to another App.
+			dep.Upstream, err = rt.Upstream(ctx, dep.ContainerID, dep.Port)
+			if err != nil {
+				return fmt.Errorf("look up the started App's upstream: %w", err)
+			}
+			if err := d.deps.Deployments.SetDeploymentUpstream(ctx, dep.ID, dep.Upstream); err != nil {
+				return err
+			}
+			app.RunState = state
+			d.deps.Serving.restoreIsolated(ctx, app, dep)
+		} else {
+			d.deps.Serving.refreshLiveRoute(ctx, appID)
+		}
+		if store := d.deps.VolumeBackupSchedules; store != nil {
+			return store.SetVolumeBackupScheduleHold(ctx, appID, false)
+		}
 	}
 	return nil
 }

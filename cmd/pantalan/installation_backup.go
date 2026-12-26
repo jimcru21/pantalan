@@ -172,8 +172,8 @@ func readRecoveryInput(path, name string) (string, error) {
 	return string(data), nil
 }
 
-func parseRecoveryKit(body string) (installationbackup.Trust, error) {
-	var trust installationbackup.Trust
+func parseRecoveryKit(body string) (domain.InstallationBackupTrust, error) {
+	var trust domain.InstallationBackupTrust
 	if strings.HasPrefix(strings.TrimSpace(body), "{") {
 		// The key-management CLI emits JSON for an external recipient.
 		var kit struct {
@@ -184,7 +184,7 @@ func parseRecoveryKit(body string) (installationbackup.Trust, error) {
 		if err := json.Unmarshal([]byte(body), &kit); err != nil {
 			return trust, errors.New("invalid Recovery Kit JSON")
 		}
-		trust = installationbackup.Trust{InstallationID: kit.InstallationID, SigningFingerprint: kit.SigningFingerprint, RecoveryKey: kit.RecoveryKey}
+		trust = domain.InstallationBackupTrust{InstallationID: kit.InstallationID, SigningFingerprint: kit.SigningFingerprint, RecoveryKey: kit.RecoveryKey}
 	} else {
 		// The Dashboard downloads an age-compatible key with trusted metadata in comments.
 		for line := range strings.SplitSeq(body, "\n") {

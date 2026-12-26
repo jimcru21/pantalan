@@ -354,6 +354,54 @@ Not exercised: other distributions or architectures, a VM reboot,
 production providers or managed DNS/Certificate issuance, and transfer of
 App Volume or Database data. Neither test skipped on the named substrate.
 
+### Drill App Volume recovery
+
+Run on a disposable Linux Docker host with the
+[clean-Node drill prerequisites](#drill-a-clean-node-recovery). Use the exact
+revision under review, Go 1.26+, Node 24.22.2 and Playwright Chromium.
+Do not reuse fixture assets built at another revision or without the
+production Dashboard. This drill stops and restarts its own privileged
+Debian 12 Nodes and mounts a temporary capacity-limited filesystem inside
+the clean replacement. It uses its own Garage bucket and TLS endpoint
+on the Docker bridge. No public credentials, DNS, registry or App data
+are used; dependency and fixture image downloads need internet access.
+
+```sh
+git rev-parse HEAD
+make web-deps
+(cd web/app && npx playwright install --with-deps chromium)
+INSTALLTEST_RECOVERY_DRILL=1 INSTALLTEST_DISTROS=debian-12 \
+  go test -tags installtest -count=1 -v -timeout 30m ./deploy/installtest/ \
+  -run '^TestAppVolumeRecoveryDrill$'
+```
+
+`TestAppVolumeRecoveryDrill` captures two real mounted Volumes on each App
+Node and uses independent read access after shutting down both the
+controller and added source. The older Installation Backup predates the
+added App's capture. The production Dashboard selects the exact S3 object,
+fences the source, restores to the clean replacement, and authorizes a
+separate Deployment. The fixture checks the App's numeric non-root UID/GID,
+file/directory modes, symbolic/hard links, and writes via routed HTTP. It
+reviews mismatched and corrected manual DNS using a private resolver
+fixture, checks other routes remain held, and rechecks the stale source
+after its agent reconnects.
+
+The drill also checks a forced stop, a failed upload and retry without
+another App restart, capacity and occupied-target refusals, corrupted and
+wrong-key input, and same-Node accidental loss, rollback and re-selection
+after newer writes. It kills the controller during staging, forces the
+second real Volume exchange to fail after the first succeeds, and restarts
+before reconciliation and after a completed switch. It does not kill the
+process during the exchange itself.
+This is not a provider failover drill: it does not exercise public DNS or
+Certificate issuance, live migration, VM reboot, or Database restore.
+Save the exact tested commit, commands, environment and pass/skip outcomes
+for the [#582 acceptance record](https://github.com/jimcru21/pantalan/issues/582).
+Do not retain backup objects, credentials, cookies, or Recovery Keys with
+the evidence. A failed or skipped run is not acceptance.
+
+**Operator procedure:** [Recover App Volumes](administration.md#recover-app-volumes).
+
 ### Release
 
 Move the `Unreleased` changes in `CHANGELOG.md` under the new version,

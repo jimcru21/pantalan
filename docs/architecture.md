@@ -198,7 +198,13 @@ so an undo is never lost. A path must be absolute and clean, of letters,
 digits and `. _ - @ + ~` (`--mount` reads a comma as another option),
 outside `/proc`, `/sys` and `/dev`, and must not overlap another Volume of
 the App. Deleting an App removes its Volumes' volumes, each removal
-succeeding when the volume is already gone. Volumes are not backed up.
+succeeding when the volume is already gone. An Admin can take a Volume Backup
+of all active Volumes together. The App is stopped only for encrypted capture
+on its App Node. Pantalan signs and uploads the capture to S3 after handling
+the App's prior run state, and records protection only after S3 confirms.
+Unresolved staging blocks a new capture or App deletion, not ordinary App
+operation. Retrying transfers the same capture without downtime. Deleting
+history never removes an S3 object; the bucket's lifecycle owns retention.
 
 ### Startup recovery
 

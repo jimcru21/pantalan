@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"crypto/ed25519"
-	"crypto/sha256"
 	"errors"
 	"fmt"
 
@@ -122,13 +121,8 @@ func backupKeyStatus(keys domain.InstallationBackupKeyRecord) domain.Installatio
 	public := ed25519.NewKeyFromSeed(keys.SigningSeed).Public().(ed25519.PublicKey)
 	return domain.InstallationBackupKeys{
 		InstallationID: keys.InstallationID, Recipient: keys.Recipient, Revision: keys.Revision, Confirmed: keys.Confirmed,
-		RecipientFingerprint: InstallationBackupFingerprint([]byte(keys.Recipient)), SigningFingerprint: InstallationBackupFingerprint(public),
+		RecipientFingerprint: domain.InstallationBackupFingerprint([]byte(keys.Recipient)), SigningFingerprint: domain.InstallationBackupFingerprint(public),
 	}
-}
-
-// InstallationBackupFingerprint identifies a signing key or age recipient in a Recovery Kit.
-func InstallationBackupFingerprint(key []byte) string {
-	return fmt.Sprintf("sha256:%x", sha256.Sum256(key))
 }
 
 // Sign signs the supplied Installation Backup manifest bytes, not a caller's arbitrary digest.
@@ -142,9 +136,4 @@ func (s *InstallationBackupKeyService) Sign(ctx context.Context, manifest []byte
 	}
 	signer := ed25519.NewKeyFromSeed(keys.SigningSeed)
 	return signer.Public().(ed25519.PublicKey), ed25519.Sign(signer, manifest), nil
-}
-
-// VerifyInstallationBackupSignature checks against the independently trusted kit fingerprint.
-func VerifyInstallationBackupSignature(trustedFingerprint string, public ed25519.PublicKey, manifest, signature []byte) bool {
-	return len(public) == ed25519.PublicKeySize && InstallationBackupFingerprint(public) == trustedFingerprint && ed25519.Verify(public, manifest, signature)
 }

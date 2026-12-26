@@ -94,6 +94,9 @@ export const projectPaths = {
 };
 
 export const appPaths = {
+  volumeBackups: (appId: string) => `${app(appId)}/volume-backups`,
+  volumeBackupSchedule: (appId: string) => `${app(appId)}/volume-backup-schedule`,
+  volumeRestore: (appId: string) => `${app(appId)}/volume-restore`,
   /** GET the Apps list, POST a new App. */
   apps,
   /** GET, PUT (settings) and DELETE one App. */

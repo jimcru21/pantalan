@@ -41,8 +41,10 @@ type Agent struct {
 	// ProcRoot is where the Node's hostname is read; usually /proc.
 	ProcRoot string
 	// DockerSocket is the Node's Docker Engine API unix socket.
-	DockerSocket  string
-	ProjectStream service.ProjectStream
+	DockerSocket   string
+	ProjectStream  service.ProjectStream
+	VolumeCapturer service.VolumeCaptureNode
+	VolumeSets     func(context.Context, service.VolumeSetRequest, io.Reader) (service.VolumeSetReply, error)
 	// Node reads the Node for Pantalan (nodeinfo.AgentReader).
 	Node NodeReader
 	// Dial opens the TCP connection to Server; nil means net.Dialer's.
@@ -283,6 +285,10 @@ func (a *Agent) handler() http.Handler {
 	mux.HandleFunc("POST /docker", a.docker)
 	mux.HandleFunc("POST "+loopbackPath, a.loopback)
 	mux.HandleFunc("POST "+projectStreamPath, a.projectStream)
+	mux.HandleFunc("POST "+volumeCapturePath, a.volumeCapture)
+	mux.HandleFunc("GET "+volumeCapturePath, a.volumeCaptureArtifact)
+	mux.HandleFunc("DELETE "+volumeCapturePath, a.volumeCaptureArtifact)
+	mux.HandleFunc("POST "+volumeSetPath, a.volumeSet)
 	mux.HandleFunc("POST "+relayPath, a.relayRegistry)
 	mux.HandleFunc("GET "+readingPath, a.reading)
 	mux.HandleFunc("POST "+removePath, a.remove)
@@ -298,6 +304,7 @@ func (a *Agent) handler() http.Handler {
 	mux.HandleFunc("POST "+sshStatusPath, a.changeSSH)
 	mux.HandleFunc("POST "+firewallPath, a.changeFirewall)
 	mux.HandleFunc("PUT "+domainsPath, a.serveDomains)
+	mux.HandleFunc("DELETE "+domainsPath, a.withdrawAppDomains)
 	mux.HandleFunc("POST "+appBansPath, a.syncAppBans)
 	mux.HandleFunc("POST "+healthPath, a.checkHealth)
 	mux.HandleFunc("POST "+certificatePath, a.obtain)

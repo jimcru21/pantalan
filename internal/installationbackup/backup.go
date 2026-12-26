@@ -21,7 +21,6 @@ import (
 	"filippo.io/age"
 	"github.com/pantalan/pantalan/internal/domain"
 	"github.com/pantalan/pantalan/internal/installationstate"
-	"github.com/pantalan/pantalan/internal/service"
 	"golang.org/x/mod/semver"
 )
 
@@ -150,7 +149,7 @@ func (c Capture) collect(ctx context.Context, now time.Time, confirmedRevision s
 	if _, err := files.validate(now); err != nil {
 		return fail(err)
 	}
-	metadata := domain.InstallationBackupArtifact{Format: format, InstallationID: keys.InstallationID, Release: c.Release, CreatedAt: now.UTC(), RecipientFingerprint: service.InstallationBackupFingerprint([]byte(keys.Recipient))}
+	metadata := domain.InstallationBackupArtifact{Format: format, InstallationID: keys.InstallationID, Release: c.Release, CreatedAt: now.UTC(), RecipientFingerprint: domain.InstallationBackupFingerprint([]byte(keys.Recipient))}
 	return metadata, files, ed25519.NewKeyFromSeed(keys.SigningSeed), recipient, nil
 }
 
@@ -225,14 +224,6 @@ func seal(ctx context.Context, out io.WriteSeeker, meta domain.InstallationBacku
 	return err
 }
 
-// Trust must come from an independent Recovery Kit, not the artifact.
-// RecoveryKey is the age X25519 private key; it is never included in a report.
-type Trust struct {
-	InstallationID     string
-	SigningFingerprint string
-	RecoveryKey        string
-}
-
 type Verified struct {
 	domain.InstallationBackupArtifact
 	ExpiredCertificates []string `json:"expired_certificates,omitempty"`
@@ -252,7 +243,7 @@ func (v Verified) File(name string) ([]byte, bool) {
 
 // Verify authenticates the independent identity and the complete payload,
 // then checks its contents and migration compatibility without mutating disk.
-func (s State) Verify(ctx context.Context, in io.Reader, trust Trust, release string, now time.Time) (Verified, error) {
+func (s State) Verify(ctx context.Context, in io.Reader, trust domain.InstallationBackupTrust, release string, now time.Time) (Verified, error) {
 	meta, digest, public, err := readHeader(in, trust, release)
 	if err != nil {
 		return Verified{}, err
@@ -261,7 +252,7 @@ func (s State) Verify(ctx context.Context, in io.Reader, trust Trust, release st
 	if err != nil {
 		return Verified{}, errors.New("invalid Recovery Key; supply the age private key from the Recovery Kit")
 	}
-	if service.InstallationBackupFingerprint([]byte(key.Recipient().String())) != meta.RecipientFingerprint {
+	if domain.InstallationBackupFingerprint([]byte(key.Recipient().String())) != meta.RecipientFingerprint {
 		return Verified{}, fmt.Errorf("wrong Recovery Key: this Installation Backup needs %s", meta.RecipientFingerprint)
 	}
 	files, err := decrypt(ctx, in, key, digest)
@@ -278,13 +269,13 @@ func (s State) Verify(ctx context.Context, in io.Reader, trust Trust, release st
 	}
 	if keys.InstallationID != meta.InstallationID || len(keys.SigningSeed) != ed25519.SeedSize ||
 		!bytes.Equal(ed25519.NewKeyFromSeed(keys.SigningSeed).Public().(ed25519.PublicKey), public) ||
-		service.InstallationBackupFingerprint([]byte(keys.Recipient)) != meta.RecipientFingerprint {
+		domain.InstallationBackupFingerprint([]byte(keys.Recipient)) != meta.RecipientFingerprint {
 		return Verified{}, errors.New("SQLite Installation Backup identity does not match the signed metadata")
 	}
 	return Verified{InstallationBackupArtifact: meta, ExpiredCertificates: expired, files: files}, nil
 }
 
-func readHeader(in io.Reader, trust Trust, release string) (domain.InstallationBackupArtifact, []byte, ed25519.PublicKey, error) {
+func readHeader(in io.Reader, trust domain.InstallationBackupTrust, release string) (domain.InstallationBackupArtifact, []byte, ed25519.PublicKey, error) {
 	var prefix [len(magic) + 4 + ed25519.PublicKeySize + ed25519.SignatureSize + sha256.Size]byte
 	if _, err := io.ReadFull(in, prefix[:]); err != nil || string(prefix[:len(magic)]) != magic {
 		return domain.InstallationBackupArtifact{}, nil, nil, errors.New("not an Installation Backup or its header is truncated")
@@ -301,7 +292,7 @@ func readHeader(in io.Reader, trust Trust, release string) (domain.InstallationB
 	public := ed25519.PublicKey(header[:ed25519.PublicKeySize])
 	sig := header[ed25519.PublicKeySize : ed25519.PublicKeySize+ed25519.SignatureSize]
 	digest := header[ed25519.PublicKeySize+ed25519.SignatureSize:]
-	if !service.VerifyInstallationBackupSignature(trust.SigningFingerprint, public, signed(digest, raw), sig) {
+	if !domain.VerifyInstallationBackupSignature(trust.SigningFingerprint, public, signed(digest, raw), sig) {
 		return domain.InstallationBackupArtifact{}, nil, nil, errors.New("Installation Backup signature does not match the trusted signing fingerprint; check the independent Recovery Kit and artifact")
 	}
 	var meta domain.InstallationBackupArtifact
