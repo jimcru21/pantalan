@@ -574,7 +574,7 @@ func (s *seam) killAndRestart() {
 // ended: ticks are taken only between checks, so a second one waits for
 // the first to end.
 func tick(ticks chan<- time.Time) {
-	ticks <- time.Time{}
+	ticks <- time.Unix(1, 0)
 	ticks <- time.Time{}
 }
 
