@@ -286,6 +286,8 @@ func (a *Agent) handler() http.Handler {
 	mux.HandleFunc("POST "+loopbackPath, a.loopback)
 	mux.HandleFunc("POST "+projectStreamPath, a.projectStream)
 	mux.HandleFunc("POST "+volumeCapturePath, a.volumeCapture)
+	mux.HandleFunc("GET "+volumeCapturePath, a.volumeCaptureArtifact)
+	mux.HandleFunc("DELETE "+volumeCapturePath, a.volumeCaptureArtifact)
 	mux.HandleFunc("POST "+volumeSetPath, a.volumeSet)
 	mux.HandleFunc("POST "+relayPath, a.relayRegistry)
 	mux.HandleFunc("GET "+readingPath, a.reading)

@@ -2,6 +2,8 @@ package service
 
 import (
 	"context"
+	"errors"
+	"io"
 	"time"
 )
 
@@ -12,6 +14,9 @@ const (
 	VolumeCapturePrepare VolumeCaptureAction = "prepare"
 	VolumeCaptureRun     VolumeCaptureAction = "capture"
 	VolumeCaptureFinish  VolumeCaptureAction = "finish"
+	// Read and discard are the installed App Node helper's artifact requests.
+	VolumeCaptureRead    VolumeCaptureAction = "read"
+	VolumeCaptureDiscard VolumeCaptureAction = "discard"
 )
 
 type VolumeCaptureMount struct {
@@ -54,4 +59,47 @@ func (n linkNode) VolumeCapture(ctx context.Context, req VolumeCaptureRequest) (
 		return VolumeCaptureReply{Problem: "the App Node does not support Volume capture"}, nil
 	}
 	return capture.VolumeCapture(ctx, req)
+}
+
+var errVolumeCaptureArtifacts = errors.New("the App Node does not support staged Volume Backup artifacts")
+
+func (n localNode) OpenVolumeCapture(ctx context.Context, app, id string) (io.ReadCloser, error) {
+	if capture, ok := n.volumeCapture.(VolumeCaptureArtifacts); ok {
+		return capture.OpenVolumeCapture(ctx, app, id)
+	}
+	return nil, errVolumeCaptureArtifacts
+}
+
+func (n localNode) DiscardVolumeCapture(ctx context.Context, app, id string) error {
+	if capture, ok := n.volumeCapture.(VolumeCaptureArtifacts); ok {
+		return capture.DiscardVolumeCapture(ctx, app, id)
+	}
+	return errVolumeCaptureArtifacts
+}
+
+func (n linkNode) volumeCaptureArtifacts() (VolumeCaptureArtifacts, error) {
+	link, err := n.link()
+	if err != nil {
+		return nil, err
+	}
+	if capture, ok := link.(VolumeCaptureArtifacts); ok {
+		return capture, nil
+	}
+	return nil, errVolumeCaptureArtifacts
+}
+
+func (n linkNode) OpenVolumeCapture(ctx context.Context, app, id string) (io.ReadCloser, error) {
+	capture, err := n.volumeCaptureArtifacts()
+	if err != nil {
+		return nil, err
+	}
+	return capture.OpenVolumeCapture(ctx, app, id)
+}
+
+func (n linkNode) DiscardVolumeCapture(ctx context.Context, app, id string) error {
+	capture, err := n.volumeCaptureArtifacts()
+	if err != nil {
+		return err
+	}
+	return capture.DiscardVolumeCapture(ctx, app, id)
 }

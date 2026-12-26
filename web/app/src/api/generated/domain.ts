@@ -332,6 +332,21 @@ export interface BackupDestinationConfig {
 }
 
 //////////
+// source: backup_object.go
+
+/**
+ * BackupObject identifies one exact S3 object, independently of Backup history.
+ * VersionID is optional when the destination does not record an object version.
+ */
+export interface BackupObject {
+  endpoint: string;
+  bucket: string;
+  region: string;
+  key: string;
+  version_id?: string;
+}
+
+//////////
 // source: catalog.go
 
 /**
@@ -1699,4 +1714,55 @@ export interface Volume {
    */
   removed: boolean;
   created_at: string /* RFC 3339 */;
+}
+
+//////////
+// source: volume_backup.go
+
+export type VolumeBackupOrigin = string;
+export const VolumeBackupManual: VolumeBackupOrigin = "manual";
+export const VolumeBackupScheduled: VolumeBackupOrigin = "scheduled";
+export type VolumeBackupStatus = string;
+export const VolumeBackupRunning: VolumeBackupStatus = "running";
+export const VolumeBackupUnprotected: VolumeBackupStatus = "unprotected";
+export const VolumeBackupProtected: VolumeBackupStatus = "protected";
+export const VolumeBackupFailed: VolumeBackupStatus = "failed";
+export const VolumeBackupDiscarded: VolumeBackupStatus = "discarded";
+export type VolumeBackupPhase = string;
+export const VolumeBackupCapturing: VolumeBackupPhase = "capturing";
+export const VolumeBackupRecovering: VolumeBackupPhase = "recovering";
+export const VolumeBackupTransferring: VolumeBackupPhase = "transferring";
+export const VolumeBackupUploading: VolumeBackupPhase = "uploading";
+export const VolumeBackupCleaning: VolumeBackupPhase = "cleaning";
+export const VolumeBackupDone: VolumeBackupPhase = "done";
+export interface VolumeBackupVolume {
+  id: string;
+  mount_path: string;
+}
+/**
+ * VolumeBackup is separate from Database and Installation Backup history.
+ * Only a protected record proves the object was confirmed at these coordinates.
+ */
+export interface VolumeBackup {
+  id: string;
+  app_id: string;
+  node_id: string;
+  origin: VolumeBackupOrigin;
+  phase: VolumeBackupPhase;
+  status: VolumeBackupStatus;
+  volumes: VolumeBackupVolume[];
+  revision: string;
+  started_at: string /* RFC 3339 */;
+  captured_at?: string /* RFC 3339 */;
+  completed_at?: string /* RFC 3339 */;
+  size: number /* int64 */;
+  staged_bytes: number /* int64 */;
+  provider: BackupProvider;
+  object: BackupObject;
+  fingerprint?: string;
+  signing_fingerprint?: string;
+  recipient_fingerprint?: string;
+  error?: string;
+  recovery_error?: string;
+  cleanup_error?: string;
 }

@@ -190,6 +190,53 @@ func TestVolumeCaptureRealDockerGracefulStop(t *testing.T) {
 	}
 }
 
+func TestVolumeCaptureArtifactRequiresFinishedCaptureAndItsAppIdentity(t *testing.T) {
+	c, req, data, _, _, _ := newVolumeCaptureDocker(t, "")
+	ctx := t.Context()
+	for _, step := range []service.VolumeCaptureAction{service.VolumeCapturePrepare, service.VolumeCaptureRun} {
+		req.Action = step
+		if reply, err := c.VolumeCapture(ctx, req); err != nil || reply.Problem != "" {
+			t.Fatalf("%s: %+v, %v", step, reply, err)
+		}
+	}
+	if f, err := c.OpenVolumeCapture(ctx, req.AppID, req.ID); err == nil {
+		f.Close()
+		t.Fatal("opened ciphertext before prior-state handling")
+	}
+	if err := c.DiscardVolumeCapture(ctx, req.AppID, req.ID); err == nil {
+		t.Fatal("discarded ciphertext while the capture was pending")
+	}
+	req.Action, req.Resume = service.VolumeCaptureFinish, true
+	reply, err := c.VolumeCapture(ctx, req)
+	if err != nil || reply.Problem != "" || reply.Bytes <= 0 {
+		t.Fatalf("finish: %+v, %v", reply, err)
+	}
+	for _, app := range []string{"wrong-app", "../app"} {
+		if f, err := c.OpenVolumeCapture(ctx, app, req.ID); err == nil {
+			f.Close()
+			t.Fatal("opened a different App's staging")
+		}
+		if err := c.DiscardVolumeCapture(ctx, app, req.ID); err == nil {
+			t.Fatal("discarded a different App's staging")
+		}
+	}
+	f, err := c.OpenVolumeCapture(ctx, req.AppID, req.ID)
+	mustCaptureTest(t, err)
+	defer f.Close()
+	n, err := io.Copy(io.Discard, f)
+	mustCaptureTest(t, err)
+	if n != reply.Bytes {
+		t.Fatalf("staging contained %d bytes, want %d", n, reply.Bytes)
+	}
+	mustCaptureTest(t, c.DiscardVolumeCapture(ctx, req.AppID, req.ID))
+	mustCaptureTest(t, c.DiscardVolumeCapture(ctx, req.AppID, req.ID))
+	path, err := StagedVolumeCapturePath(data, req.ID)
+	mustCaptureTest(t, err)
+	if _, err := os.Stat(filepath.Dir(path)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("staging directory survived discard: %v", err)
+	}
+}
+
 func newVolumeCaptureDocker(t *testing.T, mode string) (*VolumeCapturer, service.VolumeCaptureRequest, string, string, string, *age.X25519Identity) {
 	t.Helper()
 	data := t.TempDir()

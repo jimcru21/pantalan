@@ -50,6 +50,21 @@ type Manifest struct {
 // SignFunc is satisfied by (*service.InstallationBackupKeyService).Sign.
 type SignFunc func(context.Context, []byte) (ed25519.PublicKey, []byte, error)
 
+// SealCapture adapts the source's capture checkpoint to the signed wire format.
+// Its fingerprint is the same one Verify returns, not a provider's ETag.
+func SealCapture(ctx context.Context, out io.Writer, ciphertext io.Reader, capture service.VolumeCaptureStatus, keys *service.InstallationBackupKeyService) (string, error) {
+	meta := Manifest{AppID: capture.AppID, Revision: capture.Revision, CapturedAt: capture.CapturedAt, Volumes: make([]Volume, len(capture.Volumes))}
+	for i, v := range capture.Volumes {
+		meta.Volumes[i] = Volume{ID: v.ID, MountPath: v.Path}
+	}
+	var fingerprint string
+	_, err := Seal(ctx, out, ciphertext, meta, capture.Keys, func(ctx context.Context, message []byte) (ed25519.PublicKey, []byte, error) {
+		fingerprint = service.InstallationBackupFingerprint(message)
+		return keys.Sign(ctx, message)
+	})
+	return fingerprint, err
+}
+
 // Seal runs on Pantalan's Node. It streams the encrypted capture into a fresh
 // output and appends the signature using the existing Installation Backup
 // signer. Do not retain or publish output if Seal returns an error.

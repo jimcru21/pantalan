@@ -39,6 +39,22 @@ type VolumeSetStore interface {
 	DeleteVolumeSet(context.Context, string) error
 }
 
+type VolumeCaptureArtifacts interface {
+	OpenVolumeCapture(ctx context.Context, app, id string) (io.ReadCloser, error)
+	DiscardVolumeCapture(ctx context.Context, app, id string) error
+}
+
+type VolumeBackupStore interface {
+	SaveVolumeBackup(context.Context, domain.VolumeBackup) error
+	GetVolumeBackup(ctx context.Context, app, id string) (domain.VolumeBackup, error)
+	OutstandingVolumeBackup(ctx context.Context, app string) (domain.VolumeBackup, error)
+	OutstandingVolumeBackups(context.Context) ([]domain.VolumeBackup, error)
+	ListVolumeBackups(ctx context.Context, app string) ([]domain.VolumeBackup, error)
+	DeleteVolumeBackup(ctx context.Context, app, id string) error
+}
+
+type SealVolumeBackup func(context.Context, io.Writer, io.Reader, VolumeCaptureStatus, *InstallationBackupKeyService) (fingerprint string, err error)
+
 // VolumeRestoreStore supplies the current target definition and saved S3
 // destination, not Volume Backup history.
 type VolumeRestoreStore interface {

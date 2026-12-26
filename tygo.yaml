@@ -13,6 +13,7 @@ packages:
       - app.go
       - app_ban_view.go
       - backup_destination.go
+      - backup_object.go
       - catalog.go
       - cloudflare.go
       - database.go
@@ -35,6 +36,7 @@ packages:
       - upgrade.go
       - usage.go
       - volume.go
+      - volume_backup.go
     preserve_comments: types
     type_mappings:
       time.Time: string /* RFC 3339 */
@@ -67,6 +69,7 @@ packages:
       - template_setup.go
       - upgrade.go
       - usage.go
+      - volume_backup.go
       - volumes.go
       - zones.go
     preserve_comments: types
