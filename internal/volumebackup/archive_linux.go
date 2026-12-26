@@ -75,11 +75,16 @@ func (r *tarInput) Read(b []byte) (int, error) {
 	return n, err
 }
 
-func scanArchive(ctx context.Context, in io.Reader, volumes []Volume, target *extractor) (int64, error) {
+type archiveSize struct {
+	dataBytes       int64
+	entries, inodes uint64
+}
+
+func scanArchive(ctx context.Context, in io.Reader, volumes []Volume, target *extractor) (archiveSize, error) {
 	compressed := bufio.NewReader(contextReader{ctx, in})
 	gzipReader, err := gzip.NewReader(compressed)
 	if err != nil {
-		return 0, err
+		return archiveSize{}, err
 	}
 	defer gzipReader.Close()
 	gzipReader.Multistream(false)
@@ -88,50 +93,57 @@ func scanArchive(ctx context.Context, in io.Reader, volumes []Volume, target *ex
 	archive := tar.NewReader(wire)
 	h, err := archive.Next()
 	if err != nil {
-		return 0, fmt.Errorf("read Volume Backup archive inventory: %w", err)
+		return archiveSize{}, fmt.Errorf("read Volume Backup archive inventory: %w", err)
 	}
 	if h.Name != inventoryName || h.Typeflag != tar.TypeReg || h.Size <= 0 || h.Size > maxManifest || len(h.PAXRecords) != 0 {
-		return 0, errors.New("invalid or missing Volume Backup archive inventory")
+		return archiveSize{}, errors.New("invalid or missing Volume Backup archive inventory")
 	}
 	raw := make([]byte, h.Size)
 	if _, err := io.ReadFull(archive, raw); err != nil {
-		return 0, err
+		return archiveSize{}, err
 	}
 	var listed []Volume
 	if err := json.Unmarshal(raw, &listed); err != nil || !slices.Equal(volumes, listed) {
-		return 0, errors.New("Volume Backup archive inventory does not match the manifest")
+		return archiveSize{}, errors.New("Volume Backup archive inventory does not match the manifest")
 	}
 	tree := archiveTree{volumes: volumes, target: target}
+	// In addition to the archive entries, extraction allocates a staging root.
+	size := archiveSize{entries: 1, inodes: 1}
 	padding := (512 - h.Size%512) % 512
 	for {
 		wire.remaining = headerLimit
 		h, err := archive.Next()
 		if err == io.EOF {
 			if headerLimit-wire.remaining != padding+1024 {
-				return 0, errors.New("Volume Backup tar end marker is missing or truncated")
+				return archiveSize{}, errors.New("Volume Backup tar end marker is missing or truncated")
 			}
 			break
 		}
 		if err != nil {
-			return 0, err
+			return archiveSize{}, err
 		}
 		wire.remaining = math.MaxInt64
 		if err := tree.entry(h, archive); err != nil {
-			return 0, fmt.Errorf("%q: %w", h.Name, err)
+			return archiveSize{}, fmt.Errorf("%q: %w", h.Name, err)
+		}
+		size.entries++
+		if h.Typeflag != tar.TypeLink {
+			size.inodes++
 		}
 		padding = (512 - h.Size%512) % 512
 	}
 	var extra [1]byte
 	if n, err := io.ReadFull(gzipReader, extra[:]); n != 0 || err != io.EOF {
-		return 0, errors.New("damaged or extra data after Volume Backup archive")
+		return archiveSize{}, errors.New("damaged or extra data after Volume Backup archive")
 	}
 	if _, err := compressed.ReadByte(); err != io.EOF {
-		return 0, errors.New("damaged or extra data after compressed Volume Backup")
+		return archiveSize{}, errors.New("damaged or extra data after compressed Volume Backup")
 	}
 	if tree.nextVolume != len(volumes) {
-		return 0, errors.New("Volume Backup is missing a Volume root")
+		return archiveSize{}, errors.New("Volume Backup is missing a Volume root")
 	}
-	return tree.bytes, tree.closeTo(0)
+	size.dataBytes = tree.bytes
+	return size, tree.closeTo(0)
 }
 
 type archiveDir struct {

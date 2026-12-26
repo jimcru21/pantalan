@@ -27,6 +27,59 @@ type VolumeCaptureNode interface {
 	VolumeCapture(context.Context, VolumeCaptureRequest) (VolumeCaptureReply, error)
 }
 
+// VolumeRestoreStore supplies the current target definition and saved S3
+// destination, not Volume Backup history.
+type VolumeRestoreStore interface {
+	GetApp(context.Context, string) (domain.App, error)
+	CurrentDeployments(context.Context, string) (domain.AppDeployments, error)
+	BackupDestination(context.Context) (domain.BackupDestinationConfig, error)
+}
+
+type VolumeRestoreDownload func(context.Context, domain.BackupObject, VolumeRestoreCredentials, io.Writer) error
+
+type VolumeRestoreVerify func(context.Context, io.ReaderAt, int64, domain.InstallationBackupTrust) (VolumeRestoreArtifact, error)
+
+type VolumeRestoreArtifact struct {
+	AppID, Revision, Fingerprint string
+	CapturedAt                   time.Time
+	Volumes                      []VolumeRestoreVolume
+	DataBytes                    int64
+	Entries, Inodes              uint64
+	Archive                      VolumeRestoreArchive
+}
+
+type VolumeRestoreNodeState struct {
+	NodeName string
+	Space    VolumeRestoreSpace
+	VolumeRestoreContainer
+}
+
+type VolumeRestoreContainer struct {
+	ContainerPresent bool
+	Running          bool
+	Mounts           []Mount
+}
+
+// VolumeRestoreSpace measures the filesystem where Volume sets are staged.
+type VolumeRestoreSpace struct {
+	Root                              string
+	Filesystem                        [2]int32
+	FreeBytes, BlockBytes, FreeInodes uint64
+	InodesKnown                       bool
+}
+
+// VolumeRestoreInspect reads the assigned App Node's storage and the current
+// container's mounts/status, if the container still exists.
+type VolumeRestoreInspect func(ctx context.Context, nodeID, containerID string) (VolumeRestoreNodeState, error)
+
+type VolumeRestoreDeps struct {
+	Store      VolumeRestoreStore
+	Download   VolumeRestoreDownload
+	Verify     VolumeRestoreVerify
+	Inspect    VolumeRestoreInspect
+	ScratchDir string // existing, private directory on Pantalan's Node
+}
+
 type RecoveryInventoryStore interface {
 	ListNodes(context.Context) ([]domain.Node, error)
 	ListApps(context.Context) ([]domain.App, error)
@@ -275,6 +328,8 @@ type NodeAgentReading struct {
 	Usage         *NodeUsage
 	DockerVersion string
 	Node          NodeReading
+	// RestoreSpace is fresh capacity for the App Node's Docker Volume storage.
+	RestoreSpace *VolumeRestoreSpace `json:",omitempty"`
 	// CPU is the busy share of all its CPUs (1 is all of them); nil
 	// until the host has two samples.
 	CPU *float64
