@@ -49,6 +49,7 @@ type Store interface {
 	service.AppBanStore
 	service.RecoveryStore
 	service.VolumeCaptureStore
+	service.VolumeSetStore
 }
 
 // Runtime runs the containers, and knows the Node's CPUs and memory.
@@ -85,6 +86,7 @@ type Edges struct {
 	RecoveryMode      bool
 	RecoveryInventory func(context.Context) (domain.RecoveryInventory, error)
 	VolumeCapture     service.VolumeCaptureNode
+	VolumeSets        service.VolumeSetNode
 	Source            service.SourceFetcher
 	Builders          map[domain.BuildType]service.Builder
 	// BuildNodeBuilders build on the Build Node once it is ready, through
@@ -308,7 +310,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	}
 	appNodes := service.NewAppNodes(service.AppNodeDeps{
 		Nodes: nodes, Log: log, Docker: firstDocker, Health: e.Health, Router: e.Router, PublicIP: e.PublicIP,
-		Certificates: e.Certificates, ProjectStream: e.ProjectStream, VolumeCapture: e.VolumeCapture, AddedDocker: func(id string) (service.NodeDocker, error) {
+		Certificates: e.Certificates, ProjectStream: e.ProjectStream, VolumeCapture: e.VolumeCapture, VolumeSets: e.VolumeSets, AddedDocker: func(id string) (service.NodeDocker, error) {
 			socket := filepath.Join(e.AppNodeSockets, id+".sock")
 			ln, err := listenOwnerOnly(socket)
 			if err != nil {
@@ -402,6 +404,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	deployer := service.NewDeployer(service.DeployerDeps{
 		Recovery:                recovery,
 		VolumeCaptures:          store,
+		VolumeSets:              store,
 		VolumeBackupKeys:        backupKeys,
 		ExpectVolumeCaptureStop: usage.ExpectVolumeCaptureStop,
 		Apps:                    store,

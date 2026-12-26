@@ -1263,12 +1263,12 @@ EOF
 }
 
 # Docker's data directory isn't readable by the service user. This
-# owner-only socket holds one capture step per connection, with ciphertext
-# and ownership records in a root-owned directory separate from $DATA_DIR.
+# owner-only socket runs one Volume Backup or Restore step per connection.
+# Capture ciphertext and ownership records remain separate from $DATA_DIR.
 write_volume_capture_units() {
 	cat >"$VOLUME_CAPTURE_SOCKET_UNIT.new" <<EOF
 [Unit]
-Description=Pantalan App Volume capture socket
+Description=Pantalan App Volume operation socket
 
 [Socket]
 ListenStream=/run/pantalan-volume-capture.sock
@@ -1283,7 +1283,7 @@ WantedBy=sockets.target
 EOF
 	cat >"$VOLUME_CAPTURE_UNIT.new" <<EOF
 [Unit]
-Description=Capture Pantalan App Volumes
+Description=Operate on Pantalan App Volumes
 CollectMode=inactive-or-failed
 
 [Service]
@@ -1292,10 +1292,11 @@ StandardInput=socket
 StandardOutput=socket
 StandardError=journal
 NoNewPrivileges=yes
-ProtectSystem=strict
+# Docker's data-root may be on a non-default, writable filesystem.
+ProtectSystem=full
 StateDirectory=pantalan-volume-staging
 StateDirectoryMode=0700
-CapabilityBoundingSet=CAP_DAC_READ_SEARCH CAP_SYS_ADMIN
+CapabilityBoundingSet=CAP_DAC_OVERRIDE CAP_SYS_ADMIN CAP_CHOWN CAP_FOWNER CAP_FSETID
 EOF
 	chmod 0644 "$VOLUME_CAPTURE_SOCKET_UNIT.new" "$VOLUME_CAPTURE_UNIT.new"
 	mv -f "$VOLUME_CAPTURE_SOCKET_UNIT.new" "$VOLUME_CAPTURE_SOCKET_UNIT"

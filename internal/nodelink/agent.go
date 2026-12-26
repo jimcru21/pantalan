@@ -44,6 +44,7 @@ type Agent struct {
 	DockerSocket   string
 	ProjectStream  service.ProjectStream
 	VolumeCapturer service.VolumeCaptureNode
+	VolumeSets     func(context.Context, service.VolumeSetRequest, io.Reader) (service.VolumeSetReply, error)
 	// Node reads the Node for Pantalan (nodeinfo.AgentReader).
 	Node NodeReader
 	// Dial opens the TCP connection to Server; nil means net.Dialer's.
@@ -285,6 +286,7 @@ func (a *Agent) handler() http.Handler {
 	mux.HandleFunc("POST "+loopbackPath, a.loopback)
 	mux.HandleFunc("POST "+projectStreamPath, a.projectStream)
 	mux.HandleFunc("POST "+volumeCapturePath, a.volumeCapture)
+	mux.HandleFunc("POST "+volumeSetPath, a.volumeSet)
 	mux.HandleFunc("POST "+relayPath, a.relayRegistry)
 	mux.HandleFunc("GET "+readingPath, a.reading)
 	mux.HandleFunc("POST "+removePath, a.remove)

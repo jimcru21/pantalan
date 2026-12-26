@@ -80,6 +80,12 @@ func (d *Deployer) Recover(ctx context.Context) error {
 // first refreshing the stored upstream from Docker: routes live only in
 // memory, and a reboot or Docker upgrade gives containers new ports.
 func (d *Deployer) restoreRoute(ctx context.Context, app domain.App) error {
+	if s, err := d.volumeSet(ctx, app.ID); err != nil {
+		return err
+	} else if s.Phase == VolumeSetStaging || s.Phase == VolumeSetSwitching ||
+		app.RunState == domain.AppStopped && (s.ID != "" || slices.ContainsFunc(app.Volumes, func(v domain.Volume) bool { return v.Restored })) {
+		return nil // never republish an incomplete or explicitly stopped restore
+	}
 	dep, err := d.deps.Deployments.LiveDeployment(ctx, app.ID)
 	if errors.Is(err, domain.ErrNotFound) {
 		return nil

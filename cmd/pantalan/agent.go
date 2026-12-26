@@ -64,7 +64,9 @@ func agentCmd(ctx context.Context, inv invocation) int {
 	if role == string(domain.NodeRoleApp) {
 		node.RestoreSpace = docker.VolumeRestoreSpaceAt
 		a.ProjectStream = nodeinfo.DialProject(docker)
-		a.VolumeCapturer = dockerruntime.NewVolumeCapturer(dockerruntime.On(a.DockerSocket), nodelink.DataDir)
+		runtime := dockerruntime.On(a.DockerSocket)
+		a.VolumeCapturer = dockerruntime.NewVolumeCapturer(runtime, nodelink.DataDir)
+		a.VolumeSets = dockerruntime.NewVolumeSets(runtime).ReceiveVolumeSet
 		if err := a.ServePrivateRelays(ctx, nodelink.RelaySocketDir); err != nil {
 			fmt.Fprintln(inv.stdio.Err, "pantalan: serve private App endpoints:", err)
 			return 1

@@ -386,6 +386,35 @@ func (s *Serving) Deleted(ctx context.Context, app domain.App, _ []domain.Deploy
 	return nil
 }
 
+// isolateVolumes removes only runtime routes, not Certificates or DNS.
+func (s *Serving) isolateVolumes(ctx context.Context, appID, node string) error {
+	s.changing.Lock()
+	defer s.changing.Unlock()
+	// A move with Volumes is not supported. Refuse rather than leave its
+	// previous public route in place while changing storage.
+	if s.retiring[appID] != nil {
+		return errNodeMovePending
+	}
+	s.set(appID, liveRoute{})
+	s.handOver(ctx, node)
+	if s.pendingRoutes[node] {
+		return fmt.Errorf("the App Node did not acknowledge public traffic isolation")
+	}
+	return nil
+}
+
+func (s *Serving) restoreIsolated(ctx context.Context, app domain.App, dep domain.Deployment) {
+	s.changing.Lock()
+	defer s.changing.Unlock()
+	if _, ok := s.route(app.ID); ok {
+		return // a concurrent Deployment already restored serving
+	}
+	now := liveAt(dep)
+	s.set(app.ID, now)
+	s.readApps(ctx, app)
+	s.handOver(ctx, now.node)
+}
+
 // Restore has app live at dep at startup: routed at once on the first
 // Node, and on an added App Node once its Node agent connects (Reached).
 func (s *Serving) Restore(app domain.App, dep domain.Deployment) {

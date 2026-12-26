@@ -27,6 +27,7 @@ type DeployerDeps struct {
 	RecordLocalImage func(context.Context, domain.Deployment) error
 	Recovery         *RecoveryMode
 	VolumeCaptures   VolumeCaptureStore
+	VolumeSets       VolumeSetStore
 	VolumeBackupKeys *InstallationBackupKeyService
 	// ExpectVolumeCaptureStop suppresses a Crash for the accepted stop.
 	ExpectVolumeCaptureStop func(container string) func()

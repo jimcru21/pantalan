@@ -86,6 +86,11 @@ func (d *Deployer) ChangeVolumes(ctx context.Context, appID string, change func(
 	if err := d.checkAppVolumeOperation(ctx, appID); err != nil {
 		return err
 	}
+	if set, err := d.volumeSet(ctx, appID); err != nil {
+		return err
+	} else if set.ID != "" {
+		return ErrVolumeSetRetained
+	}
 	d.volumes.Lock()
 	defer d.volumes.Unlock()
 	before, err := d.deps.Apps.GetApp(ctx, appID)
@@ -134,7 +139,7 @@ func mounts(app domain.App) []Mount {
 	var ms []Mount
 	for _, v := range app.Volumes {
 		if !v.Removed {
-			ms = append(ms, Mount{Volume: volumeName(app.ID, v.ID), Path: v.Path})
+			ms = append(ms, Mount{Volume: volumeName(app.ID, v.ID), Path: v.Path, NoCopy: v.Restored})
 		}
 	}
 	return ms
