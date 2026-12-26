@@ -32,6 +32,7 @@ type VolumeCaptureRequest struct {
 	Recipient                            string
 	WasRunning, Resume                   bool
 	Timeout                              time.Duration
+	StartBefore                          time.Time
 }
 
 type VolumeCaptureReply struct {

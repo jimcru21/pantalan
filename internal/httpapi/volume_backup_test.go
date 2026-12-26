@@ -102,6 +102,51 @@ func TestVolumeBackupHTTPKeepsStagingAfterShutdownAndAllowsExplicitDiscard(t *te
 	}
 }
 
+func TestVolumeBackupScheduleHTTPConsentValidationAndPersistence(t *testing.T) {
+	s := newSeam(t)
+	app := s.createApp("daily")
+	path := "/api/v1/apps/" + app + "/volume-backup-schedule"
+	if got := s.get(path); got.status != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated schedule: %d %s", got.status, got.body)
+	}
+	get := func() domain.VolumeBackupSchedule {
+		got := s.get(path, withToken(adminToken))
+		if got.status != http.StatusOK {
+			t.Fatalf("read schedule: %d %s", got.status, got.body)
+		}
+		return decode[domain.VolumeBackupSchedule](t, got)
+	}
+	if got := get(); got.Enabled || got.CaptureTimeoutMinutes != 30 || got.Stale {
+		t.Fatalf("unexpected defaults: %+v", got)
+	}
+	for _, req := range []string{
+		`{"time_utc":"02:00","allow_downtime":true}`,
+		`{"enabled":true,"time_utc":"02:00"}`,
+		`{"enabled":true,"time_utc":"2:00","allow_downtime":true}`,
+		`{"enabled":true,"time_utc":"24:00","allow_downtime":true}`,
+		`{"enabled":true,"time_utc":"02:00","capture_timeout_minutes":-1,"allow_downtime":true}`,
+		`{"enabled":true,"time_utc":"02:00","capture_timeout_minutes":1441,"allow_downtime":true}`,
+	} {
+		if got := s.do(http.MethodPut, path, req, withToken(adminToken)); got.status != http.StatusBadRequest {
+			t.Fatalf("accepted %s: %d %s", req, got.status, got.body)
+		}
+	}
+	req := `{"enabled":true,"time_utc":"04:05","capture_timeout_minutes":42,"allow_downtime":true}`
+	if got := s.do(http.MethodPut, path, req, withToken(adminToken)); got.status != http.StatusOK {
+		t.Fatalf("enable schedule: %d %s", got.status, got.body)
+	}
+	s.restartWithReopenedStore()
+	if got := get(); !got.Enabled || got.TimeUTC != "04:05" || got.CaptureTimeoutMinutes != 42 || !got.Stale || got.BlockedReason == "" || got.NextSlotAt == nil {
+		t.Fatalf("lost configuration or blocked/stale status: %+v", got)
+	}
+	if got := s.do(http.MethodPut, path, `{"enabled":false}`, withToken(adminToken)); got.status != http.StatusOK {
+		t.Fatalf("disable schedule: %d %s", got.status, got.body)
+	}
+	if got := get(); got.Enabled || got.Stale || got.NextSlotAt != nil || got.TimeUTC != "04:05" || got.CaptureTimeoutMinutes != 42 {
+		t.Fatalf("unexpected disabled schedule: %+v", got)
+	}
+}
+
 type httpVolumeCapture struct {
 	directory          string
 	capturedAt         time.Time

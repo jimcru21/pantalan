@@ -37,6 +37,7 @@ packages:
       - usage.go
       - volume.go
       - volume_backup.go
+      - volume_backup_schedule.go
     preserve_comments: types
     type_mappings:
       time.Time: string /* RFC 3339 */
@@ -70,6 +71,7 @@ packages:
       - upgrade.go
       - usage.go
       - volume_backup.go
+      - volume_backup_schedule.go
       - volumes.go
       - zones.go
     preserve_comments: types

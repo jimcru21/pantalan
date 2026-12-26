@@ -206,6 +206,9 @@ func (c *VolumeCapturer) capture(ctx context.Context, dir, final string, req ser
 	if err := c.checkVolumeWriters(ctx, req, sources, req.WasRunning); err != nil {
 		return err
 	}
+	if !journal.Request.StartBefore.IsZero() && !time.Now().Before(journal.Request.StartBefore) {
+		return service.ErrVolumeBackupWindowMissed
+	}
 	if req.WasRunning {
 		if err := ctx.Err(); err != nil {
 			return err

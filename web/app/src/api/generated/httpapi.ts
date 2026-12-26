@@ -1516,6 +1516,19 @@ export interface DiscardVolumeBackupRequest {
 }
 
 //////////
+// source: volume_backup_schedule.go
+
+/**
+ * VolumeBackupScheduleRequest replaces the App's daily UTC schedule. Enabling also consents to downtime.
+ */
+export interface VolumeBackupScheduleRequest {
+  enabled?: boolean;
+  time_utc?: string;
+  capture_timeout_minutes?: number /* int */;
+  allow_downtime?: boolean;
+}
+
+//////////
 // source: volumes.go
 
 /**

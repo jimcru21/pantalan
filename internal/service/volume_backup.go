@@ -17,6 +17,7 @@ type VolumeBackupOptions struct {
 	AllowDowntime  bool
 	CaptureTimeout time.Duration
 	Origin         domain.VolumeBackupOrigin // empty means manual
+	schedule       *scheduledVolumeCapture
 }
 
 // StartVolumeBackup reserves durable history before starting a worker. The
@@ -58,6 +59,22 @@ func (d *Deployer) StartVolumeBackup(ctx context.Context, app string, opts Volum
 	if err != nil {
 		return domain.VolumeBackup{}, err
 	}
+	release, err := d.takeVolumeCaptureTurn(plan.NodeID)
+	if err != nil {
+		return domain.VolumeBackup{}, err
+	}
+	if s := opts.schedule; s != nil {
+		if !d.deps.Now().Before(s.slot.ScheduledAt.Add(volumeBackupWindow)) {
+			release()
+			return domain.VolumeBackup{}, ErrVolumeBackupWindowMissed
+		}
+		s.slot.Status, s.slot.BackupID = domain.VolumeBackupSlotRunning, plan.ID
+		claimed, err := d.deps.VolumeBackupSchedules.ClaimVolumeBackupSlot(ctx, s.schedule, s.slot)
+		if err != nil || !claimed {
+			release()
+			return domain.VolumeBackup{}, errors.Join(errVolumeBackupSlotChanged, err)
+		}
+	}
 	dest := cfg.Destination
 	b := domain.VolumeBackup{
 		ID: plan.ID, AppID: app, Origin: opts.Origin, StartedAt: plan.StartedAt,
@@ -65,8 +82,11 @@ func (d *Deployer) StartVolumeBackup(ctx context.Context, app string, opts Volum
 		Object: domain.BackupObject{Endpoint: dest.Endpoint, Bucket: dest.Bucket, Region: dest.Region, Key: "volume-backups/" + app + "/" + plan.ID + ".pantalan-volume-backup"},
 	}
 	setVolumeCaptureDetails(&b, plan)
-	return d.startVolumeBackupWorker(ctx, b, func(ctx context.Context, b domain.VolumeBackup) {
-		capture, _ := d.captureVolumes(ctx, app, b.ID, VolumeCaptureOptions{AllowDowntime: true, Timeout: opts.CaptureTimeout})
+	b, err = d.startVolumeBackupWorker(ctx, b, func(ctx context.Context, b domain.VolumeBackup) {
+		capture, captureErr := func() (VolumeCaptureStatus, error) {
+			defer release()
+			return d.captureVolumes(ctx, app, b.ID, VolumeCaptureOptions{AllowDowntime: true, Timeout: opts.CaptureTimeout, node: plan.NodeID, schedule: opts.schedule})
+		}()
 		if capture.Pending() {
 			b.Phase = domain.VolumeBackupRecovering
 			b.RecoveryError = "Waiting for the App Node to verify the App's prior run state."
@@ -79,11 +99,18 @@ func (d *Deployer) StartVolumeBackup(ctx context.Context, app string, opts Volum
 		if b.StagedBytes == 0 {
 			b.Status, b.Phase = domain.VolumeBackupFailed, domain.VolumeBackupDone
 			b.Error = "The App Node did not finish staging the encrypted Volume Backup. Check the original Deployment and space on the App Node."
+			if errors.Is(captureErr, ErrVolumeBackupWindowMissed) || errors.Is(captureErr, errVolumeBackupSlotChanged) || errors.Is(captureErr, ErrAppVolumeOperation) {
+				b.Error = volumeBackupScheduleReason(captureErr)
+			}
 			d.completeVolumeBackup(ctx, &b)
 			return
 		}
 		d.uploadVolumeBackup(ctx, b, capture, cfg)
 	})
+	if err != nil {
+		release()
+	}
+	return b, err
 }
 
 // VolumeBackup returns one App's history entry, including coordinates for
@@ -180,7 +207,7 @@ func (d *Deployer) reconcileVolumeBackup(ctx context.Context, b domain.VolumeBac
 		b.CleanupError = "Staging cleanup was interrupted. Try again when the App Node is reachable."
 	}
 	if b.CompletedAt == nil {
-		now := d.now().UTC()
+		now := d.deps.Now().UTC()
 		b.CompletedAt = &now
 	}
 	b.Phase = domain.VolumeBackupDone
@@ -411,7 +438,7 @@ func (d *Deployer) cleanVolumeBackup(ctx context.Context, b domain.VolumeBackup)
 }
 
 func (d *Deployer) completeVolumeBackup(ctx context.Context, b *domain.VolumeBackup) bool {
-	now := d.now().UTC()
+	now := d.deps.Now().UTC()
 	b.CompletedAt = &now
 	return d.recordVolumeBackup(ctx, *b)
 }
