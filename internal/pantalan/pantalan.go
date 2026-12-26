@@ -225,6 +225,9 @@ type Running struct {
 	Apps          *service.AppService
 	Nodes         *service.NodeService
 
+	// BuildNodeRegistryRelay is the bound address, or empty if disabled.
+	BuildNodeRegistryRelay string
+
 	handler, adminTools http.Handler
 	workers             sync.WaitGroup
 	mu                  sync.Mutex
@@ -338,13 +341,12 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	// Listened on first: builds on the Build Node name images by the
 	// address it got.
 	var buildNodeRegistry net.Listener
-	relay := ""
 	if e.BuildNodeRegistryRelay != "" {
 		var err error
 		if buildNodeRegistry, err = net.Listen("tcp", e.BuildNodeRegistryRelay); err != nil {
 			return nil, fmt.Errorf("relay the Build Node's registry: %w", err)
 		}
-		relay = buildNodeRegistry.Addr().String()
+		r.BuildNodeRegistryRelay = buildNodeRegistry.Addr().String()
 	}
 	started := false
 	defer func() {
@@ -372,7 +374,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	if e.RecoveryMode {
 		recovery = service.NewRecoveryMode(store, appNodes, serving, databases)
 	}
-	builders := nodes.Builders(e.Builders, e.BuildNodeBuilders, e.BuildNodeRegistry, relay)
+	builders := nodes.Builders(e.Builders, e.BuildNodeBuilders, e.BuildNodeRegistry, r.BuildNodeRegistryRelay)
 	deployer := service.NewDeployer(service.DeployerDeps{
 		Recovery:         recovery,
 		Apps:             store,

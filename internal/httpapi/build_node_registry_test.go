@@ -2,7 +2,6 @@ package httpapi_test
 
 import (
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -17,8 +16,8 @@ import (
 // (ADR 0019).
 
 func TestTheBuildNodesRegistryAnswersOnPantalansNodeThroughTheNodeAgentsLink(t *testing.T) {
-	relay := freeLoopbackAddr(t)
-	s := newSeam(t, withBuildNodeRegistry(fakeRegistry(t), relay))
+	s := newSeam(t)
+	relay := s.registryRelay
 
 	if resp, err := http.Get("http://" + relay + "/v2/"); err == nil {
 		resp.Body.Close()
@@ -109,15 +108,4 @@ func fakeRegistry(t *testing.T) string {
 	}))
 	t.Cleanup(zot.Close)
 	return zot.Listener.Addr().String()
-}
-
-// freeLoopbackAddr is an address on the loopback no one listens on.
-func freeLoopbackAddr(t *testing.T) string {
-	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ln.Close()
-	return ln.Addr().String()
 }
