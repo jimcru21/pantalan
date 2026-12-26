@@ -146,6 +146,7 @@ func TestEveryDatabaseRouteNeedsACredential(t *testing.T) {
 		{http.MethodDelete, "/api/v1/databases/" + id, ""},
 		{http.MethodGet, "/api/v1/databases/" + id + "/backups", ""},
 		{http.MethodPost, "/api/v1/databases/" + id + "/backups", ""},
+		{http.MethodPost, "/api/v1/databases/" + id + "/backups/restore-s3", ""},
 		{http.MethodGet, "/api/v1/databases/" + id + "/backups/x/download", ""},
 		{http.MethodDelete, "/api/v1/databases/" + id + "/backups/x", ""},
 	} {

@@ -77,6 +77,13 @@ type VolumeRestoreStore interface {
 	BackupDestination(context.Context) (domain.BackupDestinationConfig, error)
 }
 
+var (
+	ErrBackupObjectNotFound   = errors.New("S3 object not found")
+	ErrBackupObjectDenied     = errors.New("S3 denied read access")
+	ErrBackupObjectIncomplete = errors.New("incomplete S3 object")
+	ErrBackupDownloadSpace    = errors.New("not enough space to download the S3 object")
+)
+
 type VolumeRestoreDownload func(context.Context, domain.BackupObject, VolumeRestoreCredentials, io.Writer) error
 
 type VolumeRestoreVerify func(context.Context, io.ReaderAt, int64, domain.InstallationBackupTrust) (VolumeRestoreArtifact, error)
@@ -546,6 +553,8 @@ type PinnedContainers interface {
 type ContainerSpec struct {
 	Name  string
 	Image string
+	// AutoRemove discards a one-shot container and its anonymous volumes on exit.
+	AutoRemove bool
 	// Port is published on the Node's loopback for the proxy; 0 publishes
 	// nothing.
 	Port   int

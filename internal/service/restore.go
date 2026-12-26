@@ -36,14 +36,7 @@ func (s *DatabaseService) Restore(ctx context.Context, id, backupID string) (dom
 	if err := s.checkLocalBackup(db, from); err != nil {
 		return domain.Database{}, err
 	}
-	if err := s.refuseBusy(id); err != nil {
-		return domain.Database{}, err
-	}
-	node, d, err := s.deps.AppNodes.Docker(ctx, db.NodeID)
-	if err != nil {
-		return domain.Database{}, err
-	}
-	done, err := s.deps.Turns.Restore(node)
+	rt, done, err := s.restoreTurn(ctx, db)
 	if err != nil {
 		return domain.Database{}, err
 	}
@@ -52,25 +45,58 @@ func (s *DatabaseService) Restore(ctx context.Context, id, backupID string) (dom
 		done()
 		return domain.Database{}, err
 	}
-	// Recorded up front, so a restore cut off by a Pantalan restart shows
-	// as failed; how it ends replaces it, and until then Get hides it.
-	recovery := "restore it to get back"
-	if before.Bucket != "" {
-		recovery = "retrieve it from its S3 bucket; Dashboard restore isn't available for S3 Backups"
-	}
-	cutOff := fmt.Sprintf(`Pantalan stopped while the restore ran, so it may have left the data half restored; if the "Before restore" Backup taken %s is done, %s.`, before.CreatedAt.Format(restoreTimes), recovery)
-	if err := s.deps.Databases.SetDatabaseRestoreError(ctx, id, cutOff); err != nil {
+	if err := s.recordRestoreCutoff(ctx, db, before); err != nil {
 		before.State, before.Error = domain.BackupFailed, "The restore couldn't start."
 		_ = s.finishBackup(context.Background(), db, before)
 		done()
 		return domain.Database{}, err
 	}
-	s.setActivity(id, domain.DatabaseRestoring)
+	return s.launchRestore(db, done, func(ctx context.Context) string {
+		if reason := s.protectRestore(ctx, rt, db, before, destination, false); reason != "" {
+			return reason
+		}
+		return s.load(ctx, rt, db, s.backupPath(db, from), nil, before)
+	}), nil
+}
+
+// restoreTurn reserves the App Node and Database; the caller holds runs.mu.
+func (s *DatabaseService) restoreTurn(ctx context.Context, db domain.Database) (Runtime, func(), error) {
+	if err := s.refuseBusy(db.ID); err != nil {
+		return nil, nil, err
+	}
+	node, d, err := s.deps.AppNodes.Docker(ctx, db.NodeID)
+	if err != nil {
+		return nil, nil, err
+	}
+	done, err := s.deps.Turns.Restore(node)
+	return d.Runtime, done, err
+}
+
+// A restart leaves this message until the Admin dismisses it or retries.
+func (s *DatabaseService) recordRestoreCutoff(ctx context.Context, db domain.Database, before domain.Backup) error {
+	recovery := "restore it to get back"
+	if before.Bucket != "" {
+		recovery = "restore it from its S3 bucket with authorized read credentials"
+	}
+	cutOff := fmt.Sprintf(`Pantalan stopped while the restore ran, so it may have left the data half restored; if the "Before restore" Backup taken %s is done, %s.`, before.CreatedAt.Format(restoreTimes), recovery)
+	return s.deps.Databases.SetDatabaseRestoreError(ctx, db.ID, cutOff)
+}
+
+func (s *DatabaseService) launchRestore(db domain.Database, done func(), work func(context.Context) string) domain.Database {
+	s.setActivity(db.ID, domain.DatabaseRestoring)
 	go func() {
 		defer done()
-		s.restore(d.Runtime, db, from, before, destination)
+		ctx, cancel := context.WithTimeout(context.Background(), backupTimeout)
+		defer cancel()
+		reason := work(ctx)
+		// Record first: a restore is seen to end when the activity goes.
+		if err := s.deps.Databases.SetDatabaseRestoreError(context.Background(), db.ID, reason); err != nil {
+			s.deps.Log.Error("record restore", "database", db.ID, "err", err)
+		}
+		s.deps.Log.Info("restore ended", "database", db.ID, "reason", reason)
+		s.setActivity(db.ID, "")
 	}()
-	return withActivity(db, s.activity(db.ID)), nil
+	return withActivity(db, domain.DatabaseRestoring)
 }
 
 // DismissRestoreError clears why the Database's last restore failed.
@@ -85,53 +111,55 @@ func (s *DatabaseService) DismissRestoreError(ctx context.Context, id string) er
 	return s.deps.Databases.SetDatabaseRestoreError(ctx, id, "")
 }
 
-// restore takes Backup before of db, which runs on rt, then, if it is
-// done, loads Backup from into db, and records how both ended.
-func (s *DatabaseService) restore(rt Runtime, db domain.Database, from, before domain.Backup, destination domain.BackupDestinationConfig) {
-	ctx, cancel := context.WithTimeout(context.Background(), backupTimeout)
-	defer cancel()
+func (s *DatabaseService) protectRestore(ctx context.Context, rt Runtime, db domain.Database, before domain.Backup, destination domain.BackupDestinationConfig, redact bool) string {
 	before = s.performBackup(ctx, rt, db, before, destination)
-	var reason string
+	if redact && before.State == domain.BackupFailed {
+		before.Error = "The Backup failed. Check the target Database, backup storage, and configured destination."
+	}
 	if err := s.finishBackup(context.Background(), db, before); err != nil || before.State != domain.BackupDone {
-		reason = `The restore didn't start: its "Before restore" Backup failed, so the data is as it was.`
-	} else {
-		reason = s.load(ctx, rt, db, from, before)
+		return `The restore didn't start: its "Before restore" Backup failed, so the data is as it was.`
 	}
-	// Record first: a restore is seen to end when the activity goes.
-	if err := s.deps.Databases.SetDatabaseRestoreError(context.Background(), db.ID, reason); err != nil {
-		s.deps.Log.Error("record restore", "database", db.ID, "err", err)
-	}
-	s.deps.Log.Info("restore ended", "database", db.ID, "backup", from.ID, "reason", reason)
-	s.setActivity(db.ID, "")
+	return ""
 }
 
-// load feeds Backup from's file to db's restore command, and returns why
-// it failed, naming Backup before to get back with, or "".
-func (s *DatabaseService) load(ctx context.Context, rt Runtime, db domain.Database, from, before domain.Backup) string {
+// load feeds a local path or a validated S3 staging file to the restore command.
+func (s *DatabaseService) load(ctx context.Context, rt Runtime, db domain.Database, path string, staged *os.File, before domain.Backup) string {
 	engine := engineOf(db.Engine)
 	why := func() string {
-		f, err := os.Open(s.backupPath(db, from))
-		if err != nil {
-			return fmt.Sprintf("open the Backup: %v", err)
+		f := staged
+		if f == nil {
+			var err error
+			f, err = os.Open(path)
+			if err != nil {
+				return fmt.Sprintf("open the Backup: %v", err)
+			}
+			defer f.Close()
 		}
-		defer f.Close()
 		var in io.Reader = f
 		if engine.gzipped {
 			gz, err := gzip.NewReader(f)
 			if err != nil {
 				return fmt.Sprintf("read the Backup: %v", err)
 			}
+			defer gz.Close()
 			in = gz
 		}
-		code, stderr, err := rt.ExecStream(ctx, databaseContainerName(db.ID), RestoreCommand(db), in, io.Discard)
+		cmd := RestoreCommand(db)
+		if staged != nil {
+			cmd = s3DatabaseRestoreCommand(db)
+		}
+		code, stderr, err := rt.ExecStream(ctx, databaseContainerName(db.ID), cmd, in, io.Discard)
 		return execFailure(ctx, "restore", code, stderr, err)
 	}()
 	if why == "" {
 		return ""
 	}
+	if staged != nil {
+		why = "Pantalan couldn't load the Backup. Check engine and version compatibility and the target Database's health."
+	}
 	at := before.CreatedAt.Format(restoreTimes)
 	if before.Bucket != "" {
-		return fmt.Sprintf("The restore failed. Retrieve the \"Before restore\" Backup taken %s from its S3 bucket; Dashboard restore isn't available for it.\n%s", at, why)
+		return fmt.Sprintf("The restore failed. Restore the \"Before restore\" Backup taken %s from its S3 bucket with authorized read credentials.\n%s", at, why)
 	}
 	return fmt.Sprintf(engine.restoreFailed, at, why)
 }

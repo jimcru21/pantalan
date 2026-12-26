@@ -83,9 +83,15 @@ func (r *Runtime) Start(ctx context.Context, spec service.ContainerSpec) (servic
 	args := []string{
 		"run", "--detach",
 		"--name", spec.Name,
-		"--restart", "unless-stopped",
 		"--network", spec.Network,
-		"--network-alias", spec.Alias,
+	}
+	if spec.AutoRemove {
+		args = append(args, "--rm")
+	} else {
+		args = append(args, "--restart", "unless-stopped")
+	}
+	if spec.Alias != "" {
+		args = append(args, "--network-alias", spec.Alias)
 	}
 	if spec.Port != 0 {
 		args = append(args, "--publish", fmt.Sprintf("127.0.0.1::%d", spec.Port))

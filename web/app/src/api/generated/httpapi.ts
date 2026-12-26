@@ -300,6 +300,10 @@ export interface BackupSchedule {
 export interface DatabaseStorage {
   used: number /* int64 */;
 }
+export interface DatabaseS3RestoreRequest {
+  object: domain.BackupObject;
+  read_credentials: VolumeRestoreReadCredentials;
+}
 
 //////////
 // source: domains.go

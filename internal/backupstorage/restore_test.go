@@ -2,6 +2,7 @@ package backupstorage
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -31,7 +32,7 @@ type fullScratchDisk struct{}
 func (fullScratchDisk) Write([]byte) (int, error) { return 0, syscall.ENOSPC }
 
 func TestDownloadExactVolumeBackup(t *testing.T) {
-	for _, outcome := range []string{"exact object", "redirect", "access denied", "partial response", "wrong version", "missing version", "incomplete body"} {
+	for _, outcome := range []string{"exact object", "redirect", "missing object", "access denied", "partial response", "wrong version", "missing version", "incomplete body"} {
 		t.Run(outcome, func(t *testing.T) {
 			const objectKey = "volumes/app-1/a +?#%.backup"
 			const version = "+version/1="
@@ -57,6 +58,9 @@ func TestDownloadExactVolumeBackup(t *testing.T) {
 				case "access denied":
 					w.WriteHeader(http.StatusForbidden)
 					io.WriteString(w, "<Error><Code>AccessDenied</Code><Message>provider text restore-secret</Message></Error>")
+				case "missing object":
+					w.WriteHeader(http.StatusNotFound)
+					io.WriteString(w, "<Error><Code>NoSuchKey</Code><Message>provider text restore-secret</Message></Error>")
 				case "partial response":
 					w.WriteHeader(http.StatusPartialContent)
 					io.WriteString(w, "partial bytes")
@@ -66,6 +70,7 @@ func TestDownloadExactVolumeBackup(t *testing.T) {
 				case "missing version":
 					io.WriteString(w, "unconfirmed bytes")
 				case "incomplete body":
+					w.Header().Set("x-amz-version-id", version)
 					w.Header().Set("Content-Length", "100")
 					io.WriteString(w, "truncated bytes")
 				}
@@ -83,6 +88,14 @@ func TestDownloadExactVolumeBackup(t *testing.T) {
 			}
 			if redirected.Load() {
 				t.Fatal("S3 redirected the download to another origin")
+			}
+			want := map[string]error{
+				"missing object":  service.ErrBackupObjectNotFound,
+				"access denied":   service.ErrBackupObjectDenied,
+				"incomplete body": service.ErrBackupObjectIncomplete,
+			}[outcome]
+			if want != nil && !errors.Is(err, want) {
+				t.Fatalf("download error = %v, want %v", err, want)
 			}
 		})
 	}

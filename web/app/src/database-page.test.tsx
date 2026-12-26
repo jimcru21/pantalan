@@ -886,6 +886,51 @@ describe("restoring a Backup", () => {
     ]);
   });
 
+  it("restores from exact S3 coordinates without Backup history", async () => {
+    const api = databasePageApi();
+    const path = "/api/v1/databases/db1/backups/restore-s3";
+    let payload: unknown;
+    api[`POST ${path}`] = async (request) => {
+      payload = await request.json();
+      const current: Database = { ...db, activity: "restoring" };
+      api["GET /api/v1/databases/db1"] = () => json(current);
+      return json(current, { status: 202 });
+    };
+    const { user, calls } = await openPage("/databases/db1/backups", api);
+    await user.click(screen.getByRole("button", { name: "Restore from S3" }));
+    const dialog = within(screen.getByRole("dialog", { name: "Restore main-db from S3?" }));
+    const submit = dialog.getByRole("button", { name: "Restore from S3" });
+    for (const [label, value] of [
+      ["S3 endpoint", "https://objects.example.test"],
+      ["Signing region", "test-1"],
+      ["Bucket", "shop-backups"],
+      ["Object key", "backups/shop + 1.dump"],
+      ["Read access key", "read-key"],
+      ["Read secret key", "read-secret"],
+      ["Session token (optional)", "read-token"],
+    ] as const) {
+      await user.type(dialog.getByLabelText(label), value);
+    }
+    expect(submit).toBeDisabled();
+    expect(calls.filter((call) => call.method === "POST")).toHaveLength(0);
+    await user.type(dialog.getByLabelText("Type main-db to confirm"), "main-db");
+    await user.click(submit);
+    expect(await screen.findByText("Restoring")).toBeVisible();
+    expect(payload).toEqual({
+      object: {
+        endpoint: "https://objects.example.test",
+        region: "test-1",
+        bucket: "shop-backups",
+        key: "backups/shop + 1.dump",
+      },
+      read_credentials: {
+        access_key: "read-key",
+        secret_key: "read-secret",
+        session_token: "read-token",
+      },
+    });
+  });
+
   it("is offered only while the Database runs", async () => {
     await openPage("/databases/db1/backups", databasePageApi({ state: "stopped" }, [], backups));
     const table = await screen.findByRole("table", { name: "Backups" });

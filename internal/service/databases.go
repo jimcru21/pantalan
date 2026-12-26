@@ -49,6 +49,7 @@ type DatabaseDeps struct {
 	BackupDir          string
 	BackupDestinations BackupDestinations
 	BackupUpload       BackupUploader
+	BackupDownload     VolumeRestoreDownload
 	RecoveryBackup     func(context.Context, string, domain.BackupKind) error
 	// Projects names a Database's Project in its Notifications.
 	Projects ProjectRepository

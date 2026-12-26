@@ -10,6 +10,7 @@ import type {
   Database,
   DatabaseConnection,
   DatabasePassword,
+  DatabaseS3RestoreRequest,
   DatabaseSettings,
   DatabaseSize,
   DatabaseStorage,
@@ -120,6 +121,20 @@ export function useRestoreBackup(id: string) {
       request<Database>(databasePaths.restore(id, backupId), { method: "POST" }),
     onSuccess: () => void client.invalidateQueries({ queryKey: databaseKeys.one(id) }),
   });
+}
+
+/** Restore from S3 without putting read credentials in a mutation cache. */
+export async function restoreDatabaseFromS3(
+  client: QueryClient,
+  id: string,
+  body: DatabaseS3RestoreRequest,
+) {
+  const database = await request<Database>(databasePaths.restoreS3(id), {
+    method: "POST",
+    json: body,
+  });
+  void client.invalidateQueries({ queryKey: databaseKeys.one(id) });
+  return database;
 }
 
 /** DELETE one of the Database's Backups, and its file. */

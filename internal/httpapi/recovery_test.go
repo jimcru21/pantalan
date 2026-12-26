@@ -235,6 +235,9 @@ func TestRecoveryModeRequiresExplicitPersistentDatabaseDataDecision(t *testing.T
 	if got := s.do(http.MethodPost, "/api/v1/databases/"+db+"/start", "", withToken(adminToken)); got.status != http.StatusConflict {
 		t.Fatalf("ordinary Database start bypassed review: %d %s", got.status, got.body)
 	}
+	if got := s.do(http.MethodPost, "/api/v1/databases/"+db+"/backups/restore-s3", "{}", withToken(adminToken)); got.status != http.StatusConflict {
+		t.Fatalf("S3 restore bypassed Recovery Mode: %d %s", got.status, got.body)
+	}
 	s.runtime.writeVolume(name, "restored from external backup")
 	s.recoveryAction(http.StatusConflict, "accept-empty-database", db, "")
 	s.recoveryAction(http.StatusNoContent, "restore-database-data", db, "")
