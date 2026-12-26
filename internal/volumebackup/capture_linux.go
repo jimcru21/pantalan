@@ -91,6 +91,7 @@ func Estimate(ctx context.Context, recipient string, sources []Source) (uint64, 
 	for i, source := range sources {
 		volumes[i] = source.Volume
 	}
+	sortVolumes(volumes)
 	if err := validateVolumes(volumes); err != nil {
 		return 0, err
 	}

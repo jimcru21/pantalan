@@ -31,13 +31,7 @@ func TestCleanNodeRecoveryDrill(t *testing.T) {
 	if os.Getenv("INSTALLTEST_RECOVERY_DRILL") != "1" {
 		t.Skip("opt-in: see docs/development.md for the real Dashboard and disposable Docker requirements")
 	}
-	if _, ok := substrate.(*containers); !ok {
-		t.Fatal("this drill requires the privileged systemd container substrate")
-	}
-	if !slices.Contains(selectedDistros(t), "debian-12") {
-		t.Fatal("the recovery drill requires INSTALLTEST_DISTROS to include debian-12")
-	}
-	d := distros[0]
+	d := recoveryDrillDistro(t)
 	source := installAppNode(t, d)
 	dest := substrate.Boot(t, d, DockerOK)
 	if source.Addr() == dest.Addr() {
@@ -319,6 +313,17 @@ func TestCleanNodeRecoveryDrill(t *testing.T) {
 	t.Log("Dashboard activated, rejected mismatched manual DNS, saved partial holds across restart, then completed; Deployment and HTTP persisted in normal mode")
 }
 
+func recoveryDrillDistro(t *testing.T) Distro {
+	t.Helper()
+	if _, ok := substrate.(*containers); !ok {
+		t.Fatal("this drill requires the privileged systemd container substrate")
+	}
+	if !slices.Contains(selectedDistros(t), "debian-12") {
+		t.Fatal("the recovery drill requires INSTALLTEST_DISTROS to include debian-12")
+	}
+	return distros[0]
+}
+
 func putRecoveryInput(t *testing.T, n Node, path, data string) {
 	t.Helper()
 	if r := n.Run(t, Cmd{Script: "umask 077; cat >" + shellQuote(path), Stdin: data}); r.Code != 0 {
@@ -462,6 +467,11 @@ func browserRecovery(t *testing.T, opts map[string]string) {
 	}
 	cmd.Stdin = bytes.NewReader(body)
 	if log, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("Dashboard %s: %v\n%s", opts["phase"], err, bytes.ReplaceAll(log, []byte(opts["password"]), []byte("[redacted]")))
+		for _, field := range []string{"password", "key", "readKey", "readSecret"} {
+			if opts[field] != "" {
+				log = bytes.ReplaceAll(log, []byte(opts[field]), []byte("[redacted]"))
+			}
+		}
+		t.Fatalf("Dashboard %s: %v\n%s", opts["phase"], err, log)
 	}
 }

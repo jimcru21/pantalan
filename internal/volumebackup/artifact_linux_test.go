@@ -34,8 +34,13 @@ func TestArtifactRoundTrip(t *testing.T) {
 	must(t, os.Chtimes(filepath.Join(src, "data"), atime, mtime))
 	must(t, os.Chtimes(src, atime, mtime))
 	keys, trust, sign := identity(t)
+	estimate, err := volumebackup.Estimate(ctx, keys.Recipient, sources)
+	must(t, err)
 	want := manifest(sources)
 	artifact := captureArtifact(t, sources, want, keys, sign)
+	if size := fileSize(t, artifact); estimate < uint64(size) {
+		t.Fatalf("preflight estimate %d bytes is below the artifact size %d", estimate, size)
+	}
 	verified, err := volumebackup.Verify(ctx, artifact, fileSize(t, artifact), trust)
 	must(t, err)
 	got := verified.Manifest()

@@ -30,6 +30,11 @@ const recoveryBucket = "installation-drill"
 // listener is also a witness for any S3 requests made by the restored service.
 func recoveryStorage(t *testing.T, nodes ...Node) (config map[string]string, reader *s3.Client, requests *atomic.Int64) {
 	t.Helper()
+	return recoveryStorageWithFault(t, nil, nodes...)
+}
+
+func recoveryStorageWithFault(t *testing.T, fault func(http.ResponseWriter, *http.Request) bool, nodes ...Node) (config map[string]string, reader *s3.Client, requests *atomic.Int64) {
+	t.Helper()
 	const image = "dxflrs/garage:v2.6.0@sha256:4b5a318fc9fe2fbec5d3af590eeafe05d83492e6411266fa0b9e215c20264013"
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
@@ -97,6 +102,9 @@ api_bind_addr = "0.0.0.0:3900"
 	requests = new(atomic.Int64)
 	srv := &http.Server{ReadHeaderTimeout: 10 * time.Second, TLSConfig: &tls.Config{Certificates: []tls.Certificate{cert}}, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)
+		if fault != nil && fault(w, r) {
+			return
+		}
 		proxy.ServeHTTP(w, r)
 	})}
 	go srv.ServeTLS(ln, "", "")
