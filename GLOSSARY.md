@@ -89,6 +89,22 @@ _Avoid_: Workspace, stack, environment
 Something the Admin deploys from one **Source**, assigned to one **App Node** and belonging to exactly one **Project**. It can change Projects without changing Nodes, and can change Nodes only if it has no **Volumes**. It is served at its **Domains** if it has any; without one only Apps in its Project reach it, by its **Internal name**. An App is not deployed, deploying, running, stopped or failed. It is running while it has a live **Deployment** the Admin hasn't stopped, and deploying or failed while it has none and its newest Deployment is on its way or failed; a newer Deployment on its way or failed leaves the state of an App that has a live one as it is. Stopping it keeps it stopped, across restarts of the **Node** too, until the Admin starts it or a new **Deployment** goes live; restarting it restarts its live Deployment's revision without a new Deployment.
 _Avoid_: Service, application
 
+**Installation Backup**:
+An encrypted copy of a Pantalan installation's state, configuration, secrets and identity for recovery or migration to a replacement **Node**. It includes **App** and **Database** definitions, but not **Volume** files, Database contents, images or containers.
+_Avoid_: Backup, snapshot, clone
+
+**Recovery Key**:
+The private key the **Admin** keeps separately from Pantalan to decrypt **Installation Backups** made with its matching public key.
+_Avoid_: Admin Token, recovery password
+
+**Recovery Kit**:
+The material the **Admin** keeps off the **Node** to identify, retrieve, verify and decrypt an **Installation Backup**. It includes the **Recovery Key** and the installation's trusted signing fingerprint, but not access credentials for the backup destination.
+_Avoid_: Installation Backup, Recovery Key
+
+**Recovery Mode**:
+The state of a restored Pantalan installation while the **Admin** checks its **Nodes** and workloads against the **Installation Backup**. Automatic changes remain suspended until the Admin completes recovery.
+_Avoid_: Maintenance mode, safe mode
+
 **Backup**:
 A copy of one **Database**'s data taken at one moment, kept on the **Node** Pantalan is installed on or in an S3 bucket. The **Admin** can download or restore local Backups from the **Dashboard**, and can retrieve S3 Backups from their bucket. A Redis Database has no Backups.
 _Avoid_: Snapshot, dump, export
