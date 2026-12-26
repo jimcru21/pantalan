@@ -30,6 +30,23 @@ func CheckNormalStartup(dataDir string) error {
 	return nil
 }
 
+// RequireRecovery accepts only the recognized handoff, never ordinary state.
+// The caller must hold Lock.
+func RequireRecovery(dataDir string) error {
+	pending, err := readRecovery(dataDir)
+	if err != nil {
+		return err
+	}
+	if !pending {
+		return errors.New("missing Recovery Mode handoff")
+	}
+	db, err := os.Lstat(filepath.Join(dataDir, "pantalan.db"))
+	if err != nil || !db.Mode().IsRegular() || db.Size() == 0 {
+		return errors.New("missing restored installation database")
+	}
+	return nil
+}
+
 // StageRecovery persists the Recovery Mode handoff. The installer must hold
 // Lock, ensure dataDir itself is durable, and call this on a clean destination
 // before publishing the restored database or enabling/starting the service.

@@ -1,0 +1,136 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"filippo.io/age"
+	"github.com/pantalan/pantalan/internal/config"
+)
+
+func TestInstallationRestoreStagesVerifiedState(t *testing.T) {
+	const webhook = " a '$`\"\\\nsecond line "
+	env := append(adminEnv(t), "PANTALAN_ADMIN_TOKEN=test-private-token", "PANTALAN_WEBHOOK_SECRET="+webhook,
+		"PANTALAN_PUBLIC_IP=192.0.2.1", "PANTALAN_DASHBOARD_ADDR=:9443", "PANTALAN_FIREWALL=ufw")
+	createAdmin(t, env, "Alice")
+	source := lookupIn(env)("PANTALAN_DATA_DIR")
+	key, err := age.GenerateX25519Identity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cli := func(args ...string) string {
+		t.Helper()
+		got := runCLI(t, t.Context(), env, args...)
+		if got.code != 0 {
+			t.Fatalf("%s: %s %s", args[0], got.stdout, got.stderr)
+		}
+		return got.stdout
+	}
+	cli("tls", "regenerate")
+	kit := cli("installation-backup-keys", "set-recipient", key.Recipient().String())
+	dir := t.TempDir()
+	write := func(name, contents string) string {
+		t.Helper()
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	read := func(path string) []byte {
+		t.Helper()
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+
+	// Schema 69 already has the signing identity, but the selected Release
+	// must apply the backup-history migration on a scratch database to verify it.
+	db, err := sql.Open("sqlite", filepath.Join(source, "pantalan.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.ExecContext(t.Context(), `DROP TABLE installation_backups;
+		DROP TABLE installation_backup_schedule; PRAGMA user_version=69;`)
+	if closeErr := db.Close(); err != nil || closeErr != nil {
+		t.Fatalf("prepare older schema: %v, %v", err, closeErr)
+	}
+	artifact := filepath.Join(dir, "installation.backup")
+	cli("installation-backup", "create", "--from-env", artifact)
+	kitPath, keyPath := write("kit.json", kit), write("key.txt", key.String())
+	stage := filepath.Join(dir, "new")
+	for _, tc := range []struct{ artifact, key, want string }{
+		{artifact, write("wrong.txt", "not an age private key"), "invalid Recovery Key"},
+		{write("damaged.backup", string(read(artifact)[:8])), keyPath, "truncated"},
+	} {
+		if got := runCLI(t, t.Context(), nil, "installation-backup", "restore-stage", stage, tc.artifact, kitPath, tc.key); got.code != 1 ||
+			!strings.Contains(got.stderr, tc.want) || strings.Contains(got.stderr, key.String()) {
+			t.Fatalf("stage invalid input: %+v", got)
+		}
+		if _, err := os.Lstat(stage); !os.IsNotExist(err) {
+			t.Fatalf("invalid input left a restore stage: %v", err)
+		}
+	}
+	cli("installation-backup", "restore-stage", stage, artifact, kitPath, keyPath)
+	restored := filepath.Join(stage, "data")
+	if !bytes.Equal(read(filepath.Join(source, "tls/key.pem")), read(filepath.Join(restored, "tls/key.pem"))) {
+		t.Fatal("restore did not preserve the Dashboard TLS identity")
+	}
+	settings, err := config.InstalledSettings(filepath.Join(stage, "pantalan.env"), "/var/lib/pantalan")
+	if err != nil || settings["PANTALAN_ADMIN_TOKEN"] != "test-private-token" || settings["PANTALAN_WEBHOOK_SECRET"] != webhook ||
+		settings["PANTALAN_DASHBOARD_ADDR"] != ":9443" || settings["PANTALAN_PUBLIC_IP"] != "" {
+		t.Fatal("restored environment did not preserve portable settings")
+	}
+	if err := filepath.WalkDir(stage, func(path string, entry os.DirEntry, err error) error {
+		if err == nil && !entry.IsDir() && bytes.Contains(read(path), []byte(key.String())) {
+			t.Error("restore stage contains the private Recovery Key")
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	bootEnv := []string{"PANTALAN_DATA_DIR=" + restored, "PANTALAN_ADMIN_TOKEN=test-private-token"}
+	if got := runCLI(t, t.Context(), bootEnv, "admin", "show"); got.code != 0 || strings.TrimSpace(got.stdout) != "alice" {
+		t.Fatalf("read restored Admin: %+v", got)
+	}
+	dbPath := filepath.Join(restored, "pantalan.db")
+	before := read(dbPath)
+	if got := runCLI(t, t.Context(), bootEnv, "serve"); got.code != 1 || !strings.Contains(got.stdout, "Recovery Mode") {
+		t.Fatalf("ordinary startup not blocked: %+v", got)
+	}
+	// Use a real systemd-style notification socket, not an exit code from a
+	// fake service. Restart twice; neither boot may open or migrate SQLite.
+	socket := "@pantalan-restore-" + filepath.Base(dir) + "-" + key.Recipient().String()
+	listener, err := net.ListenUnixgram("unixgram", &net.UnixAddr{Name: socket, Net: "unixgram"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	for range 2 {
+		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+		done := make(chan int, 1)
+		go func() { done <- runCLI(t, ctx, append(bootEnv, "NOTIFY_SOCKET="+socket), "recovery-boot").code }()
+		if err := listener.SetReadDeadline(time.Now().Add(2 * time.Second)); err != nil {
+			cancel()
+			t.Fatal(err)
+		}
+		var reply [256]byte
+		n, _, err := listener.ReadFromUnix(reply[:])
+		cancel()
+		if code := <-done; code != 0 || err != nil || !bytes.Contains(reply[:n], []byte("READY=1\nSTATUS=Recovery Mode")) {
+			t.Fatalf("Recovery Mode did not notify readiness: code=%d, error=%v", code, err)
+		}
+	}
+	if !bytes.Equal(before, read(dbPath)) {
+		t.Fatal("quarantined startup changed the restored database")
+	}
+}

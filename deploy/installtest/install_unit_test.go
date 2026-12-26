@@ -26,8 +26,10 @@ import (
 
 // hostCommands fail loudly in the decisions' PATH, so a probe a case
 // forgot to stub can't reach the real host.
-var hostCommands = []string{"apt-get", "curl", "docker", "dpkg", "dpkg-query", "id", "install", "ip",
-	"journalctl", "mktemp", "ss", "sshd", "systemctl", "ufw", "unshare", "useradd", "usermod"}
+var hostCommands = []string{
+	"apt-get", "curl", "docker", "dpkg", "dpkg-query", "id", "install", "ip",
+	"journalctl", "mktemp", "ss", "sshd", "systemctl", "ufw", "unshare", "useradd", "usermod",
+}
 
 // decisionHost is the host a decision runs against: every probe reports a
 // bare Node (nothing installed, listening or running, no terminal) unless
@@ -205,6 +207,41 @@ main --version v99.0.0
 	assertDecision(t, r, 1, "Recovery Mode")
 }
 
+func TestRestoreInstallerRefusesRetainedStateBeforeDownloading(t *testing.T) {
+	for _, path := range []string{"data/pantalan.db", "config/pantalan.env", "bin/pantalan", "unit/pantalan.service"} {
+		t.Run(path, func(t *testing.T) {
+			r := runSourced(t, map[string]string{path: "existing installation"}, `
+DATA_DIR=$HOST_ROOT/data
+CONFIG_DIR=$HOST_ROOT/config
+FINISHED_FILE=$CONFIG_DIR/installed
+BIN=$HOST_ROOT/bin/pantalan
+UNIT_FILE=$HOST_ROOT/unit/pantalan.service
+DROPIN_DIR=$UNIT_FILE.d
+require_root() { :; }
+lock_installer() { :; }
+check_os() { :; }
+check_arch() { :; }
+check_systemd() { :; }
+check_tools() { :; }
+systemctl() { :; }
+resolve_version() { echo "not stubbed: resolve_version" >&2; exit 97; }
+main --restore missing --recovery-kit missing
+`)
+			assertDecision(t, r, 1, "requires a clean Node", filepath.Dir(path))
+		})
+	}
+}
+
+func TestRestoreInstallerRejectsOrdinaryInstallAndRemovalFlags(t *testing.T) {
+	for _, flags := range []string{"--admin-user admin", "--dashboard-port 1234", "--uninstall", "--purge --yes"} {
+		t.Run(flags, func(t *testing.T) {
+			r := runSourced(t, nil, "main --restore backup --recovery-kit kit "+flags)
+			assertDecision(t, r, 1, "--restore")
+		})
+	}
+	assertDecision(t, runSourced(t, nil, "main --restore backup --recovery-kit kit --force"), 1, "unknown option --force")
+}
+
 func TestExplicitReleaseUsesItsInstallerBeforeChangingTheNode(t *testing.T) {
 	source, err := os.ReadFile(installScript(t))
 	if err != nil {
@@ -255,7 +292,11 @@ printf 'Selected release installer: <%s>\n' "$@"
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			dir := t.TempDir()
+			if err := os.Mkdir(filepath.Join(dir, "run"), 0o700); err != nil {
+				t.Fatal(err)
+			}
 			script := strings.Replace(string(source), "@VERSION@", c.builtIn, 1)
+			script = strings.Replace(script, "HOST_ROOT=\n", "HOST_ROOT="+dir+"\n", 1)
 			script = strings.Replace(script, "LOG_FILE=/var/log/pantalan-install.log", "LOG_FILE="+filepath.Join(dir, "test.log"), 1)
 			flags := []string{"--admin-user", "Alice", "--version=" + selected, "--no-firewall"}
 			args := []string{"-s", "--"}

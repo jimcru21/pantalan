@@ -116,6 +116,7 @@ var commands = map[string]command{
 	"ssh-status":               {run: sshStatusCmd},     // stays root: reads and changes OpenSSH
 	"ssh-recover":              {run: sshRecoverCmd},
 	"serve":                    {opensDataDir: true, run: serveCmd},
+	"recovery-boot":            {opensDataDir: true, run: recoveryBootCmd}, // only for the restore installer
 	"tls":                      {opensDataDir: true, run: tlsCmd},
 	"installation-backup-keys": {opensDataDir: true, run: installationBackupKeysCmd},
 	"installation-backup":      {run: installationBackupCmd},

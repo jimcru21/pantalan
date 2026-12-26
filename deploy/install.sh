@@ -82,6 +82,9 @@ OPT_UNINSTALL=
 OPT_PURGE=
 OPT_YES=
 OPT_NO_FIREWALL=
+OPT_RESTORE=
+OPT_RECOVERY_KIT=
+OPT_RECOVERY_KEY=
 
 # What the steps found out or decided.
 STEP=checks
@@ -147,6 +150,9 @@ Options:
   --dashboard-port N    the Dashboard's HTTPS port (default $DEFAULT_DASHBOARD_PORT)
   --version vX.Y.Z      install this release instead of $DEFAULT_VERSION
   --no-firewall         leave the firewall alone, now and on every re-run
+  --restore FILE        restore an Installation Backup on a clean Node
+  --recovery-kit FILE   independent Recovery Kit for --restore
+  --recovery-key FILE   separate private Recovery Key file, if the kit has no key
   --uninstall           remove the service and binary; keep data, config and apps
   --purge               remove everything --uninstall keeps too (asks you to type purge)
   --yes                 with --purge and no terminal: purge without asking
@@ -386,7 +392,7 @@ session_ssh_port() {
 # password, which is printed to the terminal only.
 
 start_log() {
-	TMP_DIR=$(mktemp -d /tmp/pantalan-install.XXXXXX)
+	[ -n "$TMP_DIR" ] || TMP_DIR=$(mktemp -d /tmp/pantalan-install.XXXXXX)
 	(umask 077 && : >>"$LOG_FILE")
 	chown root:root "$LOG_FILE"
 	chmod 0600 "$LOG_FILE"
@@ -408,7 +414,8 @@ stop_log() {
 on_exit() {
 	oe_code=$?
 	if [ "$oe_code" -ne 0 ]; then
-		printf '\npantalan-install: failed during "%s". The full log is %s.\n' "$STEP" "$LOG_FILE" >&2
+		printf '\npantalan-install: failed during "%s".\n' "$STEP" >&2
+		[ -z "$TEE_PID" ] || printf 'The full log is %s.\n' "$LOG_FILE" >&2
 		printf 'Fix the problem above and run the same command again: it picks up where it stopped.\n' >&2
 	fi
 	stop_log
@@ -422,7 +429,7 @@ on_exit() {
 parse_args() {
 	while [ $# -gt 0 ]; do
 		case $1 in
-		--admin-user | --dashboard-port | --version)
+		--admin-user | --dashboard-port | --version | --restore | --recovery-kit | --recovery-key)
 			if [ $# -lt 2 ] || [ -z "$2" ]; then
 				die "$1 needs a value"
 			fi
@@ -430,7 +437,7 @@ parse_args() {
 			pa_flag=$1
 			shift 2
 			;;
-		--admin-user=* | --dashboard-port=* | --version=*)
+		--admin-user=* | --dashboard-port=* | --version=* | --restore=* | --recovery-kit=* | --recovery-key=*)
 			pa_value=${1#*=}
 			pa_flag=${1%%=*}
 			[ -n "$pa_value" ] || die "$pa_flag needs a value"
@@ -454,6 +461,9 @@ parse_args() {
 		--purge) OPT_PURGE=1 ;;
 		--yes) OPT_YES=1 ;;
 		--no-firewall) OPT_NO_FIREWALL=1 ;;
+		--restore) OPT_RESTORE=$pa_value ;;
+		--recovery-kit) OPT_RECOVERY_KIT=$pa_value ;;
+		--recovery-key) OPT_RECOVERY_KEY=$pa_value ;;
 		esac
 	done
 	check_flag_combinations
@@ -462,6 +472,13 @@ parse_args() {
 # check_flag_combinations: --yes only answers --purge's question, and the
 # install flags mean nothing to a removal.
 check_flag_combinations() {
+	if [ -n "$OPT_RESTORE" ]; then
+		[ -n "$OPT_RECOVERY_KIT" ] || die "--restore requires --recovery-kit"
+		[ -z "$OPT_UNINSTALL$OPT_PURGE$OPT_YES$OPT_ADMIN_USER$OPT_DASHBOARD_PORT$OPT_NO_FIREWALL" ] ||
+			die "--restore accepts only the Recovery Kit, optional Recovery Key file, and --version options"
+	elif [ -n "$OPT_RECOVERY_KIT$OPT_RECOVERY_KEY" ]; then
+		die "--recovery-kit and --recovery-key require --restore"
+	fi
 	if [ -n "$OPT_YES" ] && [ -z "$OPT_PURGE" ]; then
 		die "--yes is only valid with --purge (it confirms the purge when there's no terminal to type purge on)"
 	fi
@@ -930,9 +947,7 @@ refuse_recovery_install() {
 	fi
 }
 
-# Release the directory flock before running commands that migrate the database
-# or restarting the service, which also takes it during startup.
-setup_files() (
+ensure_service_user() {
 	if ! getent passwd "$SERVICE_USER" >/dev/null; then
 		useradd --system --user-group --home-dir "$DATA_DIR" --no-create-home \
 			--shell /usr/sbin/nologin --comment "Pantalan service" "$SERVICE_USER"
@@ -940,6 +955,12 @@ setup_files() (
 	# The docker group is effectively root: the unit's hardening is defence
 	# in depth, not a boundary.
 	usermod --append --groups docker "$SERVICE_USER"
+}
+
+# Release the directory flock before running commands that migrate the database
+# or restarting the service, which also takes it during startup.
+setup_files() (
+	ensure_service_user
 	install -d -m 0750 -o "$SERVICE_USER" -g "$SERVICE_USER" "$DATA_DIR"
 	lock_installation_state
 	refuse_recovery_install
@@ -1043,7 +1064,13 @@ start_service() {
 # write_unit overwrites the unit on every run; local changes belong in
 # pantalan.service.d/ drop-ins.
 write_unit() {
-	cat >"$UNIT_FILE.new" <<EOF
+	print_unit simple serve >"$UNIT_FILE.new"
+	chmod 0644 "$UNIT_FILE.new"
+	mv -f "$UNIT_FILE.new" "$UNIT_FILE"
+}
+
+print_unit() {
+	cat <<EOF
 # Written by the Pantalan installer and replaced on every run. Put your own
 # changes in /etc/systemd/system/pantalan.service.d/*.conf.
 [Unit]
@@ -1053,11 +1080,11 @@ Wants=network-online.target docker.service
 After=network-online.target docker.service
 
 [Service]
-Type=simple
+Type=$1
 User=$SERVICE_USER
 Group=$SERVICE_USER
 EnvironmentFile=$ENV_FILE
-ExecStart=$BIN serve
+ExecStart=$BIN $2
 Restart=on-failure
 RestartSec=2s
 AmbientCapabilities=CAP_NET_BIND_SERVICE
@@ -1070,8 +1097,6 @@ PrivateTmp=yes
 [Install]
 WantedBy=multi-user.target
 EOF
-	chmod 0644 "$UNIT_FILE.new"
-	mv -f "$UNIT_FILE.new" "$UNIT_FILE"
 }
 
 # write_upgrade_units overwrites, on every run like the service's unit, the
@@ -1962,12 +1987,206 @@ turn_on_live_restore() {
 	quietly systemctl reload docker.service
 }
 
+# Serialize restore with this installer's ordinary install and removal paths.
+lock_installer() {
+	(umask 077; : >>"$HOST_ROOT/run/pantalan-installer.lock")
+	exec 7<"$HOST_ROOT/run/pantalan-installer.lock"
+	flock -n 7 || die "another Pantalan installer is running; try again"
+}
+
+path_present() { [ -e "$1" ] || [ -L "$1" ]; }
+
+restore_occupied() {
+	die "restore requires a clean Node; found existing Pantalan installation state ($1). Nothing was replaced."
+}
+
+restore_same_file() {
+	if [ -L "$2" ] || [ ! -f "$2" ] || ! cmp -s "$1" "$2"; then
+		restore_occupied "$2"
+	fi
+}
+
+restore_check_destination() {
+	! path_present "$FINISHED_FILE" || restore_occupied "$FINISHED_FILE"
+	for rc_path in "$DROPIN_DIR" "$BIN.new" "$UNIT_FILE.new" "$UPGRADE_PATH_UNIT" "$UPGRADE_UNIT" \
+		"$FIREWALL_SOCKET_UNIT" "$FIREWALL_UNIT" "$SSH_PROTECTION_SOCKET_UNIT" "$SSH_PROTECTION_UNIT" \
+		"$SSH_STATUS_SOCKET_UNIT" "$SSH_STATUS_UNIT"; do
+		! path_present "$rc_path" || restore_occupied "$rc_path"
+	done
+	rc_fragment=$(systemctl show --property FragmentPath --value pantalan.service) ||
+		die "cannot check for an existing pantalan.service"
+	rc_dropins=$(systemctl show --property DropInPaths --value pantalan.service) ||
+		die "cannot check for existing pantalan.service overrides"
+	[ -z "$rc_dropins" ] || restore_occupied "pantalan.service overrides"
+	if ! path_present "$RESTORE_DIR"; then
+		for rc_path in "$DATA_DIR" "$CONFIG_DIR" "$BIN" "$UNIT_FILE"; do
+			! path_present "$rc_path" || restore_occupied "$rc_path"
+		done
+		if [ -n "$rc_fragment" ] || unit_active pantalan.service || unit_enabled pantalan.service; then
+			restore_occupied "pantalan.service"
+		fi
+		if getent passwd "$SERVICE_USER" >/dev/null || getent group "$SERVICE_USER" >/dev/null; then
+			restore_occupied "the Pantalan service account"
+		fi
+		return 0
+	fi
+
+	# A private receipt is the only evidence that existing paths could
+	# belong to this restore. The files and directory inode must also match.
+	if [ -L "$RESTORE_DIR" ] || [ ! -d "$RESTORE_DIR" ] || [ "$(stat -c '%u:%a' "$RESTORE_DIR")" != '0:700' ] ||
+		[ ! -f "$RESTORE_DIR/receipt" ]; then
+		restore_occupied "$RESTORE_DIR"
+	fi
+	[ -z "$rc_fragment" ] || [ "$rc_fragment" = "$UNIT_FILE" ] || restore_occupied "pantalan.service"
+	if path_present "$DATA_DIR"; then
+		if [ -L "$DATA_DIR" ] || [ "$(stat -c '%d:%i' "$DATA_DIR")" != "$(cat "$RESTORE_DIR/data-inode")" ]; then
+			restore_occupied "$DATA_DIR"
+		fi
+	fi
+	if path_present "$CONFIG_DIR"; then
+		if [ -L "$CONFIG_DIR" ] || [ ! -d "$CONFIG_DIR" ]; then
+			restore_occupied "$CONFIG_DIR"
+		fi
+		rc_extra=$(find "$CONFIG_DIR" -mindepth 1 -maxdepth 1 ! -name pantalan.env -print -quit) ||
+			die "cannot inspect the existing configuration directory"
+		[ -z "$rc_extra" ] || restore_occupied "$CONFIG_DIR"
+		restore_same_file "$RESTORE_DIR/pantalan.env" "$ENV_FILE"
+	fi
+	! path_present "$BIN" || restore_same_file "$RESTORE_DIR/pantalan" "$BIN"
+	! path_present "$UNIT_FILE" || restore_same_file "$RESTORE_DIR/pantalan.service" "$UNIT_FILE"
+}
+
+# The scratch and destination for each rename are on the same filesystem.
+# GNU mv -n must be checked: it can return success when it skipped a target.
+restore_publish_dir() {
+	if ! mv -nT "$1" "$2" || path_present "$1"; then
+		restore_occupied "$2"
+	fi
+	sync -f "$2"
+}
+
+restore_publish_file() (
+	rp_src=$1 rp_dest=$2 rp_mode=$3
+	if path_present "$rp_dest"; then
+		restore_same_file "$rp_src" "$rp_dest"
+		return 0
+	fi
+	rp_tmp=$(mktemp "$rp_dest.restore.XXXXXX")
+	trap 'rm -f "$rp_tmp"' EXIT
+	install -m "$rp_mode" -o root -g root "$rp_src" "$rp_tmp"
+	sync -f "$rp_tmp"
+	ln -T "$rp_tmp" "$rp_dest" || restore_occupied "$rp_dest"
+	sync -f "$rp_dest"
+)
+
+restore_publish_config() (
+	path_present "$CONFIG_DIR" && return 0
+	rp_config=$(mktemp -d "$CONFIG_DIR.restore.XXXXXX")
+	trap 'rm -f "$rp_config/pantalan.env"; rmdir "$rp_config" 2>/dev/null || :' EXIT
+	install -m 0640 -o root -g "$SERVICE_USER" "$RESTORE_DIR/pantalan.env" "$rp_config/pantalan.env"
+	chown "root:$SERVICE_USER" "$rp_config"
+	chmod 0750 "$rp_config"
+	sync -f "$rp_config"
+	restore_publish_dir "$rp_config" "$CONFIG_DIR"
+)
+
+restore_installation() {
+	RESTORE_DIR=$DATA_DIR.restore
+	step "Checking the replacement Node"
+	check_os
+	check_arch
+	check_systemd
+	check_tools
+	restore_check_destination
+	resolve_version
+	classify_docker
+
+	# Use the selected Release's binary, not another Release's installer:
+	# an older script cannot be trusted to recognize the restore flags.
+	TMP_DIR=$(mktemp -d "${DATA_DIR%/*}/.pantalan-restore.XXXXXX")
+	trap on_exit EXIT
+	trap 'exit 130' INT
+	trap 'exit 143' TERM
+	step "Verifying the Installation Backup"
+	download_release
+	ri_stage=$TMP_DIR/prepared
+	set -- installation-backup restore-stage "$ri_stage" "$OPT_RESTORE" "$OPT_RECOVERY_KIT"
+	[ -z "$OPT_RECOVERY_KEY" ] || set -- "$@" "$OPT_RECOVERY_KEY"
+	"$NEW_BIN" "$@" || die "could not verify and stage the Installation Backup; use a compatible Release and the matching Recovery Kit"
+	ri_protocol=$(PANTALAN_DATA_DIR="$ri_stage/data" "$NEW_BIN" recovery-boot --check) ||
+		die "the selected Release cannot start in Recovery Mode"
+	[ "$ri_protocol" = pantalan-recovery-v1 ] || die "the selected Release does not support this Recovery Mode handoff"
+
+	restore_check_destination
+	print_unit notify recovery-boot >"$ri_stage/pantalan.service"
+	if path_present "$RESTORE_DIR"; then
+		cmp -s "$ri_stage/receipt" "$RESTORE_DIR/receipt" ||
+			die "an incomplete restore exists; retry with the same Installation Backup and Release"
+		ri_data=$RESTORE_DIR/data
+		if path_present "$DATA_DIR"; then
+			ri_data=$DATA_DIR
+		fi
+		if ! diff -qr --no-dereference "$ri_stage/data" "$ri_data" >/dev/null 2>&1 ||
+			! cmp -s "$ri_stage/pantalan.env" "$RESTORE_DIR/pantalan.env" ||
+			! cmp -s "$ri_stage/pantalan.service" "$RESTORE_DIR/pantalan.service" ||
+			! cmp -s "$NEW_BIN" "$RESTORE_DIR/pantalan"; then
+			die "the staged installation state changed; refusing to start it"
+		fi
+	else
+		install -m 0755 "$NEW_BIN" "$ri_stage/pantalan"
+		stat -c '%d:%i' "$ri_stage/data" >"$ri_stage/data-inode"
+		sync -f "$ri_stage"
+		restore_publish_dir "$ri_stage" "$RESTORE_DIR"
+	fi
+
+	# Don't log paths to the Recovery Kit or Key.
+	start_log --restore
+	step "Installing packages"
+	if ! path_present "$RAILPACK_BIN"; then
+		download_railpack
+		restore_publish_file "$NEW_RAILPACK" "$RAILPACK_BIN" 0755
+	fi
+	install_packages
+	ensure_service_user
+
+	step "Publishing the restored installation"
+	restore_check_destination
+	if ! path_present "$DATA_DIR"; then
+		chown -R "$SERVICE_USER:$SERVICE_USER" "$RESTORE_DIR/data"
+		chmod 0750 "$RESTORE_DIR/data"
+		sync -f "$RESTORE_DIR/data"
+		restore_publish_dir "$RESTORE_DIR/data" "$DATA_DIR"
+	fi
+	restore_publish_config
+	restore_publish_file "$RESTORE_DIR/pantalan" "$BIN" 0755
+	restore_publish_file "$RESTORE_DIR/pantalan.service" "$UNIT_FILE" 0644
+
+	step "Starting in Recovery Mode"
+	systemctl daemon-reload
+	restore_check_destination
+	systemctl enable --quiet --now pantalan.service
+	unit_active pantalan.service || die "the service did not enter Recovery Mode; see systemctl status pantalan.service"
+	sync -f "$UNIT_FILE"
+	printf '%s\n' 'Restored in Recovery Mode.' >"$TMP_DIR/installed"
+	restore_publish_file "$TMP_DIR/installed" "$FINISHED_FILE" 0644
+	rm -rf "$RESTORE_DIR"
+	say "Pantalan is in Recovery Mode. No workloads or ordinary startup recovery were started."
+}
+
 main() {
 	# The script itself may be arriving on stdin (curl | sh); nothing below
 	# reads stdin, and prompts use /dev/tty.
 	exec </dev/null
 	parse_args "$@"
 	require_root "$@"
+	if [ -n "$OPT_RESTORE" ]; then
+		lock_installer
+		restore_installation
+		return
+	fi
+	if path_present "$DATA_DIR.restore" && ! path_present "$FINISHED_FILE"; then
+		die "an Installation Backup restore is incomplete; retry it with the original inputs"
+	fi
 	if [ -z "$OPT_UNINSTALL$OPT_PURGE" ]; then
 		refuse_recovery_install
 	fi
@@ -1975,6 +2194,13 @@ main() {
 		resolve_version
 		run_release_installer "$@"
 		return
+	fi
+	lock_installer
+	if path_present "$DATA_DIR.restore" && ! path_present "$FINISHED_FILE"; then
+		die "an Installation Backup restore is incomplete; retry it with the original inputs"
+	fi
+	if [ -z "$OPT_UNINSTALL$OPT_PURGE" ]; then
+		refuse_recovery_install
 	fi
 	start_log "$@"
 	trap on_exit EXIT
