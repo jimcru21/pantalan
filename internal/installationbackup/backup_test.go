@@ -80,7 +80,7 @@ func TestVerifyInstallationBackup(t *testing.T) {
 		write(name, []byte("excluded-plain-data"))
 	}
 	out := filepath.Join(data, "copy.backup")
-	gotMeta, err := capture.Create(t.Context(), out, now)
+	gotMeta, err := capture.Create(t.Context(), out, now, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,8 +89,8 @@ func TestVerifyInstallationBackup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Metadata != gotMeta || got.Metadata.InstallationID != kit.InstallationID || got.Metadata.RecipientFingerprint != kit.RecipientFingerprint || !got.CreatedAt.Equal(now) {
-		t.Fatalf("verified unexpected installation metadata: %+v", got.Metadata)
+	if got.InstallationBackupArtifact != gotMeta || got.InstallationID != kit.InstallationID || got.RecipientFingerprint != kit.RecipientFingerprint || !got.CreatedAt.Equal(now) {
+		t.Fatalf("verified unexpected installation metadata: %+v", got.InstallationBackupArtifact)
 	}
 	if want := []string{dashboardCert, "certs/cloudflare-origin-ca/example.test", "certs/letsencrypt-staging/example.test+rsa", "certs/letsencrypt/example.test"}; !slices.Equal(got.ExpiredCertificates, want) {
 		t.Fatalf("expired Certificates = %v, want %v", got.ExpiredCertificates, want)
@@ -110,7 +110,7 @@ func TestVerifyInstallationBackup(t *testing.T) {
 		t.Fatal("capture or verification changed the source TLS identity")
 	}
 
-	metadata, _, signer, recipient, err := capture.collect(t.Context(), now)
+	metadata, _, signer, recipient, err := capture.collect(t.Context(), now, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +130,7 @@ func TestVerifyInstallationBackup(t *testing.T) {
 	wrongInstallation.InstallationID = "other-installation"
 	changedMetadata := metadata
 	changedMetadata.Format++
-	bad := func(meta Metadata, key ed25519.PrivateKey, change func(files)) []byte {
+	bad := func(meta domain.InstallationBackupArtifact, key ed25519.PrivateKey, change func(files)) []byte {
 		t.Helper()
 		entries := make(files, len(got.files))
 		for k, v := range got.files {
@@ -199,7 +199,7 @@ func TestCaptureRejectsIncompleteIdentityWithoutPublishing(t *testing.T) {
 	c := Capture{DataDir: dir, Release: "v1.0.0", Settings: func() (map[string]string, error) {
 		return map[string]string{"PANTALAN_ADMIN_TOKEN": "test-private-admin-token"}, nil
 	}, State: State{Snapshot: func(context.Context, string) ([]byte, error) { return []byte("unused"), nil }}}
-	if _, err := c.Create(t.Context(), dest, time.Now()); err == nil || !strings.Contains(err.Error(), "Dashboard TLS identity") {
+	if _, err := c.Create(t.Context(), dest, time.Now(), nil); err == nil || !strings.Contains(err.Error(), "Dashboard TLS identity") {
 		t.Fatalf("capture without Dashboard identity = %v", err)
 	}
 	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {

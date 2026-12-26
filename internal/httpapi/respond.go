@@ -55,6 +55,7 @@ var errorStatuses = []struct {
 	{service.ErrNoAdmin, http.StatusForbidden, true},
 	{service.ErrThrottled, http.StatusTooManyRequests, true},
 	{service.ErrBusy, http.StatusServiceUnavailable, true},
+	{service.ErrInstallationBackupFailed, http.StatusServiceUnavailable, false},
 	{domain.ErrCatalogMissing, http.StatusServiceUnavailable, true},
 	{domain.ErrCatalogDiscovery, http.StatusServiceUnavailable, true},
 	{domain.ErrCatalogDownload, http.StatusServiceUnavailable, true},

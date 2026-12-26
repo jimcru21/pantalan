@@ -1,6 +1,6 @@
 // Package sqlite is the persistent store: the app and deployment
 // repositories backed by one SQLite file, $PANTALAN_DATA_DIR/pantalan.db
-// (ADR 0001). Every process that opens the file migrates it first.
+// (ADR 0001). Normal startup applies pending migrations.
 package sqlite
 
 import (
@@ -68,6 +68,38 @@ func open(ctx context.Context, dataDir string, migrations fs.FS) (*Store, error)
 	if err := retryBusy(ctx, func() error { return migrate(ctx, db, path, steps) }); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("migrate %s: %w", path, err)
+	}
+	return &Store{db: db}, nil
+}
+
+// OpenCurrent opens an existing database for writes without applying migrations.
+// A CLI backup must not upgrade the running installation's schema.
+func OpenCurrent(ctx context.Context, dataDir string) (*Store, error) {
+	migrations, err := fs.Sub(embedded, "migrations")
+	if err != nil {
+		return nil, err
+	}
+	steps, err := loadMigrations(migrations)
+	if err != nil {
+		return nil, err
+	}
+	db, err := sql.Open("sqlite", dsn(filepath.Join(dataDir, FileName))+"&mode=rw")
+	if err != nil {
+		return nil, err
+	}
+	err = retryBusy(ctx, func() error {
+		current, err := userVersion(ctx, db)
+		if err != nil {
+			return err
+		}
+		if current != len(steps) {
+			return fmt.Errorf("installation schema version is %d; use the installed Release after it has started", current)
+		}
+		return nil
+	})
+	if err != nil {
+		db.Close()
+		return nil, err
 	}
 	return &Store{db: db}, nil
 }

@@ -780,12 +780,17 @@ both the recipient and Dashboard TLS.
 
 ### Create and verify an Installation Backup
 
-Create the copy at a new path in a private directory writable by `pantalan`,
-the service user. The CLI will not replace an existing file.
+In **Settings → System → Installation Backups**, create an encrypted local
+copy to download, or send a copy directly to the configured S3 Backup
+destination. Dashboard local copies stay on the Node until explicitly deleted.
+For a CLI local copy, choose a new path in a private directory writable by
+`pantalan`, the service user. The CLI will not overwrite a file at that path.
 
 ```sh
 sudo install -d -m 0700 -o pantalan -g pantalan /var/lib/pantalan/installation-backups
 sudo pantalan installation-backup create /var/lib/pantalan/installation-backups/node.pantalan-backup
+# Or upload to the configured S3 destination:
+sudo pantalan installation-backup create --s3
 ```
 
 The artifact is signed and encrypted and contains a consistent copy of SQLite
@@ -810,8 +815,27 @@ pantalan installation-backup verify node.pantalan-backup recovery-kit.json age-k
 
 Use the same or a newer compatible Release. Verification reports expired
 Certificates separately from invalid keys and does not modify the installation
-or extract plaintext. It is not a recovery drill. Installation Backup
-scheduling and installer restore are not available through these commands.
+or extract plaintext. It is not a recovery drill.
+
+### Schedule off-Node protection
+
+Confirm safekeeping for the current Recovery Kit and set up **Backup
+destination**, then enable daily S3 copies in **Installation Backups**.
+Pantalan checks the schedule at startup and after enabling it. An attempt is
+due at 02:00 UTC; if Pantalan was down, it catches up the latest daily slot.
+The schedule does not change Database Backup schedules or retention.
+
+Pantalan records the latest scheduled attempt and last confirmed S3 upload,
+including its Release and recipient fingerprint. It warns if there has been
+no successful scheduled upload in the last 24 hours, even if you recently
+uploaded a manual copy. Failed scheduled attempts notify the Admin and the
+configured Notification Webhook. A failed upload or local download does not
+count as off-Node protection.
+
+Use the saved endpoint, region, bucket and object key to retrieve an upload
+with separately stored provider access. A recorded upload does not prove
+the object is still in the bucket. Set your bucket lifecycle for the
+`installation-backups/` prefix; Pantalan does not delete remote copies.
 
 ## Database Backup destination
 

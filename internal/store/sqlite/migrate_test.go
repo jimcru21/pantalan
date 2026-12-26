@@ -67,6 +67,29 @@ func snapshots(t *testing.T, dir string) []string {
 	return names
 }
 
+func TestOpenCurrentDoesNotMigrateOrCreateAnInstallation(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, FileName)
+	if store, err := OpenCurrent(t.Context(), dir); err == nil {
+		store.Close()
+		t.Fatal("opened a missing installation")
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("opening a missing installation created a database: %v", err)
+	}
+	openWith(t, dir, 1)
+	if store, err := OpenCurrent(t.Context(), dir); err == nil {
+		store.Close()
+		t.Fatal("opened an old schema for backup writes")
+	}
+	if got := schemaVersion(t, path); got != 1 {
+		t.Fatalf("backup open migrated the old schema to %d", got)
+	}
+	if got := snapshots(t, dir); len(got) != 0 {
+		t.Fatalf("backup open wrote migration snapshots: %v", got)
+	}
+}
+
 func TestPendingMigrationSnapshotsTheDatabaseAtItsOldVersionFirst(t *testing.T) {
 	dir := t.TempDir()
 	openWith(t, dir, 1)

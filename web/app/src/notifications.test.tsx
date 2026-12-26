@@ -183,6 +183,32 @@ describe("the Notifications panel", () => {
     return { ...view, panel: await screen.findByRole("dialog", { name: "Notifications" }) };
   }
 
+  it("opens Installation Backups in Settings from a scheduled failure", async () => {
+    const { user, panel } = await openPanel([
+      aNotification({
+        kind: "installation_backup_failed",
+        subject: {
+          id: "installation",
+          name: "Installation Backups",
+          project_id: "",
+          project_name: "",
+        },
+        message: "The S3 destination is not configured.",
+      }),
+    ]);
+    expect(
+      await within(panel).findByRole("heading", { name: "Scheduled Installation Backup failed" }),
+    ).toBeVisible();
+    await user.click(within(panel).getByRole("link", { name: "Open Installation Backups" }));
+    expect(await screen.findByRole("region", { name: "Installation Backups" })).toBeVisible();
+    expect(window.location.pathname + window.location.hash).toBe("/settings#installation-backups");
+    expect(
+      within(screen.getByRole("navigation", { name: "Settings" })).getByRole("link", {
+        name: "System",
+      }),
+    ).toHaveAttribute("aria-current", "page");
+  });
+
   it("titles each card by kind and links it to the page of what failed", async () => {
     const database = { id: "db-1", name: "main", project_id: "p1", project_name: "shop" };
     const { panel } = await openPanel([

@@ -2,7 +2,7 @@ import { render } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient } from "@tanstack/react-query";
 import { App } from "@/App";
-import type { Notification } from "@/api/generated/domain";
+import type { InstallationBackupStatus, Notification } from "@/api/generated/domain";
 import type {
   BackupDestinationSettings,
   CloudflareConnection,
@@ -74,6 +74,15 @@ const liveSession: Api = {
       signing_fingerprint: "",
       revision: "",
       confirmed: false,
+    }),
+  "GET /api/v1/installation-backups": () =>
+    json<InstallationBackupStatus>({
+      daily: false,
+      has_recipient: false,
+      destination_configured: false,
+      schedule_blocked: "Set up Installation Backup keys first.",
+      overdue: false,
+      backups: [],
     }),
 };
 

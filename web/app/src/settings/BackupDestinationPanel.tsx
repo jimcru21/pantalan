@@ -70,7 +70,10 @@ export function BackupDestinationPanel() {
       id="backup-destination"
       title="Backup destination"
       description={
-        <p>Choose where new Database Backups are stored. Existing Backups stay where they are.</p>
+        <p>
+          Choose where new Database Backups and off-Node Installation Backups go. Existing copies
+          stay where they are.
+        </p>
       }
       api={backupDestinationPath}
     >

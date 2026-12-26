@@ -4,14 +4,18 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"filippo.io/age"
-	"github.com/pantalan/pantalan/internal/installationbackup"
+	"github.com/pantalan/pantalan/internal/domain"
 	"github.com/pantalan/pantalan/internal/service"
+	"github.com/pantalan/pantalan/internal/store/sqlite"
 )
 
 func TestInstallationBackupCLIRoundTripAndRotation(t *testing.T) {
@@ -103,7 +107,7 @@ func TestInstallationBackupCLIRoundTripAndRotation(t *testing.T) {
 		{[]string{second, externalPath, keyPath}, kit2.RecipientFingerprint},
 	} {
 		got := verify(tc.args...)
-		var result installationbackup.Metadata
+		var result domain.InstallationBackupArtifact
 		if got.code != 0 || json.Unmarshal([]byte(got.stdout), &result) != nil || result.InstallationID != kit1.InstallationID || result.RecipientFingerprint != tc.fingerprint {
 			t.Fatalf("verify copy: %+v", got)
 		}
@@ -119,5 +123,62 @@ func TestInstallationBackupCLIRoundTripAndRotation(t *testing.T) {
 	}
 	if _, err := os.Stat(offlineDir); !os.IsNotExist(err) || !bytes.Equal(before, read(db)) || !bytes.Equal(original, read(first)) {
 		t.Fatal("offline verification modified an input or installation")
+	}
+
+	createS3 := func() cli {
+		return runCLI(t, t.Context(), env, "installation-backup", "create", "--from-env", "--s3")
+	}
+	if got := createS3(); got.code != 1 || !strings.Contains(got.stderr, "configure the S3 Backup destination") {
+		t.Fatalf("create S3 copy without a destination: %+v", got)
+	}
+	type object struct {
+		path string
+		data []byte
+	}
+	received := make(chan object, 1)
+	s3 := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		data, err := io.ReadAll(r.Body)
+		if r.Method != http.MethodPut || err != nil {
+			http.Error(w, "expected a PUT", http.StatusBadRequest)
+			return
+		}
+		received <- object{r.URL.Path, data}
+		w.Header().Set("ETag", `"fixture-receipt"`)
+	}))
+	defer s3.Close()
+	oldTransport := http.DefaultTransport
+	http.DefaultTransport = s3.Client().Transport
+	defer func() { http.DefaultTransport = oldTransport }()
+	store, err := sqlite.Open(t.Context(), state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if err := store.SaveBackupDestination(t.Context(), domain.BackupDestinationConfig{
+		Destination: domain.BackupDestination{Provider: domain.BackupProviderCustom, Endpoint: s3.URL, Bucket: "backup-bucket", Region: "test-1"},
+		AccessKey:   "test-private-access", SecretKey: "test-private-secret",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	got := createS3()
+	var remote domain.InstallationBackup
+	if got.code != 0 || json.Unmarshal([]byte(got.stdout), &remote) != nil ||
+		remote.Bucket != "backup-bucket" || remote.Endpoint != s3.URL || remote.Region != "test-1" ||
+		remote.Release != buildInfo().Version || remote.RecipientFingerprint != kit2.RecipientFingerprint ||
+		!strings.HasPrefix(remote.ObjectKey, "installation-backups/"+kit2.InstallationID+"/") ||
+		strings.Contains(got.stdout+got.stderr, "test-private-") {
+		t.Fatalf("create S3 copy: %+v", got)
+	}
+	select {
+	case obj := <-received:
+		if obj.path != "/"+remote.Bucket+"/"+remote.ObjectKey || bytes.Contains(obj.data, []byte("test-private-")) {
+			t.Fatalf("unexpected uploaded artifact at %s", obj.path)
+		}
+		if result := verify(write("s3.backup", obj.data), externalPath, keyPath); result.code != 0 {
+			t.Fatalf("verify uploaded artifact: %s", result.stderr)
+		}
+	default:
+		t.Fatal("CLI claimed success without sending an object")
 	}
 }

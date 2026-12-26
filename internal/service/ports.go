@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"net/url"
+	"os"
 	"time"
 
 	"github.com/pantalan/pantalan/internal/domain"
@@ -781,6 +782,24 @@ type InstallationBackupKeyStore interface {
 	InstallationBackupKeyRecord(context.Context) (domain.InstallationBackupKeyRecord, error)
 	ReplaceInstallationBackupRecipient(ctx context.Context, previous string, keys domain.InstallationBackupKeyRecord) error
 	ConfirmInstallationBackupRecipient(ctx context.Context, revision string) error
+}
+
+// InstallationBackupCapture creates only encrypted, signed artifacts.
+type InstallationBackupCapture interface {
+	Create(ctx context.Context, destination string, now time.Time, beforePublish func(domain.InstallationBackupArtifact) error) (domain.InstallationBackupArtifact, error)
+	// Stage returns an open artifact for upload. A nonempty revision must
+	// match the confirmed recipient in the captured state.
+	Stage(ctx context.Context, dir string, now time.Time, confirmedRevision string) (domain.InstallationBackupArtifact, *os.File, error)
+}
+
+type InstallationBackupStore interface {
+	InstallationBackupDaily(context.Context) (bool, error)
+	SetInstallationBackupDaily(ctx context.Context, daily bool, revision string) error
+	SaveInstallationBackup(context.Context, domain.InstallationBackup) error
+	InstallationBackup(context.Context, string) (domain.InstallationBackup, error)
+	LatestScheduledInstallationBackup(context.Context) (domain.InstallationBackup, error)
+	ListInstallationBackups(context.Context) ([]domain.InstallationBackup, error)
+	DeleteInstallationBackup(context.Context, string) error
 }
 
 // UpgradeSettings stores whether Pantalan Upgrades itself.

@@ -12,6 +12,8 @@ const (
 	// NotificationBackupFailed is a scheduled Backup that ended failed or
 	// couldn't start; its subject is the Database.
 	NotificationBackupFailed NotificationKind = "backup_failed"
+	// NotificationInstallationBackupFailed is a failed or missed scheduled Installation Backup.
+	NotificationInstallationBackupFailed NotificationKind = "installation_backup_failed"
 	// NotificationOutOfMemory is a Database or an App Docker killed for
 	// running out of memory; its subject is the Database, or the App with
 	// AppID set.

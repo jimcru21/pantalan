@@ -9,26 +9,34 @@ import (
 	"os"
 	"strings"
 
+	"github.com/pantalan/pantalan/internal/backupstorage"
 	"github.com/pantalan/pantalan/internal/config"
 	"github.com/pantalan/pantalan/internal/domain"
 	"github.com/pantalan/pantalan/internal/installationbackup"
+	"github.com/pantalan/pantalan/internal/installationstate"
 	"github.com/pantalan/pantalan/internal/password"
+	"github.com/pantalan/pantalan/internal/service"
 	"github.com/pantalan/pantalan/internal/store/sqlite"
 )
 
-func installationBackupCmd(ctx context.Context, inv invocation) int {
-	args := inv.args
-	state := installationbackup.State{
+func installationBackupState() installationbackup.State {
+	return installationbackup.State{
 		Snapshot: sqlite.CaptureInstallation,
 		Check: func(ctx context.Context, image []byte) (domain.InstallationBackupKeyRecord, error) {
 			return sqlite.CheckInstallation(ctx, image, password.ValidHash)
 		},
 	}
+}
+
+func installationBackupCmd(ctx context.Context, inv invocation) int {
+	args := inv.args
+	state := installationBackupState()
 	out := json.NewEncoder(inv.stdio.Out)
 	out.SetIndent("", "  ")
 	var err error
 	switch {
-	case len(args) == 2 && args[0] == "create" && !strings.HasPrefix(args[1], "--"), len(args) == 3 && args[0] == "create" && args[1] == "--from-env":
+	case len(args) == 2 && args[0] == "create" && (args[1] == "--s3" || !strings.HasPrefix(args[1], "--")),
+		len(args) == 3 && args[0] == "create" && args[1] == "--from-env" && (args[2] == "--s3" || !strings.HasPrefix(args[2], "--")):
 		dataDir := config.DataDir(inv.getenv)
 		if err := becomeDataDirOwner(dataDir); err != nil {
 			fmt.Fprintln(inv.stdio.Err, "installation-backup:", err)
@@ -50,10 +58,19 @@ func installationBackupCmd(ctx context.Context, inv invocation) int {
 				return config.InstalledSettings(envFile, dataDir)
 			},
 		}
-		var metadata installationbackup.Metadata
-		metadata, err = capture.Create(ctx, args[len(args)-1], inv.world.now())
-		if err == nil {
-			err = out.Encode(metadata)
+		destination := args[len(args)-1]
+		if destination == "--s3" {
+			var backup domain.InstallationBackup
+			backup, err = uploadInstallationBackup(ctx, capture, inv.world)
+			if err == nil {
+				err = out.Encode(backup)
+			}
+		} else {
+			var metadata domain.InstallationBackupArtifact
+			metadata, err = capture.Create(ctx, destination, inv.world.now(), nil)
+			if err == nil {
+				err = out.Encode(metadata)
+			}
 		}
 	case (len(args) == 3 || len(args) == 4) && args[0] == "verify":
 		var result installationbackup.Verified
@@ -62,7 +79,7 @@ func installationBackupCmd(ctx context.Context, inv invocation) int {
 			err = out.Encode(result)
 		}
 	default:
-		fmt.Fprintln(inv.stdio.Err, `Usage: pantalan installation-backup create [--from-env] <destination>
+		fmt.Fprintln(inv.stdio.Err, `Usage: pantalan installation-backup create [--from-env] <destination|--s3>
        pantalan installation-backup verify <artifact> <recovery-kit> [recovery-key-file]`)
 		return 2
 	}
@@ -71,6 +88,28 @@ func installationBackupCmd(ctx context.Context, inv invocation) int {
 		return 1
 	}
 	return 0
+}
+
+func uploadInstallationBackup(ctx context.Context, capture installationbackup.Capture, world World) (domain.InstallationBackup, error) {
+	unlock, err := installationstate.Lock(ctx, capture.DataDir)
+	if err != nil {
+		return domain.InstallationBackup{}, err
+	}
+	if err := installationstate.CheckNormalStartup(capture.DataDir); err != nil {
+		unlock()
+		return domain.InstallationBackup{}, err
+	}
+	store, err := sqlite.OpenCurrent(ctx, capture.DataDir)
+	unlock()
+	if err != nil {
+		return domain.InstallationBackup{}, err
+	}
+	defer store.Close()
+	backups := service.NewInstallationBackupService(service.InstallationBackupDeps{
+		Store: store, Keys: store, Destinations: store, Capture: capture,
+		Upload: backupstorage.Upload, DataDir: capture.DataDir, Now: world.now,
+	})
+	return backups.Create(ctx, domain.InstallationBackupS3)
 }
 
 func verifyInstallationBackup(ctx context.Context, inv invocation, state installationbackup.State) (installationbackup.Verified, error) {

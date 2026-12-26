@@ -1,0 +1,63 @@
+import { expect, test } from "./fixtures";
+import type { InstallationBackupStatus } from "../src/api/generated/domain";
+
+const path = "/api/v1/installation-backups";
+
+test("shows historical S3 retrieval coordinates without claiming availability", async ({
+  page,
+  admin,
+}, info) => {
+  const started = new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString();
+  const copy = {
+    id: "off-node-copy",
+    destination: "s3",
+    scheduled: true,
+    started_at: started,
+    completed_at: started,
+    release: "v1.2.3",
+    recipient_fingerprint: "sha256:" + "1234567890abcdef".repeat(4),
+    endpoint: "https://objects.example.test",
+    region: "test-1",
+    bucket: "original-bucket",
+    object_key:
+      "installation-backups/abcdefghijklmnopqrstuvwxyz123456/pantalan-zyxwvutsrqponmlkjihgfedcba654321.backup",
+  } as const;
+  const status: InstallationBackupStatus = {
+    daily: true,
+    has_recipient: true,
+    destination_configured: false,
+    schedule_blocked: "Configure the S3 Backup destination before scheduling Installation Backups.",
+    overdue: false,
+    last_off_node_copy: copy,
+    last_scheduled_attempt: copy,
+    backups: [copy],
+  };
+  await page.route(`**${path}`, (route) => route.fulfill({ json: status }));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/settings#installation-backups");
+  await page.getByLabel("Username").fill(admin.username);
+  await page.getByLabel("Password").fill(admin.password);
+  await page.getByRole("button", { name: "Sign in" }).click();
+
+  const panel = page.getByRole("region", { name: "Installation Backups", exact: true });
+  const receipt = panel.getByRole("heading", { name: "Last successful off-Node copy" });
+  await expect(receipt).toBeVisible();
+  for (const value of [
+    copy.release,
+    copy.endpoint,
+    copy.region,
+    copy.bucket,
+    copy.object_key,
+    copy.recipient_fingerprint,
+  ]) {
+    await expect(panel.getByRole("list", { name: "Installation Backup history" })).toContainText(
+      value,
+    );
+  }
+  await expect(panel.getByText(/A recorded upload does not verify/)).toBeVisible();
+  await expect(panel.getByRole("button", { name: /Delete/ })).toHaveCount(0);
+  await expect(panel.getByRole("link", { name: /Download/ })).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+  await receipt.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: info.outputPath("installation-backup-receipt.png") });
+});

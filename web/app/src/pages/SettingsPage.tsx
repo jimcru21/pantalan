@@ -10,6 +10,7 @@ import { BackupDestinationPanel } from "@/settings/BackupDestinationPanel";
 import { CloudflareConnectionPanel } from "@/settings/CloudflareConnectionPanel";
 import { DashboardDomainPanel } from "@/settings/DashboardDomainPanel";
 import { InstallationBackupKeysPanel } from "@/settings/InstallationBackupKeysPanel";
+import { InstallationBackupsPanel } from "@/settings/InstallationBackupsPanel";
 import { PasswordPanel } from "@/settings/PasswordPanel";
 import { SettingsDraftGuard } from "@/settings/SettingsDraftGuard";
 import { UpgradesPanel } from "@/settings/UpgradesPanel";
@@ -72,6 +73,7 @@ export function SettingsPage() {
                 <UpgradesPanel />
                 <BackupDestinationPanel />
                 <InstallationBackupKeysPanel />
+                <InstallationBackupsPanel />
               </>
             )}
           </SettingsGroup>

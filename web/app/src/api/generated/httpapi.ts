@@ -425,6 +425,16 @@ export interface HTTPAccessLog {
 }
 
 //////////
+// source: installation_backup.go
+
+export interface InstallationBackupRequest {
+  destination: domain.InstallationBackupTarget;
+}
+export interface InstallationBackupScheduleRequest {
+  daily?: boolean;
+}
+
+//////////
 // source: installation_backup_keys.go
 
 export interface GenerateRecoveryKitRequest {

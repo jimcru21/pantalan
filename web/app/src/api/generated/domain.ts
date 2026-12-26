@@ -1037,6 +1037,52 @@ export interface HTTPAccessEntry {
 }
 
 //////////
+// source: installation_backup.go
+
+/**
+ * InstallationBackupArtifact is the signed public metadata in the artifact.
+ */
+export interface InstallationBackupArtifact {
+  format: number /* int */;
+  installation_id: string;
+  release: string;
+  created_at: string /* RFC 3339 */;
+  recipient_fingerprint: string;
+}
+export type InstallationBackupTarget = string;
+export const InstallationBackupLocal: InstallationBackupTarget = "local";
+export const InstallationBackupS3: InstallationBackupTarget = "s3";
+/**
+ * InstallationBackup records an attempt without storing destination credentials.
+ * A remote location records a confirmed upload, not current object availability.
+ */
+export interface InstallationBackup {
+  id: string;
+  destination: InstallationBackupTarget;
+  scheduled: boolean;
+  started_at: string /* RFC 3339 */;
+  completed_at?: string /* RFC 3339 */;
+  error?: string;
+  release?: string;
+  recipient_fingerprint?: string;
+  bucket?: string;
+  object_key?: string;
+  endpoint?: string;
+  region?: string;
+  available?: boolean;
+}
+export interface InstallationBackupStatus {
+  daily: boolean;
+  has_recipient: boolean;
+  destination_configured: boolean;
+  schedule_blocked?: string;
+  overdue: boolean;
+  last_scheduled_attempt?: InstallationBackup;
+  last_off_node_copy?: InstallationBackup;
+  backups: InstallationBackup[];
+}
+
+//////////
 // source: installation_backup_keys.go
 
 /**
@@ -1221,6 +1267,10 @@ export const NotificationDeploymentFailed: NotificationKind = "deployment_failed
  * couldn't start; its subject is the Database.
  */
 export const NotificationBackupFailed: NotificationKind = "backup_failed";
+/**
+ * NotificationInstallationBackupFailed is a failed or missed scheduled Installation Backup.
+ */
+export const NotificationInstallationBackupFailed: NotificationKind = "installation_backup_failed";
 /**
  * NotificationOutOfMemory is a Database or an App Docker killed for
  * running out of memory; its subject is the Database, or the App with
