@@ -105,6 +105,8 @@ export interface RecoveryAppInspection {
   saved_deployment_id?: string;
   saved_container_id?: string;
   observed: RecoveryObservedContainer[];
+  fenced_observed?: RecoveryObservedContainer[];
+  fenced_source_node_ids?: string[];
   expected_volume_names: string[];
   missing_volume_ids: string[];
   removed_volume_ids: string[];

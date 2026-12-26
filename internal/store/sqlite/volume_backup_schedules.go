@@ -59,11 +59,15 @@ func (s *Store) SaveVolumeBackupSchedule(ctx context.Context, app string, cfg do
 }
 
 func (s *Store) SetVolumeBackupScheduleHold(ctx context.Context, app string, awaitingService bool) error {
+	return setVolumeBackupScheduleHold(ctx, s.execDurableBackup, app, awaitingService)
+}
+
+func setVolumeBackupScheduleHold(ctx context.Context, exec func(context.Context, string, ...any) (sql.Result, error), app string, awaitingService bool) error {
 	if !awaitingService {
-		_, err := s.execDurableBackup(ctx, `UPDATE volume_backup_schedules SET awaiting_service = 0, revision = revision + 1 WHERE app_id = ? AND awaiting_service`, app)
+		_, err := exec(ctx, `UPDATE volume_backup_schedules SET awaiting_service = 0, revision = revision + 1 WHERE app_id = ? AND awaiting_service`, app)
 		return err
 	}
-	_, err := s.execDurableBackup(ctx, `INSERT INTO volume_backup_schedules (app_id, awaiting_service) VALUES (?, 1)
+	_, err := exec(ctx, `INSERT INTO volume_backup_schedules (app_id, awaiting_service) VALUES (?, 1)
 		ON CONFLICT(app_id) DO UPDATE SET awaiting_service = 1, revision = revision + 1 WHERE NOT awaiting_service`, app)
 	return err
 }

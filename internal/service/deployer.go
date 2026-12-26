@@ -477,6 +477,10 @@ func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployme
 	// it is still live, so it can't land after this.
 	if err := d.deps.Apps.SetAppRunState(ctx, app.ID, domain.AppRunning, ""); err != nil {
 		d.deps.Log.Error("record the App running", "app", app.ID, "err", err)
+	} else if store := d.deps.VolumeBackupSchedules; app.VolumeStartRequired && store != nil {
+		if err := store.SetVolumeBackupScheduleHold(ctx, app.ID, false); err != nil {
+			d.deps.Log.Error("release the App's Volume Backup schedule after Deployment", "app", app.ID, "err", err)
+		}
 	}
 	if d.deps.Recovery == nil {
 		d.dropRemovedVolumes(ctx, rt, started)

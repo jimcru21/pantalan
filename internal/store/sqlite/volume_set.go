@@ -46,16 +46,17 @@ func (s *Store) SaveVolumeSet(ctx context.Context, state service.VolumeSetStatus
 			return err
 		}
 	}
-	// Startup authorization, mount policy and placement commit with the checkpoint.
-	if state.Phase == service.VolumeSetRetained {
-		if _, err := tx.ExecContext(ctx, `UPDATE apps SET volume_start_required = 1 WHERE id = ?`, state.AppID); err != nil {
+	// Hold both scheduled captures and unattended startup until explicit activation.
+	if state.Phase == service.VolumeSetRetained || state.SourceNodeID != "" && state.Phase == service.VolumeSetStaging {
+		if err := setVolumeBackupScheduleHold(ctx, tx.ExecContext, state.AppID, true); err != nil {
 			return err
 		}
-		if state.Restored {
-			if _, err := tx.ExecContext(ctx, `UPDATE volumes SET restored = 1 WHERE app_id = ? AND
-				id IN (SELECT value ->> 'id' FROM json_each(?, '$.volumes'))`, state.AppID, string(data)); err != nil {
-				return err
-			}
+	}
+	// Mount policy and placement commit with the completed checkpoint.
+	if state.Phase == service.VolumeSetRetained && state.Restored {
+		if _, err := tx.ExecContext(ctx, `UPDATE volumes SET restored = 1 WHERE app_id = ? AND
+			id IN (SELECT value ->> 'id' FROM json_each(?, '$.volumes'))`, state.AppID, string(data)); err != nil {
+			return err
 		}
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO volume_set (app_id, status) VALUES (?, ?)

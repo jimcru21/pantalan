@@ -81,6 +81,9 @@ func TestRecoveredAppServesOnlyAfterExplicitDeployment(t *testing.T) {
 				t.Fatal(err)
 			}
 			s.restartWithReopenedStore()
+			if state, err := s.deployer.VolumeSetStatus(ctx, app); err != nil || !state.ActivationRequired {
+				t.Fatalf("restore authorization hold did not survive restart: %+v, %v", state, err)
+			}
 			if got := s.throughProxy(host); got != http.StatusNotFound {
 				t.Fatalf("restore or restart published a route without consent: %d", got)
 			}
@@ -135,7 +138,7 @@ func TestRecoveredAppServesOnlyAfterExplicitDeployment(t *testing.T) {
 				t.Fatalf("reconnect acted on fenced source's container or data: running %t, %v", running, err)
 			}
 			status, err := s.deployer.VolumeSetStatus(ctx, app)
-			if err != nil || !status.Restored || !slices.Contains(status.FencedSourceNodeIDs, source) {
+			if err != nil || !status.Restored || status.ActivationRequired || !slices.Contains(status.FencedSourceNodeIDs, source) {
 				t.Fatalf("stale source not flagged for reconciliation: %+v, %v", status, err)
 			}
 			if mode == "standalone" {
