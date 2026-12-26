@@ -316,13 +316,13 @@ built first with `INSTALLTEST_RECOVERY_DRILL=1`,
 The command above then ran with `INSTALLTEST_FIXTURES_DIR` pointing at
 that directory.
 
-- `TestCleanNodeRecoveryDrill` passed in 94 s. After stopping the original
-  Node, the drill retrieved a 345,730-byte encrypted S3 object using
-  separate read access, verified it, and restored at a different IP.
+- `TestCleanNodeRecoveryDrill` passed in about 95 s. After stopping the
+  original Node, the drill retrieved a 345,730-byte encrypted S3 object
+  using separate read access, verified it, and restored at a different IP.
   The original Admin signed in, the old session failed, and the original
   agent reconnected without changes to its trust material. Its running
   Redis container and post-backup value survived. The restored service did
-  not contact S3 during recovery.
+  not contact S3 through recovery completion and normal restart.
 - Chromium rejected mismatched manual DNS, then approved the corrected
   address. The new Deployment returned `drill response from a new Deployment`
   over HTTP. Partial completion and a blocked cache survived restart.

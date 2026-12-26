@@ -139,8 +139,12 @@ func TestCleanNodeRecoveryDrill(t *testing.T) {
 	if _, err := docker(t.Context(), nil, "stop", "--time", "10", source.Node.(*container).name); err != nil {
 		t.Fatal(err)
 	}
-	if conn, err := original.client.Get("https://" + original.addr + "/healthz"); err == nil {
-		conn.Body.Close()
+	probe, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://"+original.addr+"/healthz", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response, err := original.client.Do(probe); err == nil {
+		response.Body.Close()
 		t.Fatal("the fenced Node still answers at its old address")
 	}
 	artifact := retrieveRecoveryArtifact(t, reader, receipt.ObjectKey)
@@ -212,7 +216,7 @@ func TestCleanNodeRecoveryDrill(t *testing.T) {
 		t.Helper()
 		browserRecovery(t, map[string]string{
 			"origin": "https://" + replacement.addr, "password": source.adminPassword,
-			"phase": phase, "publicIP": dest.Addr(), "ledger": ledger, "cache": cache, "domain": drillDomain,
+			"phase": phase, "publicIP": dest.Addr(), "cache": cache, "domain": drillDomain,
 		})
 	}
 	browser("activate")
@@ -239,9 +243,6 @@ func TestCleanNodeRecoveryDrill(t *testing.T) {
 	}
 	replacement.request(t, "POST", "/api/v1/databases/"+cache+"/start", nil, nil, 409)
 	assertRecoveryHTTP(t, dest, "drill response from a new Deployment")
-	if s3Requests.Load() != afterRead {
-		t.Fatal("recovery unexpectedly contacted the S3 provider")
-	}
 	browser("complete")
 	if !replacement.checklist(t).State.Complete {
 		t.Fatal("Dashboard did not save full recovery completion")
@@ -255,6 +256,9 @@ func TestCleanNodeRecoveryDrill(t *testing.T) {
 	mustJSON(t, replacement.request(t, "GET", appPath+"/deployments/"+newDeployment, nil, nil, 200), &latest)
 	if latest.Status != "live" || dockerState() != before || redis("GET revision") != "after-capture" {
 		t.Fatal("normal restart lost the recovered Deployment or changed the surviving workload")
+	}
+	if s3Requests.Load() != afterRead {
+		t.Fatal("recovery unexpectedly contacted the S3 provider")
 	}
 	var fresh domain.InstallationBackup
 	mustJSON(t, sh(t, dest, "pantalan installation-backup create --s3"), &fresh)

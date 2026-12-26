@@ -41,17 +41,11 @@ func TestRestoreInstallationBackupOnCleanNode(t *testing.T) {
 		sh(t, source, "pantalan installation-backup create /var/lib/pantalan/other.backup >/dev/null")
 
 		dest := substrate.Boot(t, d, DockerOK)
-		put := func(name, contents string) {
-			t.Helper()
-			if r := dest.Run(t, Cmd{Script: "umask 077; cat >" + shellQuote(name), Stdin: contents}); r.Code != 0 {
-				t.Fatalf("copy recovery input to replacement Node: %s", r.Stderr)
-			}
-		}
-		put("/tmp/artifact.b64", artifact)
-		put("/tmp/other.b64", sh(t, source, "base64 -w0 /var/lib/pantalan/other.backup"))
-		put("/tmp/recovery-kit.json", kit)
-		put("/tmp/recovery.key", key.String()+"\n")
-		put("/tmp/wrong.key", wrongKey.String()+"\n")
+		putRecoveryInput(t, dest, "/tmp/artifact.b64", artifact)
+		putRecoveryInput(t, dest, "/tmp/other.b64", sh(t, source, "base64 -w0 /var/lib/pantalan/other.backup"))
+		putRecoveryInput(t, dest, "/tmp/recovery-kit.json", kit)
+		putRecoveryInput(t, dest, "/tmp/recovery.key", key.String()+"\n")
+		putRecoveryInput(t, dest, "/tmp/wrong.key", wrongKey.String()+"\n")
 		sh(t, dest, `set -eu
 			umask 077
 			base64 -d /tmp/artifact.b64 >/tmp/artifact

@@ -95,15 +95,7 @@ func (s *DNSService) recoveryDNSPlan(ctx context.Context, node string, d domain.
 			if err != nil && !(errors.As(err, &dnsErr) && dnsErr.IsNotFound) {
 				return p, conn, err
 			}
-			for _, ip := range ips {
-				p.Addresses = append(p.Addresses, ip.Unmap().String())
-			}
-			slices.Sort(p.Addresses)
-			p.Addresses = slices.Compact(p.Addresses)
-			p.Reconciled = len(p.Addresses) == 1 && p.Addresses[0] == p.PublicIP
-			if !p.Reconciled {
-				p.Conflict = "set DNS to resolve only to the reviewed IPv4 address"
-			}
+			p.planManualDNS(ips)
 		}
 	}
 	if !recoveryIPv4(p.PublicIP) {
@@ -115,6 +107,18 @@ func (s *DNSService) recoveryDNSPlan(ctx context.Context, node string, d domain.
 	encoded, _ := json.Marshal(p)
 	p.Token = fmt.Sprintf("%x", sha256.Sum256(encoded))
 	return p, conn, nil
+}
+
+func (p *RecoveryDNSPlan) planManualDNS(ips []netip.Addr) {
+	for _, ip := range ips {
+		p.Addresses = append(p.Addresses, ip.Unmap().String())
+	}
+	slices.Sort(p.Addresses)
+	p.Addresses = slices.Compact(p.Addresses)
+	p.Reconciled = len(p.Addresses) == 1 && p.Addresses[0] == p.PublicIP
+	if !p.Reconciled {
+		p.Conflict = "set DNS to resolve only to the reviewed IPv4 address"
+	}
 }
 
 func (p *RecoveryDNSPlan) planCloudflareDNS() {
