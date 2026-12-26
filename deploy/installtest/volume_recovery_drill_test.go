@@ -223,11 +223,10 @@ func TestAppVolumeRecoveryDrill(t *testing.T) {
 	mustJSON(t, preview(original, local, localReq, 200), &p)
 	first, second := local.volumePath(t, p.Volumes[0].Path), local.volumePath(t, p.Volumes[1].Path)
 	oldFirst, oldSecond := sh(t, control, volumeDrillRead(first)), sh(t, control, volumeDrillRead(second))
-	// A self bind mount keeps the second directory's inode and filesystem
-	// unchanged but makes the real second exchange fail with EBUSY.
+	// Bind in the Node's namespace, inherited by the socket-started Volume
+	// helper. The second directory keeps its inode but cannot be exchanged.
 	mountpoint := shellQuote(second)
-	const enter = `nsenter --target "$(systemctl show -p MainPID --value pantalan.service)" --mount -- `
-	sh(t, control, enter+"mount --bind "+mountpoint+" "+mountpoint)
+	sh(t, control, "mount --bind "+mountpoint+" "+mountpoint)
 	got := original.request(t, "POST", local.path()+"/volume-restore", httpapi.VolumeRestoreConfirmation{
 		Confirmation: p.Confirmation, AppName: local.name,
 	}, nil, 409)
@@ -235,7 +234,7 @@ func TestAppVolumeRecoveryDrill(t *testing.T) {
 		sh(t, control, volumeDrillRead(first)) == oldFirst || sh(t, control, volumeDrillRead(second)) != oldSecond {
 		t.Fatalf("restore did not interrupt after exactly one exchange: %s", got)
 	}
-	sh(t, control, enter+"umount "+mountpoint+" && systemctl restart pantalan.service")
+	sh(t, control, "umount "+mountpoint+" && systemctl restart pantalan.service")
 	awaitVolumeDashboard(t, original)
 	if status(original, local).Phase != service.VolumeSetSwitching {
 		t.Fatal("restart did not preserve the interrupted switching checkpoint")
