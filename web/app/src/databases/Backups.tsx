@@ -56,7 +56,7 @@ export function BackupsPanel({ db }: { db: Database }) {
       title="Backups"
       action={
         <span className="flex flex-wrap gap-2">
-          <S3RestoreButton db={db} />
+          <S3RestoreButton db={db} inRecovery={!!recovery.data?.recovery_mode} />
           <button
             type="button"
             className={buttonClass.small}
@@ -71,8 +71,8 @@ export function BackupsPanel({ db }: { db: Database }) {
       <DailyBackups db={db} />
       {recovery.data?.recovery_mode && (
         <p className="m-0 border-t px-4 py-2.5 text-meta text-muted-foreground">
-          Recovery Mode is active. Restore Database data here, then follow the{" "}
-          <Link to="/recovery">Recovery checklist</Link>.
+          Dashboard S3 restore is unavailable during Recovery Mode. Follow the{" "}
+          <Link to="/recovery">Recovery checklist</Link> for external restore steps.
         </p>
       )}
       {backUp.error && <Alert>{backUp.error.message}</Alert>}
@@ -90,15 +90,13 @@ export function BackupsPanel({ db }: { db: Database }) {
   );
 }
 
-function S3RestoreButton({ db }: { db: Database }) {
+function S3RestoreButton({ db, inRecovery }: { db: Database; inRecovery: boolean }) {
   const client = useQueryClient();
   const endpoint = useRef<HTMLInputElement>(null);
   const [typed, setTyped] = useState("");
-  const [sourceDatabase, setSourceDatabase] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
-  const matches =
-    typed === db.name && (db.engine !== EngineMariaDB || sourceDatabase === db.database_name);
+  const matches = typed === db.name;
 
   const submit = async (event: FormEvent<HTMLFormElement>, close: () => void) => {
     event.preventDefault();
@@ -139,13 +137,12 @@ function S3RestoreButton({ db }: { db: Database }) {
     <Dialog
       label="Restore from S3"
       openerClass={buttonClass.small}
-      openerDisabled={db.state !== DatabaseRunning || !!db.activity || pending}
+      openerDisabled={inRecovery || db.state !== DatabaseRunning || !!db.activity || pending}
       width="lg"
       described
       initialFocus={endpoint}
       onOpen={() => {
         setTyped("");
-        setSourceDatabase("");
         setError("");
       }}
     >
@@ -209,20 +206,6 @@ function S3RestoreButton({ db }: { db: Database }) {
               </Field>
             ))}
           </div>
-          {db.engine === EngineMariaDB && (
-            <Field label={`Backup database name (must be ${db.database_name})`}>
-              {(c) => (
-                <input
-                  {...c}
-                  name="source_database"
-                  value={sourceDatabase}
-                  onChange={(event) => setSourceDatabase(event.target.value)}
-                  autoComplete="off"
-                  className={`${inputClass} font-mono`}
-                />
-              )}
-            </Field>
-          )}
           {error && <FormAlert>Couldn't restore from S3: {error}</FormAlert>}
           <Field label={`Type ${db.name} to confirm`}>
             {(c) => (

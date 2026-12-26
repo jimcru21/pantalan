@@ -84,7 +84,8 @@ func TestS3DatabaseRestoreOnCleanInstallation(t *testing.T) {
 			list := func() []domain.Backup {
 				return decode[[]domain.Backup](t, target.get("/api/v1/databases/"+id+"/backups", withToken(adminToken)))
 			}
-			if len(list()) != 0 || target.get(backupDestinationURL, withToken(adminToken)).body != "null\n" {
+			destination := target.get(backupDestinationURL, withToken(adminToken))
+			if len(list()) != 0 || destination.status != http.StatusOK || field(t, destination, "destination") != nil {
 				t.Fatal("fresh installation unexpectedly has Backup history or an S3 destination")
 			}
 			restore := func(objectKey string) response {
@@ -137,6 +138,11 @@ func TestS3DatabaseRestoreOnCleanInstallation(t *testing.T) {
 					return strings.Replace(sql, "INSERT INTO", "INVALID SQL INTO", 1)
 				}))
 				rejected["invalid-sql"] = "in isolation"
+			} else {
+				tooNew := bytes.Clone(dump)
+				tooNew[len("PGDMP")] = 99 // Unsupported custom archive version.
+				put("newer-format", tooNew)
+				rejected["newer-format"] = "PostgreSQL version"
 			}
 			for badKey, want := range rejected {
 				done := restore(badKey)
@@ -221,8 +227,6 @@ func createS3TestDatabase(t *testing.T, s *seam, engine domain.Engine, version, 
 		defer cancel()
 		_ = rt.Remove(ctx, container.Name)
 		_ = rt.RemoveVolume(ctx, container.Mounts[0].Volume)
-		_ = rt.RemoveNetwork(ctx, container.AlsoNetwork)
-		_ = rt.RemoveNetwork(ctx, container.Network)
 	})
 	deadline := time.Now().Add(45 * time.Second)
 	for {
@@ -260,4 +264,14 @@ type s3RestoreTestRuntime struct {
 
 func (r s3RestoreTestRuntime) OutOfMemoryKills(ctx context.Context, label string, report func(string, time.Time)) error {
 	return r.watcher.OutOfMemoryKills(ctx, label, report)
+}
+
+// The drill connects through Docker exec only and doesn't need project bridges.
+func (s3RestoreTestRuntime) EnsureNetwork(context.Context, string, map[string]string) error {
+	return nil
+}
+
+func (r s3RestoreTestRuntime) Start(ctx context.Context, spec service.ContainerSpec) (service.Container, error) {
+	spec.Network, spec.AlsoNetwork, spec.Alias = "none", "", ""
+	return r.Runtime.Start(ctx, spec)
 }
