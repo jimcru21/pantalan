@@ -39,8 +39,9 @@ func (h *fakeHost) Snapshot() nodeinfo.Snapshot {
 // fakePublicIP is the Public IP resolver; set ip, or leave it "" for
 // unknown.
 type fakePublicIP struct {
-	mu sync.Mutex
-	ip string
+	mu         sync.Mutex
+	ip         string
+	beforeRead func()
 }
 
 func (p *fakePublicIP) set(ip string) {
@@ -51,8 +52,12 @@ func (p *fakePublicIP) set(ip string) {
 
 func (p *fakePublicIP) IP() string {
 	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.ip
+	ip, before := p.ip, p.beforeRead
+	p.mu.Unlock()
+	if before != nil {
+		before()
+	}
+	return ip
 }
 
 // fakeDocker is Docker's Engine API. While down is set, every call

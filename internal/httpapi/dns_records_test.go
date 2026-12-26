@@ -281,31 +281,59 @@ func TestARecordLeftAtAnOldPublicIPIsSyncedAtStartup(t *testing.T) {
 }
 
 func TestAnAddedAppNodesRecordsAreSyncedOnceItsNodeAgentReconnects(t *testing.T) {
-	s := withCloudflare(t)
-	node, _, agent := s.readyAppNode("node-b")
-	agent.publicIP.set(nodeBIP)
-	s.onNode(node)
-	app := s.createPrivateApp("shop")
-	s.mustAddDomain(app, "shop.example.com")
+	for _, blockedOn := range []string{"Public IP", "Cloudflare"} {
+		t.Run(blockedOn, func(t *testing.T) {
+			s := withCloudflare(t)
+			node, _, agent := s.readyAppNode("node-b")
+			agent.publicIP.set(nodeBIP)
+			s.onNode(node)
+			app := s.createPrivateApp("shop")
+			s.mustAddDomain(app, "shop.example.com")
 
-	s.restart() // node-b's Node agent waits to reconnect
+			s.restart() // node-b's Node agent waits to reconnect
 
-	// Stop with reconnect-triggered DNS reconciliation in flight.
-	release := s.cloudflare.stick("Records")
-	t.Cleanup(release)
-	agent.reconnect()
-	s.cloudflare.waitAsked(t)
-	s.stop()
-	release()
-	s.startAfterRestart()
+			// Stop with reconnect-triggered DNS reconciliation in flight.
+			if blockedOn == "Public IP" {
+				asked, release := make(chan struct{}, 1), make(chan struct{})
+				agent.publicIP.mu.Lock()
+				agent.publicIP.beforeRead = func() {
+					select {
+					case asked <- struct{}{}:
+					default:
+					}
+					<-release
+				}
+				agent.publicIP.mu.Unlock()
+				defer close(release)
+				agent.reconnect()
+				select {
+				case <-asked:
+				case <-time.After(5 * time.Second):
+					t.Fatal("the Node agent did not read its Public IP")
+				}
+				s.stop()
+				agent.publicIP.mu.Lock()
+				agent.publicIP.beforeRead = nil
+				agent.publicIP.mu.Unlock()
+			} else {
+				release := s.cloudflare.stick("Records")
+				t.Cleanup(release)
+				agent.reconnect()
+				s.cloudflare.waitAsked(t)
+				s.stop()
+				release()
+			}
+			s.startAfterRestart()
 
-	if st := dnsRecordOf(t, s.get("/api/v1/apps/"+app, withToken(adminToken)), "shop.example.com"); st != "managed" {
-		t.Errorf("dns record while node-b can't be reached = %q, want managed", st)
+			if st := dnsRecordOf(t, s.get("/api/v1/apps/"+app, withToken(adminToken)), "shop.example.com"); st != "managed" {
+				t.Errorf("dns record while node-b can't be reached = %q, want managed", st)
+			}
+			s.wantNoNotification("while node-b can't be reached")
+			agent.publicIP.set("198.51.100.21")
+			agent.reconnect()
+			s.waitForRecords(fakeRecord{Zone: "z1", ID: "rec1", Type: "A", Name: "shop.example.com", Content: "198.51.100.21", Managed: true})
+		})
 	}
-	s.wantNoNotification("while node-b can't be reached")
-	agent.publicIP.set("198.51.100.21")
-	agent.reconnect()
-	s.waitForRecords(fakeRecord{Zone: "z1", ID: "rec1", Type: "A", Name: "shop.example.com", Content: "198.51.100.21", Managed: true})
 }
 
 func TestARecordIsMadeAtThePublicIPTheAdminSetWhileItsAppNodeCantBeReached(t *testing.T) {
