@@ -185,9 +185,13 @@ func buildReleases(src, dir string, tags []string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
-	npm, err := fakeNPM(filepath.Join(filepath.Dir(src), "fake-npm"))
-	if err != nil {
-		return err
+	var buildEnv []string
+	if os.Getenv("INSTALLTEST_RECOVERY_DRILL") != "1" {
+		npm, err := fakeNPM(filepath.Join(filepath.Dir(src), "fake-npm"))
+		if err != nil {
+			return err
+		}
+		buildEnv = []string{"PATH=" + npm + string(os.PathListSeparator) + os.Getenv("PATH")}
 	}
 	git := func(args ...string) error {
 		_, err := run(ctx, src, nil, "git", append([]string{
@@ -211,8 +215,7 @@ func buildReleases(src, dir string, tags []string) error {
 			}
 		}
 		// The script release.yml builds the real release with.
-		pathEnv := []string{"PATH=" + npm + string(os.PathListSeparator) + os.Getenv("PATH")}
-		if _, err := run(ctx, src, pathEnv, "sh", "deploy/release.sh", "build", tag, filepath.Join(dir, tag)); err != nil {
+		if _, err := run(ctx, src, buildEnv, "sh", "deploy/release.sh", "build", tag, filepath.Join(dir, tag)); err != nil {
 			return err
 		}
 	}

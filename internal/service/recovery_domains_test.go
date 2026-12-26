@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"net/netip"
 	"slices"
 	"testing"
 	"time"
@@ -107,6 +108,29 @@ func TestRecoveryDNSRejectsStalePlansAndConflicts(t *testing.T) {
 	f.records[0].Content = "192.0.2.9"
 	if err := s.CheckRecoveryDNS(ctx, node, d, ip, applied.Token); !errors.Is(err, domain.ErrConflict) {
 		t.Fatalf("check changed DNS = %v, want conflict", err)
+	}
+}
+
+func TestRecoveryDNSReconcilesOnlyTheReviewedIPv4(t *testing.T) {
+	const confirmed = "192.0.2.2"
+	mapped := netip.MustParseAddr("::ffff:192.0.2.2")
+	for _, tc := range []struct {
+		name      string
+		resolved  []netip.Addr
+		addresses []string
+		match     bool
+	}{
+		{"mapped match", []netip.Addr{mapped, netip.MustParseAddr(confirmed)}, []string{confirmed}, true},
+		{"different IPv4", []netip.Addr{netip.MustParseAddr("::ffff:192.0.2.3")}, []string{"192.0.2.3"}, false},
+		{"extra IPv6", []netip.Addr{netip.MustParseAddr("2001:db8::1"), mapped}, []string{confirmed, "2001:db8::1"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			plan := RecoveryDNSPlan{PublicIP: confirmed}
+			plan.planManualDNS(tc.resolved)
+			if plan.Reconciled != tc.match || !slices.Equal(plan.Addresses, tc.addresses) || (plan.Conflict == "") != tc.match {
+				t.Fatalf("reconciled = %t, addresses = %v, conflict = %q", plan.Reconciled, plan.Addresses, plan.Conflict)
+			}
+		})
 	}
 }
 
