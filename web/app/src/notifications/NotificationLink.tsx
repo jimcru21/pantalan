@@ -7,6 +7,7 @@ import {
   NotificationDeploymentFailed,
   NotificationDNSRecordFailed,
   NotificationImageCleanupFailed,
+  NotificationInstallationBackupFailed,
   NotificationNodeSetupFailed,
   NotificationNodeStatusWorse,
   NotificationOutOfMemory,
@@ -34,6 +35,10 @@ const overview = () => ({ to: "/", name: "Overview" });
 const kinds: Record<NotificationKind, Kind> = {
   [NotificationDeploymentFailed]: { title: "Deployment failed", page: app },
   [NotificationBackupFailed]: { title: "Backup failed", page: database },
+  [NotificationInstallationBackupFailed]: {
+    title: "Scheduled Installation Backup failed",
+    page: () => ({ to: "/settings#installation-backups", name: "Installation Backups" }),
+  },
   // An App's kill sets app_id; a Database's doesn't.
   [NotificationOutOfMemory]: {
     title: (s) => (s.app_id ? "App ran out of memory" : "Database ran out of memory"),

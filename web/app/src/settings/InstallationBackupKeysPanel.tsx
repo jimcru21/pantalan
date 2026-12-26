@@ -7,6 +7,7 @@ import {
   installationBackupKeysQuery,
   useInstallationBackupKeys,
 } from "@/api/installation-backup-keys";
+import { refreshInstallationBackups } from "@/api/installation-backups";
 import { installationBackupKeysPath } from "@/api/paths";
 import { Modal } from "@/components/dialog";
 import { FormAlert } from "@/components/form";
@@ -61,7 +62,10 @@ export function InstallationBackupKeysPanel() {
     } catch (err) {
       setError(err instanceof Error ? err : new Error("Could not change the Recovery Kit."));
     } finally {
-      await client.invalidateQueries({ queryKey: installationBackupKeysQuery });
+      await Promise.all([
+        client.invalidateQueries({ queryKey: installationBackupKeysQuery }),
+        refreshInstallationBackups(client),
+      ]);
       setBusy(false);
     }
   }
@@ -205,7 +209,7 @@ export function InstallationBackupKeysPanel() {
             </h2>
             <p id={descriptionId} className="m-0 text-meta">
               Only future Installation Backups will use the new key. Keep your old keys for older
-              copies. Take a fresh Installation Backup from the CLI.
+              copies. Take a fresh Installation Backup after replacing the kit.
             </p>
             <div className="flex flex-wrap justify-end gap-2">
               <Button variant="secondary" ref={cancel} onClick={close}>

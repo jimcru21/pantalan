@@ -24,6 +24,7 @@ import (
 	"github.com/pantalan/pantalan/internal/firewall"
 	"github.com/pantalan/pantalan/internal/github"
 	"github.com/pantalan/pantalan/internal/health"
+	"github.com/pantalan/pantalan/internal/installationbackup"
 	"github.com/pantalan/pantalan/internal/letsencrypt"
 	"github.com/pantalan/pantalan/internal/nodeinfo"
 	"github.com/pantalan/pantalan/internal/nodelink"
@@ -128,6 +129,8 @@ func serve(ctx context.Context, log *slog.Logger, cfg config.Config, store *sqli
 	// sampled, with Docker read once a minute.
 	backupTicks, idleTicks, nodeTicks := time.NewTicker(time.Minute), time.NewTicker(time.Minute), time.NewTicker(nodeinfo.SampleInterval)
 	defer backupTicks.Stop()
+	installationBackupTicks := time.NewTicker(time.Minute)
+	defer installationBackupTicks.Stop()
 	defer idleTicks.Stop()
 	defer nodeTicks.Stop()
 	// The Node refresh of added Nodes may wait for builds, so it has a
@@ -141,9 +144,11 @@ func serve(ctx context.Context, log *slog.Logger, cfg config.Config, store *sqli
 	if err != nil {
 		return fmt.Errorf("PANTALAN_DASHBOARD_ADDR: %w", err)
 	}
-	// The Dashboard's certificate is opened after Start, before anything
-	// is served: no Node setup asks for its key before.
-	var certs *dashtls.Manager
+	// The first scheduled Installation Backup can run as soon as Start returns.
+	certs, generated, err := dashtls.Open(ctx, cfg.DataDir, time.Now())
+	if err != nil {
+		return err
+	}
 
 	releases := github.New()
 	// Test-only: the GitHub API the latest Release is asked from. The
@@ -164,10 +169,12 @@ func serve(ctx context.Context, log *slog.Logger, cfg config.Config, store *sqli
 	appNodeDocker := func(_, socket string) pantalan.AppNodeDocker {
 		api := nodeinfo.NewDocker(socket, world.Statfs, world.now)
 		rt := docker.On(socket)
-		return pantalan.AppNodeDocker{Runtime: rt, Containers: api, Usage: nodeinfo.UsageReader{Docker: api}, Events: nodeinfo.NewEventStream(api, log),
+		return pantalan.AppNodeDocker{
+			Runtime: rt, Containers: api, Usage: nodeinfo.UsageReader{Docker: api}, Events: nodeinfo.NewEventStream(api, log),
 			PrivateRelays: func(ctx context.Context, project string, desired []service.PrivateRelay) error {
 				return rt.PrivateRelays(ctx, "/usr/local/bin/pantalan", nodelink.RelaySocketDir, project, desired)
-			}}
+			},
+		}
 	}
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
@@ -245,21 +252,26 @@ func serve(ctx context.Context, log *slog.Logger, cfg config.Config, store *sqli
 		DataDir:          cfg.DataDir,
 		BackupDir:        filepath.Join(cfg.DataDir, "backups"),
 		BackupUpload:     backupstorage.Upload,
-		Files:            web.Dist(),
-		Hostname:         hostname,
-		AdminToken:       cfg.AdminToken,
-		WebhookSecret:    cfg.WebhookSecret,
-		AdminToolsPort:   adminToolsPort,
-		NoHTTPS:          noHTTPS,
-		DailyTicks:       maintenance,
-		BackupTicks:      backupTicks.C,
-		IdleTicks:        idleTicks.C,
-		NodeTicks:        nodeTicks.C,
-		RefreshTicks:     refreshes.C,
-		ReleaseTicks:     releaseChecks.C,
-		UsageTicks:       minuteTicks(ctx),
-		SampleTicks:      world.SampleTicks,
-		EventsBackoff:    world.EventsBackoff,
+		InstallationBackupCapture: installationbackup.Capture{
+			DataDir: cfg.DataDir, Release: bin.Version, State: installationBackupState(),
+			Settings: func() (map[string]string, error) { return config.InstallationSettings(getenv), nil },
+		},
+		InstallationBackupTicks: installationBackupTicks.C,
+		Files:                   web.Dist(),
+		Hostname:                hostname,
+		AdminToken:              cfg.AdminToken,
+		WebhookSecret:           cfg.WebhookSecret,
+		AdminToolsPort:          adminToolsPort,
+		NoHTTPS:                 noHTTPS,
+		DailyTicks:              maintenance,
+		BackupTicks:             backupTicks.C,
+		IdleTicks:               idleTicks.C,
+		NodeTicks:               nodeTicks.C,
+		RefreshTicks:            refreshes.C,
+		ReleaseTicks:            releaseChecks.C,
+		UsageTicks:              minuteTicks(ctx),
+		SampleTicks:             world.SampleTicks,
+		EventsBackoff:           world.EventsBackoff,
 	})
 	if err != nil {
 		return err
@@ -272,11 +284,6 @@ func serve(ctx context.Context, log *slog.Logger, cfg config.Config, store *sqli
 		running.Wait()
 	}()
 
-	var generated bool
-	certs, generated, err = dashtls.Open(ctx, cfg.DataDir, time.Now())
-	if err != nil {
-		return err
-	}
 	renewCertificate(ctx, log, certs, running.Notifications)
 	cert := certs.Current()
 	log.Info("tls certificate", "fingerprint", cert.Fingerprint(), "expires", cert.Leaf().NotAfter, "generated", generated)

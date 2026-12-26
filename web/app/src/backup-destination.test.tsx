@@ -1,6 +1,10 @@
 import { screen, within } from "@testing-library/react";
 import { expect, it } from "vitest";
-import { BackupProviderCustom, BackupProviderHetzner } from "@/api/generated/domain";
+import {
+  BackupProviderCustom,
+  BackupProviderHetzner,
+  type InstallationBackupStatus,
+} from "@/api/generated/domain";
 import type { BackupDestinationSettings, ErrorResponse } from "@/api/generated/httpapi";
 import { json } from "@/test/network";
 import { renderApp } from "@/test/render";
@@ -17,6 +21,15 @@ it("sets up S3, requires fresh keys on edit, and returns new Backups to local st
     api: {
       "GET /api/v1/backup-destination": () =>
         json<BackupDestinationSettings>({ destination: stored }),
+      "GET /api/v1/installation-backups": () =>
+        json<InstallationBackupStatus>({
+          daily: false,
+          has_recipient: true,
+          destination_configured: !!stored,
+          schedule_blocked: stored ? undefined : "Set up an S3 Backup destination.",
+          overdue: false,
+          backups: [],
+        }),
       "PUT /api/v1/backup-destination": () => {
         stored = destination;
         return json<BackupDestinationSettings>({ destination: stored });
@@ -29,6 +42,8 @@ it("sets up S3, requires fresh keys on edit, and returns new Backups to local st
   });
   const panel = within(await screen.findByRole("region", { name: "Backup destination" }));
   expect(await panel.findByText("New Backups are stored on this Node.")).toBeVisible();
+  const installation = within(screen.getByRole("region", { name: "Installation Backups" }));
+  expect(await installation.findByRole("button", { name: "Upload to S3" })).toBeDisabled();
   await user.click(panel.getByRole("button", { name: "Set up S3 destination" }));
 
   const provider = panel.getByRole("combobox", { name: "Provider" });
@@ -46,6 +61,7 @@ it("sets up S3, requires fresh keys on edit, and returns new Backups to local st
   await user.click(panel.getByRole("button", { name: "Save destination" }));
 
   expect(await panel.findByText(destination.bucket)).toBeVisible();
+  expect(installation.getByRole("button", { name: "Upload to S3" })).toBeEnabled();
   expect(panel.getByText("Not verified by Pantalan")).toBeVisible();
   expect(panel.getByRole("button", { name: "Edit destination" })).toHaveFocus();
   expect(
@@ -78,6 +94,11 @@ it("sets up S3, requires fresh keys on edit, and returns new Backups to local st
   expect(dialog).toHaveAccessibleDescription(/No S3 objects will be deleted/);
   await user.click(within(dialog).getByRole("button", { name: "Remove S3 destination" }));
   expect(await reopened.findByText("New Backups are stored on this Node.")).toBeVisible();
+  expect(
+    within(screen.getByRole("region", { name: "Installation Backups" })).getByRole("button", {
+      name: "Upload to S3",
+    }),
+  ).toBeDisabled();
   expect(reopened.queryByText("Not verified by Pantalan")).not.toBeInTheDocument();
   expect(reopened.getByRole("button", { name: "Set up S3 destination" })).toHaveFocus();
 });

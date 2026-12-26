@@ -40,6 +40,7 @@ type Deps struct {
 	// Databases runs the Projects' Databases.
 	Databases              *service.DatabaseService
 	InstallationBackupKeys *service.InstallationBackupKeyService
+	InstallationBackups    *service.InstallationBackupService
 	Deployer               *service.Deployer
 	// AppNodes reach the App Nodes' Docker, for their containers' stats,
 	// and give each one's Public IP, for its Apps' A records.
@@ -243,6 +244,11 @@ func NewHandler(deps Deps) http.Handler {
 	api.HandleFunc("GET /api/v1/installation-backup-keys", h.installationBackupKeys)
 	api.HandleFunc("POST /api/v1/installation-backup-keys", h.generateRecoveryKit)
 	api.HandleFunc("POST /api/v1/installation-backup-keys/confirm", h.confirmRecoveryKit)
+	api.HandleFunc("GET /api/v1/installation-backups", h.installationBackupStatus)
+	api.HandleFunc("POST /api/v1/installation-backups", h.createInstallationBackup)
+	api.HandleFunc("PUT /api/v1/installation-backups/schedule", h.setInstallationBackupSchedule)
+	api.HandleFunc("GET /api/v1/installation-backups/{id}/download", h.downloadInstallationBackup)
+	api.HandleFunc("DELETE /api/v1/installation-backups/{id}", h.deleteInstallationBackup)
 	api.HandleFunc("GET /api/v1/cloudflare-connection", h.cloudflareConnection)
 	api.HandleFunc("PUT /api/v1/cloudflare-connection", h.saveCloudflareConnection)
 	api.HandleFunc("DELETE /api/v1/cloudflare-connection", h.removeCloudflareConnection)

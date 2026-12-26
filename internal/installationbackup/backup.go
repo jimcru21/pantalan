@@ -41,14 +41,6 @@ type State struct {
 	Check    func(context.Context, []byte) (domain.InstallationBackupKeyRecord, error)
 }
 
-type Metadata struct {
-	Format               int       `json:"format"`
-	InstallationID       string    `json:"installation_id"`
-	Release              string    `json:"release"`
-	CreatedAt            time.Time `json:"created_at"`
-	RecipientFingerprint string    `json:"recipient_fingerprint"`
-}
-
 // Capture reads Settings under the same lock as the SQLite snapshot and
 // identity files. The callback must not acquire the installation lock itself.
 type Capture struct {
@@ -60,18 +52,14 @@ type Capture struct {
 
 // Create publishes a complete encrypted artifact at destination, without
 // replacing an existing path. Only ciphertext goes into its temporary file.
-func (c Capture) Create(ctx context.Context, destination string, now time.Time) (Metadata, error) {
-	meta, files, signer, recipient, err := c.collect(ctx, now)
-	if err != nil {
-		return Metadata{}, err
-	}
+func (c Capture) Create(ctx context.Context, destination string, now time.Time) (domain.InstallationBackupArtifact, error) {
 	dir := filepath.Dir(destination)
 	f, err := os.CreateTemp(dir, ".pantalan-backup-*")
 	if err != nil {
-		return Metadata{}, err
+		return domain.InstallationBackupArtifact{}, err
 	}
 	defer os.Remove(f.Name())
-	err = seal(ctx, f, meta, files, signer, recipient)
+	meta, err := c.write(ctx, f, now, "")
 	if err == nil {
 		err = f.Sync()
 	}
@@ -79,28 +67,58 @@ func (c Capture) Create(ctx context.Context, destination string, now time.Time) 
 		err = closeErr
 	}
 	if err != nil {
-		return Metadata{}, err
+		return domain.InstallationBackupArtifact{}, err
 	}
 	if err := ctx.Err(); err != nil {
-		return Metadata{}, err
+		return domain.InstallationBackupArtifact{}, err
 	}
 	d, err := os.Open(dir)
 	if err != nil {
-		return Metadata{}, err
+		return domain.InstallationBackupArtifact{}, err
 	}
 	defer d.Close()
 	if err := os.Link(f.Name(), destination); err != nil {
-		return Metadata{}, fmt.Errorf("publish Installation Backup (destination must not exist): %w", err)
+		return domain.InstallationBackupArtifact{}, fmt.Errorf("publish Installation Backup (destination must not exist): %w", err)
 	}
 	if err := d.Sync(); err != nil {
-		return Metadata{}, errors.Join(fmt.Errorf("sync Installation Backup destination: %w", err), os.Remove(destination))
+		return domain.InstallationBackupArtifact{}, errors.Join(fmt.Errorf("sync Installation Backup destination: %w", err), os.Remove(destination))
 	}
 	return meta, nil
 }
 
-func (c Capture) collect(ctx context.Context, now time.Time) (Metadata, files, ed25519.PrivateKey, *age.X25519Recipient, error) {
-	fail := func(err error) (Metadata, files, ed25519.PrivateKey, *age.X25519Recipient, error) {
-		return Metadata{}, nil, nil, nil, err
+// Stage writes the same encrypted artifact to an unlinked file so an interrupted
+// upload cannot leave a local copy. The caller closes the returned file.
+func (c Capture) Stage(ctx context.Context, dir string, now time.Time, confirmedRevision string) (domain.InstallationBackupArtifact, *os.File, error) {
+	f, err := os.CreateTemp(dir, ".pantalan-upload-*")
+	if err != nil {
+		return domain.InstallationBackupArtifact{}, nil, err
+	}
+	if err := os.Remove(f.Name()); err != nil {
+		f.Close()
+		return domain.InstallationBackupArtifact{}, nil, err
+	}
+	meta, err := c.write(ctx, f, now, confirmedRevision)
+	if err == nil {
+		_, err = f.Seek(0, io.SeekStart)
+	}
+	if err != nil {
+		f.Close()
+		return domain.InstallationBackupArtifact{}, nil, err
+	}
+	return meta, f, nil
+}
+
+func (c Capture) write(ctx context.Context, out io.WriteSeeker, now time.Time, confirmedRevision string) (domain.InstallationBackupArtifact, error) {
+	meta, files, signer, recipient, err := c.collect(ctx, now, confirmedRevision)
+	if err != nil {
+		return domain.InstallationBackupArtifact{}, err
+	}
+	return meta, seal(ctx, out, meta, files, signer, recipient)
+}
+
+func (c Capture) collect(ctx context.Context, now time.Time, confirmedRevision string) (domain.InstallationBackupArtifact, files, ed25519.PrivateKey, *age.X25519Recipient, error) {
+	fail := func(err error) (domain.InstallationBackupArtifact, files, ed25519.PrivateKey, *age.X25519Recipient, error) {
+		return domain.InstallationBackupArtifact{}, nil, nil, nil, err
 	}
 	if !validRelease(c.Release) || now.IsZero() {
 		return fail(errors.New("Installation Backup needs a valid Release and creation time"))
@@ -113,6 +131,9 @@ func (c Capture) collect(ctx context.Context, now time.Time) (Metadata, files, e
 	if err != nil {
 		return fail(err)
 	}
+	if confirmedRevision != "" && (!keys.Confirmed || keys.Revision != confirmedRevision) {
+		return fail(domain.ErrInstallationBackupRecipientChanged)
+	}
 	if keys.InstallationID == "" || len(keys.SigningSeed) != ed25519.SeedSize {
 		return fail(errors.New("Installation Backup signing identity is missing; configure an Installation Backup recipient"))
 	}
@@ -123,7 +144,7 @@ func (c Capture) collect(ctx context.Context, now time.Time) (Metadata, files, e
 	if _, err := files.validate(now); err != nil {
 		return fail(err)
 	}
-	metadata := Metadata{Format: format, InstallationID: keys.InstallationID, Release: c.Release, CreatedAt: now.UTC(), RecipientFingerprint: service.InstallationBackupFingerprint([]byte(keys.Recipient))}
+	metadata := domain.InstallationBackupArtifact{Format: format, InstallationID: keys.InstallationID, Release: c.Release, CreatedAt: now.UTC(), RecipientFingerprint: service.InstallationBackupFingerprint([]byte(keys.Recipient))}
 	return metadata, files, ed25519.NewKeyFromSeed(keys.SigningSeed), recipient, nil
 }
 
@@ -154,7 +175,7 @@ func (c Capture) read(ctx context.Context) (files, error) {
 // Wire format: magic, metadata size (big-endian), Ed25519 public key and
 // signature, SHA-256 of the encrypted payload, JSON metadata, age payload.
 // The domain-separated signature binds the ciphertext digest and metadata.
-func seal(ctx context.Context, out io.WriteSeeker, meta Metadata, files files, signer ed25519.PrivateKey, recipient *age.X25519Recipient) error {
+func seal(ctx context.Context, out io.WriteSeeker, meta domain.InstallationBackupArtifact, files files, signer ed25519.PrivateKey, recipient *age.X25519Recipient) error {
 	raw, err := json.Marshal(meta)
 	if err != nil || len(raw) > maxMetadata {
 		return errors.New("Installation Backup metadata is too large")
@@ -207,7 +228,7 @@ type Trust struct {
 }
 
 type Verified struct {
-	Metadata
+	domain.InstallationBackupArtifact
 	ExpiredCertificates []string `json:"expired_certificates,omitempty"`
 	files               files
 }
@@ -254,41 +275,41 @@ func (s State) Verify(ctx context.Context, in io.Reader, trust Trust, release st
 		service.InstallationBackupFingerprint([]byte(keys.Recipient)) != meta.RecipientFingerprint {
 		return Verified{}, errors.New("SQLite Installation Backup identity does not match the signed metadata")
 	}
-	return Verified{Metadata: meta, ExpiredCertificates: expired, files: files}, nil
+	return Verified{InstallationBackupArtifact: meta, ExpiredCertificates: expired, files: files}, nil
 }
 
-func readHeader(in io.Reader, trust Trust, release string) (Metadata, []byte, ed25519.PublicKey, error) {
+func readHeader(in io.Reader, trust Trust, release string) (domain.InstallationBackupArtifact, []byte, ed25519.PublicKey, error) {
 	var prefix [len(magic) + 4 + ed25519.PublicKeySize + ed25519.SignatureSize + sha256.Size]byte
 	if _, err := io.ReadFull(in, prefix[:]); err != nil || string(prefix[:len(magic)]) != magic {
-		return Metadata{}, nil, nil, errors.New("not an Installation Backup or its header is truncated")
+		return domain.InstallationBackupArtifact{}, nil, nil, errors.New("not an Installation Backup or its header is truncated")
 	}
 	size := binary.BigEndian.Uint32(prefix[len(magic):])
 	if size == 0 || size > maxMetadata {
-		return Metadata{}, nil, nil, errors.New("invalid Installation Backup metadata size")
+		return domain.InstallationBackupArtifact{}, nil, nil, errors.New("invalid Installation Backup metadata size")
 	}
 	raw := make([]byte, size)
 	if _, err := io.ReadFull(in, raw); err != nil {
-		return Metadata{}, nil, nil, errors.New("truncated Installation Backup metadata")
+		return domain.InstallationBackupArtifact{}, nil, nil, errors.New("truncated Installation Backup metadata")
 	}
 	header := prefix[len(magic)+4:]
 	public := ed25519.PublicKey(header[:ed25519.PublicKeySize])
 	sig := header[ed25519.PublicKeySize : ed25519.PublicKeySize+ed25519.SignatureSize]
 	digest := header[ed25519.PublicKeySize+ed25519.SignatureSize:]
 	if !service.VerifyInstallationBackupSignature(trust.SigningFingerprint, public, signed(digest, raw), sig) {
-		return Metadata{}, nil, nil, errors.New("Installation Backup signature does not match the trusted signing fingerprint; check the independent Recovery Kit and artifact")
+		return domain.InstallationBackupArtifact{}, nil, nil, errors.New("Installation Backup signature does not match the trusted signing fingerprint; check the independent Recovery Kit and artifact")
 	}
-	var meta Metadata
+	var meta domain.InstallationBackupArtifact
 	if err := json.Unmarshal(raw, &meta); err != nil || meta.CreatedAt.IsZero() || !validRelease(meta.Release) || meta.RecipientFingerprint == "" {
-		return Metadata{}, nil, nil, errors.New("invalid signed Installation Backup metadata")
+		return domain.InstallationBackupArtifact{}, nil, nil, errors.New("invalid signed Installation Backup metadata")
 	}
 	if meta.Format != format {
-		return Metadata{}, nil, nil, errors.New("unsupported Installation Backup format; use a compatible Pantalan Release")
+		return domain.InstallationBackupArtifact{}, nil, nil, errors.New("unsupported Installation Backup format; use a compatible Pantalan Release")
 	}
 	if trust.InstallationID == "" || meta.InstallationID != trust.InstallationID {
-		return Metadata{}, nil, nil, errors.New("Installation Backup installation ID does not match the independent Recovery Kit")
+		return domain.InstallationBackupArtifact{}, nil, nil, errors.New("Installation Backup installation ID does not match the independent Recovery Kit")
 	}
 	if !validRelease(release) || (meta.Release == "(devel)") != (release == "(devel)") || semver.Compare(release, meta.Release) < 0 {
-		return Metadata{}, nil, nil, errors.New("Installation Backup requires the originating Release or a newer compatible Release")
+		return domain.InstallationBackupArtifact{}, nil, nil, errors.New("Installation Backup requires the originating Release or a newer compatible Release")
 	}
 	return meta, digest, public, nil
 }

@@ -81,6 +81,8 @@ type seam struct {
 	// releaseTicks run the daily check for a newer Release.
 	dailyTicks, backupTicks, idleTicks, nodeTicks, usageTicks, refreshTicks, releaseTicks chan time.Time
 
+	installationBackupTicks chan time.Time
+
 	runtime *fakeRuntime
 	// appNodes are the added App Nodes' Docker, by Node ID (appNode), and
 	// appNodeAPIs and appNodeEvents what reads it for their containers'
@@ -167,6 +169,8 @@ type seamConfig struct {
 	noUpgradeUnit   bool   // an install without the root runner's units
 	backupUpload    service.BackupUploader
 	catalogReleases service.CatalogReleases
+
+	installationBackupCapture func(*seam) service.InstallationBackupCapture
 	// noFirewallHelper is an install without the Firewall's root helper.
 	noFirewallHelper bool
 	sshProtection    service.SSHProtection
@@ -385,6 +389,11 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 		SettleAfter:   s.settleAfter,
 		BuildLimit:    cfg.buildLimit,
 		HashAfter:     s.hashWait.After,
+	}
+	if cfg.installationBackupCapture != nil {
+		s.installationBackupTicks = make(chan time.Time)
+		s.edges.InstallationBackupTicks = s.installationBackupTicks
+		s.edges.InstallationBackupCapture = cfg.installationBackupCapture(s)
 	}
 	privateRelaysOn := func(node string) func(context.Context, string, []service.PrivateRelay) error {
 		if cfg.privateSocket == nil {

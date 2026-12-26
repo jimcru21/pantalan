@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { request } from "@/api/client";
 import type { BackupDestinationRequest, BackupDestinationSettings } from "@/api/generated/httpapi";
+import { refreshInstallationBackups } from "@/api/installation-backups";
 import { backupDestinationPath } from "@/api/paths";
 
 const key = ["backup-destination"];
@@ -22,5 +23,6 @@ export function useUpdateBackupDestination() {
     });
     await client.cancelQueries({ queryKey: key });
     client.setQueryData(key, settings);
+    await refreshInstallationBackups(client);
   };
 }

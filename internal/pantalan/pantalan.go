@@ -43,6 +43,7 @@ type Store interface {
 	service.CloudflareConnections
 	service.BackupDestinations
 	service.InstallationBackupKeyStore
+	service.InstallationBackupStore
 	service.ImageCleanupStore
 	service.SSHBanStore
 	service.AppBanStore
@@ -162,9 +163,11 @@ type Edges struct {
 	Now     func() time.Time
 	DataDir string // Deployment Logs and build checkouts
 	// BackupDir is where Databases' Backups are kept.
-	BackupDir    string
-	BackupUpload service.BackupUploader
-	Files        fs.FS // the built SPA
+	BackupDir                 string
+	BackupUpload              service.BackupUploader
+	InstallationBackupCapture service.InstallationBackupCapture
+	InstallationBackupTicks   <-chan time.Time
+	Files                     fs.FS // the built SPA
 
 	Hostname       string
 	AdminToken     string
@@ -264,6 +267,10 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		return nil, fmt.Errorf("open shared SSH bans: %w", err)
 	}
 	notifications := service.NewNotificationService(service.NotificationDeps{Repo: store, Now: e.Now, Webhook: e.Webhook, After: e.After, Log: log})
+	installationBackups := service.NewInstallationBackupService(service.InstallationBackupDeps{
+		Store: store, Keys: store, Destinations: store, Capture: e.InstallationBackupCapture,
+		Upload: e.BackupUpload, Notifications: notifications, DataDir: e.DataDir, Now: e.Now, Log: log,
+	})
 	usage := service.NewUsageService(service.UsageDeps{Points: store, Reader: e.Usage, Nodes: nodes, Apps: store, Deployments: store, Databases: store, Projects: store, Notifications: notifications, Log: log, Now: e.Now})
 	e.Events.Subscribe(func(ev service.ContainerEvent) { usage.ObserveContainer(ctx, ev) })
 	// Every stop the services make is expected: its die is no Crash.
@@ -421,6 +428,9 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	if err := databases.Recover(ctx); err != nil {
 		return nil, fmt.Errorf("startup recovery of databases: %w", err)
 	}
+	if err := installationBackups.Recover(ctx); err != nil {
+		return nil, fmt.Errorf("startup recovery of Installation Backups: %w", err)
+	}
 	pruneSessions(ctx, log, admins)
 	upgrades.ReadAutomaticUpgrade(ctx)
 	nodeSetup := service.NewNodeSetupService(ctx, service.NodeSetupDeps{Nodes: nodes, Repo: store, SSH: e.SSH, Binary: e.Binary, PrepareNode: e.PrepareNode, DashboardKey: e.DashboardKey, TestBuild: e.BuildNodeBuilders[domain.BuildDockerfile], DataDir: e.DataDir, Notifications: notifications, Log: log, After: e.After})
@@ -466,6 +476,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		DashboardPort:          e.DashboardPort,
 		Databases:              databases,
 		InstallationBackupKeys: service.NewInstallationBackupKeyService(store, store),
+		InstallationBackups:    installationBackups,
 		Deployer:               deployer,
 		AppNodes:               appNodes,
 		Serving:                serving,
@@ -502,6 +513,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		func() { nodes.RunRefreshes(ctx, e.RefreshTicks, e.Now, log) },
 		func() { upgrades.RunChecks(ctx, e.ReleaseTicks) },
 		func() { databases.RunSchedule(ctx, e.BackupTicks) },
+		func() { installationBackups.RunSchedule(ctx, e.InstallationBackupTicks) },
 		func() { adminTools.RunIdleStop(ctx, e.IdleTicks) },
 		func() { databases.WatchOutOfMemory(ctx) },
 		func() { deployer.WatchOutOfMemory(ctx) },
