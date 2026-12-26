@@ -28,7 +28,8 @@ const appColumns = `id, project_id, name, repo_url, branch, build_type, image, r
 // SetAppOutOfMemory writes, and run_state, which only SetAppRunState does.
 const selectApps = `SELECT ` + appColumns + `, rate_limit_revision, out_of_memory_at, run_state, http_access_capture,
 	COALESCE((SELECT move_node_id FROM deployments WHERE app_id = apps.id AND move_node_id != ''
-		AND status IN ('queued', 'building', 'starting')), '') FROM apps`
+		AND status IN ('queued', 'building', 'starting')), ''), fenced_volume_nodes,
+	COALESCE((SELECT awaiting_service FROM volume_backup_schedules WHERE app_id = apps.id), 0) FROM apps`
 
 func (s *Store) CreateApp(ctx context.Context, app domain.App) error {
 	return s.appCreateError(ctx, app, insertApp(ctx, s.db, app))
@@ -36,7 +37,8 @@ func (s *Store) CreateApp(ctx context.Context, app domain.App) error {
 
 func insertApp(ctx context.Context, db interface {
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
-}, app domain.App) error {
+}, app domain.App,
+) error {
 	env, err := marshalEnv(app.Env)
 	if err != nil {
 		return err
@@ -140,7 +142,8 @@ func (s *Store) AddDomain(ctx context.Context, appID string, d domain.Domain) er
 
 func insertDomain(ctx context.Context, conn interface {
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
-}, appID string, d domain.Domain) error {
+}, appID string, d domain.Domain,
+) error {
 	_, err := conn.ExecContext(ctx, `INSERT INTO domains (hostname, app_id, redirect_to, enabled, certificate_authority, manual_dns_record, created_at) VALUES (?, ?, NULLIF(?, ''), ?, ?, ?, ?)`,
 		d.Hostname, appID, d.RedirectTo, d.Enabled, d.CertificateAuthority, d.ManualDNSRecord, formatTime(d.CreatedAt))
 	return err
@@ -336,7 +339,7 @@ func (s *Store) GetApp(ctx context.Context, id string) (domain.App, error) {
 // volumes reads the Volumes that where (a WHERE clause, or "") selects,
 // by App ID, each App's oldest first.
 func (s *Store) volumes(ctx context.Context, where string, args ...any) (map[string][]domain.Volume, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT app_id, id, path, removed, created_at FROM volumes `+where+` ORDER BY created_at, rowid`, args...)
+	rows, err := s.db.QueryContext(ctx, `SELECT app_id, id, path, removed, created_at, restored FROM volumes `+where+` ORDER BY created_at, rowid`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -345,7 +348,7 @@ func (s *Store) volumes(ctx context.Context, where string, args ...any) (map[str
 	for rows.Next() {
 		var appID, createdAt string
 		var v domain.Volume
-		if err := rows.Scan(&appID, &v.ID, &v.Path, &v.Removed, &createdAt); err != nil {
+		if err := rows.Scan(&appID, &v.ID, &v.Path, &v.Removed, &createdAt, &v.Restored); err != nil {
 			return nil, err
 		}
 		if v.CreatedAt, err = parseTime(createdAt); err != nil {
@@ -454,6 +457,7 @@ func scanApp(row scanner) (domain.App, error) {
 		app         = domain.App{Domains: []domain.Domain{}, Volumes: []domain.Volume{}}
 		buildType   string
 		env         string
+		fenced      string
 		createdAt   string
 		outOfMem    string
 		runState    string
@@ -461,8 +465,13 @@ func scanApp(row scanner) (domain.App, error) {
 	)
 	if err := row.Scan(&app.ID, &app.ProjectID, &app.Name, &app.RepoURL, &app.Branch, &buildType, &app.Image, &app.RegistryUsername, &app.RegistryPassword, &app.Port,
 		&app.DockerfilePath, &app.DockerContext, &app.BuildStage, &app.CPULimit, &app.MemoryLimitMB, &env, &createdAt, &app.NodeID, &rate, &burst, &app.IPBanRevision, &app.HTTPHealthPath, &app.RateLimitRevision,
-		&outOfMem, &runState, &app.HTTPAccessCapture, &app.PendingNodeID); err != nil {
+		&outOfMem, &runState, &app.HTTPAccessCapture, &app.PendingNodeID, &fenced, &app.VolumeStartRequired); err != nil {
 		return domain.App{}, err
+	}
+	if fenced != "[]" {
+		if err := json.Unmarshal([]byte(fenced), &app.FencedVolumeNodes); err != nil {
+			return domain.App{}, fmt.Errorf("app %s Volume recovery fences: %w", app.ID, err)
+		}
 	}
 	if rate != nil {
 		app.RateLimit = &domain.AppRateLimit{RequestsPerSecond: *rate, Burst: *burst}

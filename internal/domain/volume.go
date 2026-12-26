@@ -20,6 +20,8 @@ type Volume struct {
 	// live. Until then the removal can be undone.
 	Removed   bool      `json:"removed"`
 	CreatedAt time.Time `json:"created_at"`
+	// A restored empty Volume is data, not a request to seed it from the image.
+	Restored bool `json:"-"`
 }
 
 // volumePath is the paths a Volume may have. Docker's --mount reads its

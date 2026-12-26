@@ -1005,10 +1005,104 @@ up unrecognized containers and storage.
 |---|---|
 | Surviving App | Check the running container matches the saved Deployment and its Volumes contain the intended data. Use **Adopt observed App**. If the workload differs from the saved identity, or saved and assigned Nodes differ, inspect both Nodes and leave it blocked until reconciled. A newer survivor is not permission to replace it. |
 | Missing App without Volumes | **Authorize stateless Deployment**, then start a manual Deployment after activation. |
-| Missing App with Volumes | Recover the files independently on the assigned App Node before allowing a Deployment. Use a copy made with consistency appropriate for the App (stop or quiesce writers when needed). Restore to the names shown in the checklist, with the expected ownership and permissions, without overwriting live files. Refresh inspection; presence alone does not verify contents. Use **Authorize Deployment with restored Volumes**, then start a manual Deployment. If you knowingly abandon missing data, **Review empty Volumes** authorizes only the listed missing Volume IDs for the next Deployment. It does not restore anything. Native Volume transfer is tracked in [#582](https://github.com/jimcru21/pantalan/issues/582). |
+| Missing App with Volumes | Follow [Recover App Volumes](#recover-app-volumes). If you knowingly abandon missing data, **Review empty Volumes** authorizes only the listed missing Volume IDs for the next Deployment. It does not restore anything. |
 | Surviving Database | Check the live data and credentials independently. Use **Adopt observed Database** only for the matching running container with the expected storage. |
 | Missing persistent Database | Restore independently to compatible storage on the assigned App Node. Confirm the actual contents, engine compatibility and credentials, refresh inspection, then choose **Start with restored data** after activation and adopt the resulting running container. The action starts from the existing storage; it does not import a Backup. **Start with empty storage** is explicit consent to start without the missing data, not a step in restoring it. Do not deploy dependent Apps until their data and connectivity are verified. |
 | Redis | There are no Pantalan Database Backups or S3 restores for Redis. With **Persistence** on, recover the compatible append-only data separately and use the persistent Database gate. With Persistence off, there is no saved data to restore; use **Recreate ephemeral Database** only if starting empty is acceptable, then verify and adopt it. |
+
+### Recover App Volumes
+
+A Volume Backup covers **all** Volumes of one App, together. It does not
+include the App's code or image, Env vars, Deployment configuration,
+or Database contents. Keep separate Installation Backups, source and
+registry access, and Database Backups. A Volume Restore needs the original
+installation identity and App and Volume IDs and paths; recreating an App
+by name is not enough. A backup from a newer App revision can still match
+the IDs, but only deploy a revision that understands the captured data.
+
+1. **Prepare protection.** Configure an S3-compatible **Backup destination**
+   over HTTPS with trusted TLS. Scope its credentials to the backup bucket
+   and required prefix: upload and multipart operations for protection,
+   read/metadata access for verification and restore, and deletion only
+   where explicitly wanted. Keep independent retrieval access, preferably
+   read-only, outside Pantalan. Set a bucket lifecycle that retains enough
+   confirmed generations and current/noncurrent versions for your recovery
+   window, and expires abandoned multipart uploads. Neither an entry in
+   history nor a schedule proves the object still exists. Keep the endpoint,
+   bucket, signing region, exact key and version ID (when supplied) off-Node.
+2. **Keep the Recovery Kit separately.** Use the installation ID and trusted
+   signing fingerprint from a kit obtained before the incident, not from the
+   object. Keep the matching private Recovery Key independently of the
+   installation, bucket and access credentials. Rotating the key affects
+   future captures only: retain older keys until their copies expire and
+   verify a fresh copy using the new key. A lost matching key cannot be
+   recovered from the object or from Pantalan.
+3. **Capture and verify.** In **App → Backups**, start a Volume Backup and
+   consent to the stop, or opt in to the daily schedule for a maintenance
+   window. Quiesce workers and stop writers Pantalan does not manage,
+   including other containers, host processes and shared-storage clients.
+   Pantalan stops the managed App gracefully, rejects a forced stop, and
+   tries to resume the prior running state after local capture, before
+   transfer/upload. This is only consistent if the App flushes and closes
+   its data on shutdown. It is not a live snapshot, nor a coordinated
+   transaction across Apps or Databases. Budget downtime for graceful
+   shutdown, local capture and restart, not just archive size. Check the
+   App resumed and the backup is **Protected**; an unprotected capture
+   with staging can retry upload without another stop. If capture did not
+   finish, verify the App's state and resolve the fault before recapturing.
+4. **Fence before reassigning.** For accidental file loss, keep the same
+   App Node if it is trustworthy. For Node loss, isolate the original from
+   traffic, writes and shared services (shut down or fence at the provider).
+   An offline agent is not a fence. Keep it isolated even if the agent later
+   reconnects; Pantalan does not erase the old containers or Volumes. Pick
+   a clean replacement App Node with no data under this App's Volume names.
+   Allow space on the controller for the verified archive and on the target
+   for the unpacked set, filesystem overhead and inodes. On the same Node,
+   both the active and retained sets occupy space until you discard one.
+5. **Preview, restore, then authorize.** If the installation was also lost,
+   first restore the Installation Backup and activate reviewed resources
+   in **Recovery Mode**, without authorizing the missing App or starting it
+   empty. Restore dependencies first. In **App → Backups**, select a protected
+   history item or **Restore from exact S3 object** when history is missing
+   or predates the backup. Supply the Recovery Kit identity and matching
+   Recovery Key; use one-operation S3 read credentials if needed. When
+   moving to a replacement, select it and confirm the source fence separately.
+   Preview verifies the complete matching set without stopping the App.
+   Review the target, paths, capture time, revision and capacity, then type
+   the App name and restore. The App remains stopped with no serving route.
+   After an interruption, reconcile the recorded operation before retrying.
+   If its added App Node is permanently lost, isolate it from traffic and
+   writes, then use **Abandon restore on lost Node**. This does not delete
+   remote files, unfence the Node, or authorize startup. Do not delete or
+   rename Docker Volumes to force reconciliation.
+6. **Verify before sending traffic.** Check actual contents, ownership and
+   modes (including directories), links and compatibility with the chosen
+   revision. Explicitly start or deploy the App with the selected data. In
+   Recovery Mode, first **Review manual Deployment authorization** and
+   **Authorize restored App data**, then separately **Deploy**. This also
+   applies if the original container is still stopped on the same App Node.
+   For an added App Node, review and publish its verified routes in the
+   Recovery checklist before sending public traffic. Check logs,
+   App-user reads and writes, dependencies and the intended HTTP response
+   on the target while client traffic is still fenced. Check the old route
+   cannot serve. Reassignment does not update DNS: separately review
+   DNS/Certificates, make only the reviewed changes, then confirm clients
+   resolve and reach the replacement. Leave unverified resources blocked.
+7. **Keep rollback until verified.** A same-Node restore retains the
+   pre-restore files, even if they contain newer writes. **Roll back Volumes**
+   stops the App and selects that set without deleting writes to the
+   displaced restored set. Start explicitly again after verification.
+   **Select restored data again** reverses the selection. **Discard retained
+   data** permanently removes the inactive set; confirm no required writes
+   remain there. Resolve the retained set before another restore, even onto
+   a replacement. A clean replacement has no prior set to roll back to:
+   clear its completed record only after verification, and keep the original
+   fence in place.
+
+See [the reproducible drill](development.md#drill-app-volume-recovery) for
+coverage and the acceptance evidence for [#582](https://github.com/jimcru21/pantalan/issues/582).
+
+### Recover Database contents
 
 **PostgreSQL and MariaDB:** Retrieve a separately kept, valid Backup
 from its own backup location. Local Backup files on the lost Node do

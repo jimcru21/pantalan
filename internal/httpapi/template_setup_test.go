@@ -392,6 +392,23 @@ func TestTemplateSetupRecoversInterruptedCheckpointsWithOriginalResources(t *tes
 	}
 }
 
+// Both historical checkpoints predate the backup and recovery schema (0069–0076).
+const dropPostCheckpointBackupSchema = `
+		DROP TRIGGER volume_backup_receipt_update;
+		DROP TRIGGER volume_backup_receipt_insert;
+		DROP TRIGGER volume_backup_slot_outcome;
+		DROP TABLE volume_backup_slots;
+		DROP TABLE volume_backup_schedules;
+		DROP TABLE volume_set;
+		DROP TABLE volume_backups;
+		DROP TABLE volume_capture;
+		ALTER TABLE volumes DROP COLUMN restored;
+		ALTER TABLE apps DROP COLUMN fenced_volume_nodes;
+		DROP TABLE installation_backups;
+		DROP TABLE installation_backup_schedule;
+		DROP TABLE installation_backup_keys;
+		DROP TABLE installation_recovery;`
+
 func TestTemplateSetupUpgradeAfterQueueAdmissionButBeforeDeploymentWrite(t *testing.T) {
 	s := setupSeam(t, catalogEntry)
 	project := s.project()
@@ -438,11 +455,7 @@ func TestTemplateSetupUpgradeAfterQueueAdmissionButBeforeDeploymentWrite(t *test
 		'$.Volume', json_extract(plan, '$.Apps[0].Volumes[0]'),
 		'$.DeploymentID', json_extract(plan, '$.Apps[0].DeploymentID')), '$.Apps') AS BLOB);
 		ALTER TABLE databases DROP COLUMN first_start_pending;
-		ALTER TABLE template_setups DROP COLUMN database_blocker;
-		DROP TABLE installation_backups;
-		DROP TABLE installation_backup_schedule;
-		DROP TABLE installation_backup_keys;
-		DROP TABLE installation_recovery;
+		ALTER TABLE template_setups DROP COLUMN database_blocker;`+dropPostCheckpointBackupSchema+`
 		PRAGMA user_version = 64`)
 	closeErr := db.Close()
 	if err != nil || closeErr != nil {
@@ -488,11 +501,7 @@ func TestTemplateSetupUpgradeScrubsTheOldAppCheckpointWithoutRecreatingIt(t *tes
 	}
 	_, err = db.ExecContext(t.Context(), `UPDATE template_setups SET step = 0,
 		plan = CAST(json_set(CAST(plan AS TEXT), '$.Apps[0].DomainEnv', json_object('CREDENTIAL', ?)) AS BLOB)
-		WHERE id = ?;
-		DROP TABLE installation_backups;
-		DROP TABLE installation_backup_schedule;
-		DROP TABLE installation_backup_keys;
-		DROP TABLE installation_recovery;
+		WHERE id = ?;`+dropPostCheckpointBackupSchema+`
 		PRAGMA user_version = 67`, secret, setupID)
 	closeErr := db.Close()
 	if err != nil || closeErr != nil {

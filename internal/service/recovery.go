@@ -20,6 +20,12 @@ var errInterrupted = errors.New("interrupted by restart")
 // re-queues the ones still waiting, oldest first, and restores routes to
 // live deployments at the port Docker publishes them on now.
 func (d *Deployer) Recover(ctx context.Context) error {
+	if err := d.recoverVolumeCaptures(ctx, ""); err != nil {
+		return fmt.Errorf("recover Volume captures: %w", err)
+	}
+	if err := d.recoverVolumeBackups(ctx); err != nil {
+		return fmt.Errorf("recover Volume Backup history: %w", err)
+	}
 	apps, err := d.deps.Apps.ListApps(ctx)
 	if err != nil {
 		return fmt.Errorf("list apps: %w", err)
@@ -77,6 +83,15 @@ func (d *Deployer) Recover(ctx context.Context) error {
 // first refreshing the stored upstream from Docker: routes live only in
 // memory, and a reboot or Docker upgrade gives containers new ports.
 func (d *Deployer) restoreRoute(ctx context.Context, app domain.App) error {
+	if app.VolumeStartRequired || slices.Contains(app.FencedVolumeNodes, recoveryNodeID(app.NodeID)) {
+		return nil
+	}
+	if s, err := d.volumeSet(ctx, app.ID); err != nil {
+		return err
+	} else if s.Phase == VolumeSetStaging || s.Phase == VolumeSetSwitching ||
+		app.RunState == domain.AppStopped && (s.ID != "" || slices.ContainsFunc(app.Volumes, func(v domain.Volume) bool { return v.Restored })) {
+		return nil // never republish an incomplete or explicitly stopped restore
+	}
 	dep, err := d.deps.Deployments.LiveDeployment(ctx, app.ID)
 	if errors.Is(err, domain.ErrNotFound) {
 		return nil

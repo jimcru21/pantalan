@@ -65,6 +65,10 @@ func (h *handler) restrictRecoveryAPI(api *http.ServeMux) http.Handler {
 		_, pattern := api.Handler(r)
 		switch pattern {
 		case "POST /api/v1/recovery/actions", "POST /api/v1/recovery/nodes/{id}/reenroll",
+			"POST /api/v1/apps/{id}/volume-restore/preview", "POST /api/v1/apps/{id}/volume-restore/preview/cancel",
+			"POST /api/v1/apps/{id}/volume-restore", "POST /api/v1/apps/{id}/volume-restore/{setID}/rollback",
+			"POST /api/v1/apps/{id}/volume-restore/{setID}/discard", "POST /api/v1/apps/{id}/volume-restore/{setID}/reconcile",
+			"POST /api/v1/apps/{id}/volume-restore/{setID}/abandon",
 			"POST /api/v1/cloudflare-connection/check", "PUT /api/v1/cloudflare-connection",
 			"POST /api/v1/apps/{id}/deployments", "POST /api/v1/apps/{id}/deployments/{deploymentID}/cancel", "POST /api/v1/apps/{id}/deployments/{deploymentID}/redeploy", "POST /api/v1/databases/{id}/backups":
 			api.ServeHTTP(w, r)

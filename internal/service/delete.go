@@ -27,10 +27,32 @@ import (
 func (d *Deployer) DeleteApp(ctx context.Context, appID string) error {
 	d.starting.Lock()
 	defer d.starting.Unlock()
+	if err := d.checkAppVolumeOperation(ctx, appID); err != nil {
+		return err
+	}
+	if set, err := d.volumeSet(ctx, appID); err != nil {
+		return err
+	} else if set.ID != "" {
+		return ErrVolumeSetRetained
+	}
+	if d.deps.VolumeBackups != nil {
+		d.volumeBackupMu.Lock()
+		b, err := d.outstandingVolumeBackup(ctx, appID)
+		d.volumeBackupMu.Unlock()
+		if err == nil && b.Outstanding() {
+			return errVolumeBackupOutstanding
+		}
+		if err != nil && !errors.Is(err, domain.ErrNotFound) {
+			return err
+		}
+	}
 
 	app, err := d.deps.Apps.GetApp(ctx, appID)
 	if err != nil {
 		return err
+	}
+	if slices.Contains(app.FencedVolumeNodes, recoveryNodeID(app.NodeID)) {
+		return ErrVolumeSourceFenced
 	}
 	deps, err := d.deps.Deployments.ListDeployments(ctx, appID)
 	if err != nil {
@@ -52,6 +74,7 @@ func (d *Deployer) DeleteApp(ctx context.Context, appID string) error {
 	}
 	slices.Sort(nodes)
 	nodes = slices.Compact(nodes)
+	nodes = slices.DeleteFunc(nodes, func(id string) bool { return slices.Contains(app.FencedVolumeNodes, id) })
 	for _, id := range nodes {
 		release, ok := d.deps.Turns.tryAlone(id)
 		if !ok {

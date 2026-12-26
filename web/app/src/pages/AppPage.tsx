@@ -24,6 +24,7 @@ import {
   useDeployments,
 } from "@/api/apps";
 import { useProject } from "@/api/projects";
+import { useVolumeBackups } from "@/api/volume-backups";
 import { AppLog } from "@/apps/AppLog";
 import { AppNotFound } from "@/apps/AppNotFound";
 import { DeployButton } from "@/apps/DeployButton";
@@ -95,12 +96,14 @@ const useTab = () => useOutletContext<AppTab>();
  * An App's page, addressed by its ID (names aren't unique): a header band
  * with its status, its Domain, what's live and Deploy, then its tabs, each
  * at its own address under the App's, ordered by use: Overview,
- * Env vars, Deployments, Logs, Usage, Domains, Volumes and Settings.
+ * Env vars, Deployments, Logs, Usage, Domains, Volumes, Backups and Settings.
  */
 export function AppPage() {
   const { appId = "" } = useParams();
   const app = useApp(appId);
   const project = useProject(app.data?.project_id ?? "");
+  const history = useVolumeBackups(appId, !!app.data && !app.data.volumes.length, false);
+  const hasBackupsTab = !!(app.data?.volumes.length || history.data?.length);
   const every = `${appPollMs(app.data) / 1_000} s`;
 
   if (isNotFound(app.error)) {
@@ -196,7 +199,7 @@ export function AppPage() {
           deploy
         )
       }
-      tabs={<Tabs label="App" tabs={appTabs(appId, app.data, deployments)} />}
+      tabs={<Tabs label="App" tabs={appTabs(appId, app.data, deployments, hasBackupsTab)} />}
     >
       <ReadError query={app} what="the App" every={every} />
       <Arrive>
@@ -380,7 +383,7 @@ function AppStateButtons({
 }
 
 // The App's tabs, with their counts once the App and its Deployments are read.
-function appTabs(appId: string, app?: App, deployments?: AppDeployments): Tab[] {
+function appTabs(appId: string, app?: App, deployments?: AppDeployments, backups = false): Tab[] {
   const base = `/apps/${encodeURIComponent(appId)}`;
   return [
     [base, "Overview"],
@@ -391,6 +394,7 @@ function appTabs(appId: string, app?: App, deployments?: AppDeployments): Tab[] 
     [`${base}/usage`, "Usage"],
     [`${base}/domains`, "Domains", app ? app.domains.length : null],
     [`${base}/volumes`, "Volumes", app ? app.volumes.length : null],
+    ...(backups ? [[`${base}/backups`, "Backups"] satisfies Tab] : []),
     [`${base}/settings`, "Settings"],
   ];
 }

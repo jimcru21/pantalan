@@ -286,8 +286,13 @@ export function AppRecovery({
       <Evidence heading="Observed containers" observed={app.observed} />
       {!!missing.length && (
         <p className="m-0">
-          Missing Volume IDs: <code className="font-mono">{missing.join(", ")}</code>. Restore their
-          files on the assigned Node and refresh, or explicitly authorize empty Volumes.
+          Missing Volume IDs: <code className="font-mono">{missing.join(", ")}</code>. Restore and
+          refresh, or explicitly authorize empty Volumes.
+        </p>
+      )}
+      {!!app.expected_volume_names.length && (
+        <p className="m-0">
+          <Link to={`${appPath}/backups`}>Open Volume Backups for this App</Link>
         </p>
       )}
       {!!app.expected_volume_names.length && (
@@ -310,7 +315,7 @@ export function AppRecovery({
       )}
       {app.status === RecoveryMissing && !absent && (
         <p className="m-0">
-          Saved and assigned Nodes differ. Review both Nodes; Recovery Mode does not move Apps.
+          Saved and assigned Nodes differ. Review both Nodes before authorizing a Deployment.
         </p>
       )}
       {approved && (

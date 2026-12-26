@@ -51,6 +51,9 @@ SSH_PROTECTION_SOCKET_UNIT=/etc/systemd/system/pantalan-ssh-protection.socket
 SSH_PROTECTION_UNIT=/etc/systemd/system/pantalan-ssh-protection@.service
 SSH_STATUS_SOCKET_UNIT=/etc/systemd/system/pantalan-ssh-status.socket
 SSH_STATUS_UNIT=/etc/systemd/system/pantalan-ssh-status@.service
+VOLUME_CAPTURE_SOCKET_UNIT=/etc/systemd/system/pantalan-volume-capture.socket
+VOLUME_CAPTURE_UNIT=/etc/systemd/system/pantalan-volume-capture@.service
+VOLUME_CAPTURE_STATE_DIR=/var/lib/pantalan-volume-staging
 # What the root helper locks while it changes the Firewall (firewall.LockFile).
 FIREWALL_LOCK=/run/pantalan-firewall.lock
 INSTALLER_LOCK=/run/pantalan-installer.lock
@@ -1044,6 +1047,7 @@ start_service() {
 	write_firewall_units
 	write_ssh_protection_units
 	write_ssh_status_units
+	write_volume_capture_units
 	systemctl daemon-reload
 	systemctl enable --quiet pantalan.service
 	# Without it an Upgrade from the Dashboard would wait for nothing.
@@ -1059,6 +1063,9 @@ start_service() {
 	systemctl enable --quiet pantalan-ssh-status.socket
 	systemctl restart pantalan-ssh-status.socket ||
 		die "pantalan-ssh-status.socket didn't start: see systemctl status pantalan-ssh-status.socket"
+	systemctl enable --quiet pantalan-volume-capture.socket
+	systemctl restart pantalan-volume-capture.socket ||
+		die "pantalan-volume-capture.socket didn't start: see systemctl status pantalan-volume-capture.socket"
 	systemctl restart pantalan.service
 	wait_for_dashboard
 	FINGERPRINT=$("$BIN" tls fingerprint)
@@ -1253,6 +1260,55 @@ EOF
 	chmod 0644 "$SSH_STATUS_SOCKET_UNIT.new" "$SSH_STATUS_UNIT.new"
 	mv -f "$SSH_STATUS_SOCKET_UNIT.new" "$SSH_STATUS_SOCKET_UNIT"
 	mv -f "$SSH_STATUS_UNIT.new" "$SSH_STATUS_UNIT"
+}
+
+# Docker's data directory isn't readable by the service user. This
+# owner-only socket runs one Volume Backup or Restore step per connection.
+# Capture ciphertext and ownership records remain separate from $DATA_DIR.
+write_volume_capture_units() {
+	print_volume_capture_socket >"$VOLUME_CAPTURE_SOCKET_UNIT.new"
+	print_volume_capture_unit >"$VOLUME_CAPTURE_UNIT.new"
+	chmod 0644 "$VOLUME_CAPTURE_SOCKET_UNIT.new" "$VOLUME_CAPTURE_UNIT.new"
+	mv -f "$VOLUME_CAPTURE_SOCKET_UNIT.new" "$VOLUME_CAPTURE_SOCKET_UNIT"
+	mv -f "$VOLUME_CAPTURE_UNIT.new" "$VOLUME_CAPTURE_UNIT"
+}
+
+print_volume_capture_socket() {
+	cat <<EOF
+[Unit]
+Description=Pantalan App Volume operation socket
+
+[Socket]
+ListenStream=/run/pantalan-volume-capture.sock
+SocketUser=$SERVICE_USER
+SocketGroup=$SERVICE_USER
+SocketMode=0600
+Accept=yes
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target
+EOF
+}
+
+print_volume_capture_unit() {
+	cat <<EOF
+[Unit]
+Description=Operate on Pantalan App Volumes
+CollectMode=inactive-or-failed
+
+[Service]
+ExecStart=$BIN volume-capture
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+NoNewPrivileges=yes
+# Docker's data-root may be on a non-default, writable filesystem.
+ProtectSystem=full
+StateDirectory=pantalan-volume-staging
+StateDirectoryMode=0700
+CapabilityBoundingSet=CAP_DAC_OVERRIDE CAP_SYS_ADMIN CAP_CHOWN CAP_FOWNER CAP_FSETID
+EOF
 }
 
 wait_for_dashboard() {
@@ -1783,6 +1839,12 @@ remove_service() {
 		rm -f "$SSH_STATUS_SOCKET_UNIT" "$SSH_STATUS_UNIT"
 		systemctl daemon-reload
 	fi
+	if [ -e "$VOLUME_CAPTURE_SOCKET_UNIT" ] || [ -e "$VOLUME_CAPTURE_UNIT" ]; then
+		systemctl disable --now --quiet pantalan-volume-capture.socket 2>/dev/null || :
+		systemctl stop 'pantalan-volume-capture@*.service'
+		rm -f "$VOLUME_CAPTURE_SOCKET_UNIT" "$VOLUME_CAPTURE_UNIT"
+		systemctl daemon-reload
+	fi
 	if [ -e "$UNIT_FILE" ]; then
 		systemctl disable --now --quiet pantalan.service
 		rm -f "$UNIT_FILE"
@@ -1898,7 +1960,7 @@ remove_apps() {
 
 remove_files() (
 	[ ! -d "$DATA_DIR" ] || lock_installation_state
-	for rf_path in "$DROPIN_DIR" "$CONFIG_DIR" "$DATA_DIR"; do
+	for rf_path in "$DROPIN_DIR" "$CONFIG_DIR" "$DATA_DIR" "$VOLUME_CAPTURE_STATE_DIR"; do
 		[ -e "$rf_path" ] || continue
 		rm -rf "$rf_path"
 		say "Removed $rf_path."
@@ -2062,14 +2124,15 @@ restore_check_destination() {
 	! path_present "$HOST_ROOT$FINISHED_FILE" || restore_occupied "$FINISHED_FILE"
 	for rc_path in "$DROPIN_DIR" "$BIN.new" "$UNIT_FILE.new" "$UPGRADE_PATH_UNIT" "$UPGRADE_UNIT" \
 		"$FIREWALL_SOCKET_UNIT" "$FIREWALL_UNIT" "$SSH_PROTECTION_SOCKET_UNIT" "$SSH_PROTECTION_UNIT" \
-		"$SSH_STATUS_SOCKET_UNIT" "$SSH_STATUS_UNIT"; do
+		"$SSH_STATUS_SOCKET_UNIT" "$SSH_STATUS_UNIT" "$VOLUME_CAPTURE_SOCKET_UNIT.d" "$VOLUME_CAPTURE_UNIT.d"; do
 		! path_present "$HOST_ROOT$rc_path" || restore_occupied "$rc_path"
 	done
 	restore_probe_service
 	[ -z "$rc_dropins" ] || restore_occupied "pantalan.service overrides"
 	rc_receipt=$HOST_ROOT$RESTORE_DIR
 	if ! path_present "$rc_receipt"; then
-		for rc_path in "$DATA_DIR" "$CONFIG_DIR" "$CONFIG_DIR.restore" "$BIN" "$UNIT_FILE"; do
+		for rc_path in "$DATA_DIR" "$CONFIG_DIR" "$CONFIG_DIR.restore" "$BIN" "$UNIT_FILE" \
+			"$VOLUME_CAPTURE_SOCKET_UNIT" "$VOLUME_CAPTURE_UNIT"; do
 			! path_present "$HOST_ROOT$rc_path" || restore_occupied "$rc_path"
 		done
 		if [ -n "$rc_fragment" ] || unit_active pantalan.service || unit_enabled pantalan.service; then
@@ -2107,6 +2170,9 @@ restore_check_destination() {
 	fi
 	! path_present "$HOST_ROOT$BIN" || restore_same_file "$rc_receipt/pantalan" "$HOST_ROOT$BIN"
 	! path_present "$HOST_ROOT$UNIT_FILE" || restore_same_file "$rc_receipt/pantalan.service" "$HOST_ROOT$UNIT_FILE"
+	for rc_path in "$VOLUME_CAPTURE_SOCKET_UNIT" "$VOLUME_CAPTURE_UNIT"; do
+		! path_present "$HOST_ROOT$rc_path" || restore_same_file "$rc_receipt/${rc_path##*/}" "$HOST_ROOT$rc_path"
+	done
 }
 
 # The scratch and destination for each rename are on the same filesystem.
@@ -2213,6 +2279,8 @@ restore_installation() {
 	fi
 	restore_check_destination
 	print_unit notify recovery-boot >"$ri_stage/pantalan.service"
+	print_volume_capture_socket >"$ri_stage/${VOLUME_CAPTURE_SOCKET_UNIT##*/}"
+	print_volume_capture_unit >"$ri_stage/${VOLUME_CAPTURE_UNIT##*/}"
 	if path_present "$RESTORE_DIR"; then
 		cmp -s "$ri_stage/receipt" "$RESTORE_DIR/receipt" ||
 			die "an incomplete restore exists; retry with the same Installation Backup and Release"
@@ -2228,9 +2296,11 @@ restore_installation() {
 		elif ! diff -qr --no-dereference "$ri_stage/data" "$ri_data" >/dev/null 2>&1; then
 			die "the staged installation state changed; refusing to start it"
 		fi
-		if ! cmp -s "$ri_stage/pantalan.env" "$RESTORE_DIR/pantalan.env" ||
-			! cmp -s "$ri_stage/pantalan.service" "$RESTORE_DIR/pantalan.service" ||
-			! cmp -s "$NEW_BIN" "$RESTORE_DIR/pantalan"; then
+		for ri_file in pantalan.env pantalan.service "${VOLUME_CAPTURE_SOCKET_UNIT##*/}" "${VOLUME_CAPTURE_UNIT##*/}"; do
+			cmp -s "$ri_stage/$ri_file" "$RESTORE_DIR/$ri_file" ||
+				die "the staged installation state changed; refusing to start it"
+		done
+		if ! cmp -s "$NEW_BIN" "$RESTORE_DIR/pantalan"; then
 			die "the staged installation state changed; refusing to start it"
 		fi
 		rm -rf "$ri_stage"
@@ -2266,10 +2336,16 @@ restore_installation() {
 	restore_publish_config
 	restore_publish_file "$RESTORE_DIR/pantalan" "$BIN" 0755
 	restore_publish_file "$RESTORE_DIR/pantalan.service" "$UNIT_FILE" 0644
+	for ri_unit in "$VOLUME_CAPTURE_SOCKET_UNIT" "$VOLUME_CAPTURE_UNIT"; do
+		restore_publish_file "$RESTORE_DIR/${ri_unit##*/}" "$ri_unit" 0644
+	done
 
 	step "Starting in Recovery Mode"
 	systemctl daemon-reload
 	restore_check_destination
+	# Recovery Mode needs explicit Volume operations, not ordinary startup jobs.
+	systemctl enable --quiet --now pantalan-volume-capture.socket ||
+		die "pantalan-volume-capture.socket didn't start: see systemctl status pantalan-volume-capture.socket"
 	# Persist the boundary before the service can migrate or write state.
 	(umask 077; : >"$RESTORE_DIR/runtime-start")
 	sync -f "$RESTORE_DIR"

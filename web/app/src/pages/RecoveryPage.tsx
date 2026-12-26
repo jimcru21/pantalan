@@ -56,7 +56,7 @@ export function RecoveryPage() {
           <p className={guidance}>
             Review what is actually running before bringing this installation back into service.
             Restored records describe the Installation Backup, not current availability. Pantalan
-            does not relocate workloads or restore Volume files or Database contents.
+            does not automatically relocate workloads or restore data.
           </p>
           <Panel title="Identity and access">
             <div className={body}>
@@ -135,8 +135,9 @@ export function RecoveryPage() {
             <div className={body}>
               <p className={guidance}>
                 Resolve the observed workload or acknowledge the discrepancy and leave it blocked.
-                Acknowledgement does not authorize recreation, a Deployment, or empty storage.
-                Restore data separately on the assigned Node, then refresh inspection.
+                Acknowledgement does not authorize recreation, a Deployment, or empty storage. Use
+                the App's Backups tab to restore Volume data. Restore Database data separately, then
+                refresh inspection.
               </p>
               {!inventory.apps.length && !inventory.databases.length && (
                 <p className={guidance}>No Apps or Databases to review.</p>

@@ -117,6 +117,10 @@ EOF
 					! getent passwd pantalan && ! getent group pantalan`)
 			})
 		}
+		const volumeSocket = "/etc/systemd/system/pantalan-volume-capture.socket"
+		putRecoveryInput(t, dest, volumeSocket, "foreign Volume socket unit\n")
+		assertFailedNaming(t, run("/tmp/artifact", ""), "clean Node", volumeSocket)
+		sh(t, dest, `test "$(cat `+volumeSocket+`)" = "foreign Volume socket unit" && rm `+volumeSocket)
 		if r := run("/tmp/artifact", "staging"); r.Code != 137 {
 			t.Fatalf("staging interruption = %d: %s", r.Code, r.Output())
 		}
@@ -152,6 +156,7 @@ EOF
 			t.Fatalf("interruption after service readiness before receipt retirement = %d: %s", r.Code, r.Output())
 		}
 		sh(t, dest, `test -f /var/lib/pantalan.restore/runtime-start && systemctl is-active --quiet pantalan.service &&
+			systemctl is-active --quiet pantalan-volume-capture.socket &&
 			systemctl show --property StatusText --value pantalan.service | grep -q '^Recovery Mode:'`)
 		if r := run("/tmp/artifact", "completion"); r.Code != 137 {
 			t.Fatalf("interruption after restore completion = %d: %s", r.Code, r.Output())
@@ -159,6 +164,8 @@ EOF
 		sh(t, dest, `systemctl is-active --quiet pantalan.service && systemctl is-enabled --quiet pantalan.service &&
 			systemctl show --property StatusText --value pantalan.service | grep -q '^Recovery Mode:'`)
 		sh(t, dest, `systemctl restart pantalan.service && systemctl is-active --quiet pantalan.service &&
+			systemctl is-active --quiet pantalan-volume-capture.socket && systemctl is-enabled --quiet pantalan-volume-capture.socket &&
+			test "$(stat -c '%U:%G:%a' /run/pantalan-volume-capture.sock)" = pantalan:pantalan:600 &&
 			! systemctl is-enabled --quiet pantalan-upgrade.path && test ! -e /etc/systemd/system/pantalan-firewall.socket &&
 			test ! -e /etc/systemd/system/pantalan-ssh-protection.socket && test ! -e /var/lib/pantalan.restore`)
 		sh(t, dest, `set -a; . /etc/pantalan/pantalan.env; set +a

@@ -185,6 +185,11 @@ func (e *expectedStops) expected(ev ContainerEvent) bool {
 	return false
 }
 
+// ExpectVolumeCaptureStop accounts for a stop made by an App Node's capture.
+func (u *UsageService) ExpectVolumeCaptureStop(container string) func() {
+	return u.stops.expect(expectedStop{container: container})
+}
+
 // ExpectingStops is rt, recording each stop or removal of a container it
 // makes as expected, so the die it causes is no Crash.
 func (u *UsageService) ExpectingStops(rt Runtime) Runtime {

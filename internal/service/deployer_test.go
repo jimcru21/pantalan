@@ -293,6 +293,7 @@ type fakeContainer struct {
 	upstream string
 	port     int // 0 for a planted container: any port
 	env      map[string]string
+	mounts   []service.Mount
 }
 
 func (r *fakeRuntime) Start(_ context.Context, spec service.ContainerSpec) (service.Container, error) {
@@ -301,7 +302,7 @@ func (r *fakeRuntime) Start(_ context.Context, spec service.ContainerSpec) (serv
 		ID:       fmt.Sprintf("ctr-%d", r.started),
 		Upstream: fmt.Sprintf("127.0.0.1:%d", 9000+r.started),
 	}
-	r.containers[ctr.ID] = fakeContainer{name: spec.Name, upstream: ctr.Upstream, port: spec.Port, env: spec.Env}
+	r.containers[ctr.ID] = fakeContainer{name: spec.Name, upstream: ctr.Upstream, port: spec.Port, env: spec.Env, mounts: spec.Mounts}
 	return ctr, nil
 }
 
@@ -350,6 +351,7 @@ func (*fakeRuntime) Disconnect(context.Context, string, string) error        { r
 func (*fakeRuntime) Exec(context.Context, string, []string) (int, string, error) {
 	return 1, "", errors.New("the service tests run no Databases")
 }
+
 func (*fakeRuntime) ExecStream(context.Context, string, []string, io.Reader, io.Writer) (int, string, error) {
 	return 1, "", errors.New("the service tests run no Databases")
 }

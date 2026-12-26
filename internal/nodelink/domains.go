@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 
@@ -15,7 +16,8 @@ import (
 // serves: Pantalan's pushes, kept in memory only, so a restarted Node
 // agent serves nothing until it is connected again.
 type domains struct {
-	dmu sync.Mutex
+	dmu   sync.Mutex
+	table []service.NodeDomain
 	// certs is, by hostname, the authority each Domain gets its
 	// Certificate from and the one whose issued Certificate is served
 	// ("" for none yet): the previous authority's while a switch waits.
@@ -84,6 +86,31 @@ func (a *Agent) serveDomains(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func (a *Agent) withdrawAppDomains(w http.ResponseWriter, r *http.Request) {
+	if !a.servesDomains(w) {
+		return
+	}
+	app := r.URL.Query().Get("app_id")
+	if app == "" {
+		http.Error(w, "choose an App", http.StatusBadRequest)
+		return
+	}
+	a.dmu.Lock()
+	defer a.dmu.Unlock()
+	if r.Context().Err() != nil {
+		return
+	}
+	a.table = slices.DeleteFunc(a.table, func(d service.NodeDomain) bool {
+		if d.AppID != app {
+			return false
+		}
+		delete(a.certs, d.Hostname)
+		return true
+	})
+	a.Proxy.SetAppRoutes(a.table)
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // The caller holds dmu across policy and route installation.
 func (a *Agent) applyDomains(r *http.Request, table []service.NodeDomain) {
 	if a.certs == nil {
@@ -105,6 +132,7 @@ func (a *Agent) applyDomains(r *http.Request, table []service.NodeDomain) {
 	}
 	if r.Context().Err() == nil {
 		a.Proxy.SetAppRoutes(table)
+		a.table = table
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"filippo.io/age"
+	"github.com/pantalan/pantalan/internal/domain"
 	"github.com/pantalan/pantalan/internal/service"
 	"github.com/pantalan/pantalan/internal/store/sqlite"
 )
@@ -39,13 +40,13 @@ func TestInstallationBackupSignatureTrustIsIndependentOfRecipient(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !service.VerifyInstallationBackupSignature(bKit.SigningFingerprint, public, manifest, signature) {
+	if !domain.VerifyInstallationBackupSignature(bKit.SigningFingerprint, public, manifest, signature) {
 		t.Fatal("own installation signature rejected")
 	}
-	if service.VerifyInstallationBackupSignature(aKit.SigningFingerprint, public, manifest, signature) {
+	if domain.VerifyInstallationBackupSignature(aKit.SigningFingerprint, public, manifest, signature) {
 		t.Fatal("foreign installation signature accepted")
 	}
-	if service.VerifyInstallationBackupSignature(bKit.SigningFingerprint, public, []byte("altered manifest"), signature) {
+	if domain.VerifyInstallationBackupSignature(bKit.SigningFingerprint, public, []byte("altered manifest"), signature) {
 		t.Fatal("modified manifest accepted")
 	}
 }

@@ -14,6 +14,115 @@ import (
 	"github.com/pantalan/pantalan/internal/domain"
 )
 
+// VolumeCaptureStore durably checkpoints the latest operation per App.
+type VolumeCaptureStore interface {
+	SaveVolumeCapture(context.Context, VolumeCaptureStatus) error
+	GetVolumeCapture(context.Context, string) (VolumeCaptureStatus, error)
+	VolumeCapturePending(context.Context, string) (bool, error)
+	PendingVolumeCaptures(ctx context.Context, node string) ([]VolumeCaptureStatus, error)
+}
+
+// VolumeCaptureNode stages ciphertext on the Node that owns the Volumes.
+type VolumeCaptureNode interface {
+	VolumeCapture(context.Context, VolumeCaptureRequest) (VolumeCaptureReply, error)
+}
+
+// VolumeSetNode stages data and selects the complete set on its App Node.
+type VolumeSetNode interface {
+	VolumeSet(context.Context, VolumeSetRequest, VolumeRestoreArchive) (VolumeSetReply, error)
+}
+
+// VolumeSetStore checkpoints the selection and gates work until it is safe.
+type VolumeSetStore interface {
+	GetVolumeSet(context.Context, string) (VolumeSetStatus, error)
+	SaveVolumeSet(context.Context, VolumeSetStatus) error
+	DeleteVolumeSet(context.Context, string) error
+	AbandonVolumeSet(context.Context, VolumeSetStatus) error
+}
+
+type VolumeCaptureArtifacts interface {
+	OpenVolumeCapture(ctx context.Context, app, id string) (io.ReadCloser, error)
+	DiscardVolumeCapture(ctx context.Context, app, id string) error
+}
+
+type VolumeBackupStore interface {
+	SaveVolumeBackup(context.Context, domain.VolumeBackup) error
+	GetVolumeBackup(ctx context.Context, app, id string) (domain.VolumeBackup, error)
+	OutstandingVolumeBackup(ctx context.Context, app string) (domain.VolumeBackup, error)
+	OutstandingVolumeBackups(context.Context) ([]domain.VolumeBackup, error)
+	ListVolumeBackups(ctx context.Context, app string) ([]domain.VolumeBackup, error)
+	DeleteVolumeBackup(ctx context.Context, app, id string) error
+}
+
+type VolumeBackupScheduleStore interface {
+	GetVolumeBackupSchedule(ctx context.Context, app string) (VolumeBackupScheduleRecord, error)
+	ListVolumeBackupSchedules(context.Context) ([]VolumeBackupScheduleRecord, error)
+	SaveVolumeBackupSchedule(context.Context, string, domain.VolumeBackupScheduleConfig, time.Time) error
+	MarkVolumeBackupStaleNotified(context.Context, VolumeBackupScheduleRecord) error
+	SetVolumeBackupScheduleHold(ctx context.Context, app string, awaitingService bool) error
+	ClaimVolumeBackupSlot(context.Context, VolumeBackupScheduleRecord, domain.VolumeBackupSlot) (bool, error)
+	LatestVolumeBackupSlot(ctx context.Context, app string) (VolumeBackupSlotRecord, error)
+	PendingVolumeBackupSlots(context.Context) ([]VolumeBackupSlotRecord, error)
+	FailInterruptedVolumeBackupSlot(context.Context, VolumeBackupSlotRecord) (bool, error)
+	MarkVolumeBackupSlotNotified(context.Context, VolumeBackupSlotRecord) error
+}
+
+type SealVolumeBackup func(context.Context, io.Writer, io.Reader, VolumeCaptureStatus, *InstallationBackupKeyService) (fingerprint string, err error)
+
+// VolumeRestoreStore supplies the current target definition and saved S3
+// destination, not Volume Backup history.
+type VolumeRestoreStore interface {
+	GetApp(context.Context, string) (domain.App, error)
+	CurrentDeployments(context.Context, string) (domain.AppDeployments, error)
+	BackupDestination(context.Context) (domain.BackupDestinationConfig, error)
+}
+
+type VolumeRestoreDownload func(context.Context, domain.BackupObject, VolumeRestoreCredentials, io.Writer) error
+
+type VolumeRestoreVerify func(context.Context, io.ReaderAt, int64, domain.InstallationBackupTrust) (VolumeRestoreArtifact, error)
+
+type VolumeRestoreArtifact struct {
+	AppID, Revision, Fingerprint string
+	CapturedAt                   time.Time
+	Volumes                      []VolumeRestoreVolume
+	DataBytes                    int64
+	Entries, Inodes              uint64
+	Archive                      VolumeRestoreArchive
+}
+
+type VolumeRestoreNodeState struct {
+	NodeName string
+	Space    VolumeRestoreSpace
+	VolumeRestoreContainer
+}
+
+type VolumeRestoreContainer struct {
+	ContainerPresent bool
+	Running          bool
+	Mounts           []Mount
+}
+
+// VolumeRestoreSpace measures the filesystem where Volume sets are staged.
+type VolumeRestoreSpace struct {
+	Root                              string
+	Filesystem                        [2]int32
+	FreeBytes, BlockBytes, FreeInodes uint64
+	InodesKnown                       bool
+}
+
+// VolumeRestoreInspect reads the assigned App Node's storage and the current
+// container's mounts/status, if the container still exists.
+type VolumeRestoreInspect func(ctx context.Context, nodeID, containerID string) (VolumeRestoreNodeState, error)
+
+type VolumeRestoreDeps struct {
+	Store            VolumeRestoreStore
+	Download         VolumeRestoreDownload
+	Verify           VolumeRestoreVerify
+	Inspect          VolumeRestoreInspect
+	ReplacementNodes *AppNodes
+	ScratchDir       string // existing, private directory on Pantalan's Node
+}
+
 type RecoveryInventoryStore interface {
 	ListNodes(context.Context) ([]domain.Node, error)
 	ListApps(context.Context) ([]domain.App, error)
@@ -31,6 +140,7 @@ type RecoveryStore interface {
 	GetDatabase(context.Context, string) (domain.Database, error)
 	GetNode(context.Context, string) (domain.Node, error)
 	LiveDeployment(context.Context, string) (domain.Deployment, error)
+	GetVolumeSet(context.Context, string) (VolumeSetStatus, error)
 }
 
 type AppRepository interface {
@@ -223,6 +333,7 @@ type NodeLink interface {
 	// ServeDomains has an added App Node's proxy serve table, all the
 	// Domains it serves, in place of what it served before.
 	ServeDomains(ctx context.Context, table []NodeDomain) error
+	WithdrawAppDomains(ctx context.Context, appID string) error
 	// TakeTraffic takes what the App Node's proxy counted (TrafficCounter).
 	TakeTraffic(ctx context.Context) (map[string]Traffic, error)
 	// WaitHealthy waits, on the App Node, until upstream answers HTTP, as
@@ -262,6 +373,8 @@ type NodeAgentReading struct {
 	Usage         *NodeUsage
 	DockerVersion string
 	Node          NodeReading
+	// RestoreSpace is fresh capacity for the App Node's Docker Volume storage.
+	RestoreSpace *VolumeRestoreSpace `json:",omitempty"`
 	// CPU is the busy share of all its CPUs (1 is all of them); nil
 	// until the host has two samples.
 	CPU *float64
@@ -468,6 +581,7 @@ type ContainerSpec struct {
 // Mount is a named volume mounted at Path.
 type Mount struct {
 	Volume, Path string
+	NoCopy       bool
 }
 
 type Container struct {

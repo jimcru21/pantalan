@@ -43,6 +43,9 @@ type App struct {
 	ProjectID string `json:"project_id"`
 	// NodeID is the assigned App Node, not necessarily the live Deployment's Node.
 	NodeID string `json:"node_id"`
+	// FencedVolumeNodes are prior assignments Pantalan must not use for this App.
+	FencedVolumeNodes   []string `json:"-"`
+	VolumeStartRequired bool     `json:"-"` // restore is not authorization to run
 	// PendingNodeID is the destination of an in-flight Node move, if any.
 	PendingNodeID string    `json:"pending_node_id,omitempty"`
 	Name          string    `json:"name"`
@@ -129,7 +132,7 @@ const (
 // leaves the state of an App with a live one as it is.
 func (a App) State(newest *Deployment, live bool) AppState {
 	switch {
-	case live && a.RunState == AppStopped:
+	case a.RunState == AppStopped && (live || a.VolumeStartRequired && (newest == nil || newest.Status == DeploymentSuperseded)):
 		return AppStateStopped
 	case live:
 		return AppStateRunning

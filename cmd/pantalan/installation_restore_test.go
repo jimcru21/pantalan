@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -54,17 +55,11 @@ func TestInstallationRestoreStagesVerifiedState(t *testing.T) {
 		return data
 	}
 
-	// Schema 69 already has the signing identity, but the selected Release
-	// must apply the backup-history migration on a scratch database to verify it.
-	db, err := sql.Open("sqlite", filepath.Join(source, "pantalan.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = db.ExecContext(t.Context(), `DROP TABLE installation_backups;
-		DROP TABLE installation_backup_schedule; DROP TABLE installation_recovery; PRAGMA user_version=69;`)
-	if closeErr := db.Close(); err != nil || closeErr != nil {
-		t.Fatalf("prepare older schema: %v, %v", err, closeErr)
-	}
+	// Schema 69 has the signing identity but requires pending migrations to
+	// verify the backup. Build it from historical SQL, not by rewinding the
+	// current schema, so future migrations cannot leak into this fixture.
+	const backupSchema = 69
+	prepareInstallationBackupSchema(t, source, backupSchema)
 	artifact := filepath.Join(dir, "installation.backup")
 	cli("installation-backup", "create", "--from-env", artifact)
 	kitPath, keyPath := write("kit.json", kit), write("key.txt", key.String())
@@ -113,6 +108,9 @@ func TestInstallationRestoreStagesVerifiedState(t *testing.T) {
 		t.Fatalf("read restored Admin: %+v", got)
 	}
 	dbPath := filepath.Join(restored, "pantalan.db")
+	if got := userVersion(t, dbPath); got != backupSchema {
+		t.Fatalf("staged schema version = %d, want original version %d", got, backupSchema)
+	}
 	before := read(dbPath)
 	if got := runCLI(t, t.Context(), bootEnv, "serve"); got.code != 1 || !strings.Contains(got.stdout, "Recovery Mode") {
 		t.Fatalf("ordinary startup not blocked: %+v", got)
@@ -179,4 +177,50 @@ func TestInstallationRestoreStagesVerifiedState(t *testing.T) {
 		t.Fatalf("fully reconciled installation retained recovery handoff: %v", err)
 	}
 	boot("READY=1")
+}
+
+func prepareInstallationBackupSchema(t *testing.T, dataDir string, version int) {
+	t.Helper()
+	current := filepath.Join(dataDir, sqlite.FileName)
+	historical := filepath.Join(t.TempDir(), sqlite.FileName)
+	db, err := sql.Open("sqlite", historical)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	files, err := filepath.Glob("../../internal/store/sqlite/migrations/*.sql")
+	if err != nil || len(files) < version {
+		t.Fatalf("find migrations through schema %d: %d files, error %v", version, len(files), err)
+	}
+	tx, err := db.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	for _, file := range files[:version] {
+		body, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tx.ExecContext(t.Context(), string(body)); err != nil {
+			t.Fatalf("apply %s: %v", file, err)
+		}
+	}
+	if _, err := tx.ExecContext(t.Context(), "ATTACH DATABASE ? AS current_installation", current); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.ExecContext(t.Context(), `INSERT INTO admin SELECT * FROM current_installation.admin;
+		INSERT INTO installation_backup_keys SELECT * FROM current_installation.installation_backup_keys;
+		PRAGMA user_version = `+strconv.Itoa(version)); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(historical, current); err != nil {
+		t.Fatal(err)
+	}
 }

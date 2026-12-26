@@ -122,7 +122,7 @@ func (s *seam) verifyInstallationArtifact(data string, kit httpapi.GeneratedReco
 	if strings.Contains(data, "BEGIN PRIVATE KEY") || strings.Contains(data, "SQLite format 3") {
 		s.t.Fatal("Installation Backup exposed identity or SQLite plaintext")
 	}
-	verified, err := installationArtifactState.Verify(s.t.Context(), strings.NewReader(data), installationbackup.Trust{
+	verified, err := installationArtifactState.Verify(s.t.Context(), strings.NewReader(data), domain.InstallationBackupTrust{
 		InstallationID: kit.Keys.InstallationID, SigningFingerprint: kit.Keys.SigningFingerprint, RecoveryKey: kit.RecoveryKey,
 	}, pantalanVersion, s.clock.Now())
 	if err != nil {

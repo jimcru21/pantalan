@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/pantalan/pantalan/internal/domain"
 )
@@ -81,6 +82,16 @@ type VolumeUsage struct {
 // (change, given the App as it is before). AppService calls it to add,
 // change or remove a Volume.
 func (d *Deployer) ChangeVolumes(ctx context.Context, appID string, change func(before domain.App) error) error {
+	d.starting.RLock()
+	defer d.starting.RUnlock()
+	if err := d.checkAppVolumeOperation(ctx, appID); err != nil {
+		return err
+	}
+	if set, err := d.volumeSet(ctx, appID); err != nil {
+		return err
+	} else if set.ID != "" {
+		return ErrVolumeSetRetained
+	}
 	d.volumes.Lock()
 	defer d.volumes.Unlock()
 	before, err := d.deps.Apps.GetApp(ctx, appID)
@@ -89,6 +100,9 @@ func (d *Deployer) ChangeVolumes(ctx context.Context, appID string, change func(
 	}
 	if before.PendingNodeID != "" {
 		return errNodeMovePending
+	}
+	if slices.Contains(before.FencedVolumeNodes, recoveryNodeID(before.NodeID)) {
+		return ErrVolumeSourceFenced
 	}
 	return change(before)
 }
@@ -129,7 +143,7 @@ func mounts(app domain.App) []Mount {
 	var ms []Mount
 	for _, v := range app.Volumes {
 		if !v.Removed {
-			ms = append(ms, Mount{Volume: volumeName(app.ID, v.ID), Path: v.Path})
+			ms = append(ms, Mount{Volume: volumeName(app.ID, v.ID), Path: v.Path, NoCopy: v.Restored})
 		}
 	}
 	return ms

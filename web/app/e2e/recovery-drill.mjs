@@ -13,8 +13,18 @@ try {
   await page.getByLabel("Password").fill(input.password);
   const button = (name, scope = page) => scope.getByRole("button", { name, exact: true });
   await button("Sign in").click();
-  await page.getByRole("link", { name: "Open recovery checklist" }).click();
-  await expect(page.getByRole("heading", { name: "Recovery checklist" })).toBeVisible();
+  const appVolumePhase = input.phase.startsWith("volume-");
+  if (appVolumePhase) {
+    await page.waitForURL((url) => !url.pathname.startsWith("/login"));
+  }
+  if (
+    !appVolumePhase ||
+    input.phase === "volume-activate" ||
+    input.phase.startsWith("volume-dns")
+  ) {
+    await page.getByRole("link", { name: "Open recovery checklist" }).click();
+    await expect(page.getByRole("heading", { name: "Recovery checklist" })).toBeVisible();
+  }
 
   // Wait for the real server to accept each action, not merely for the click.
   async function decide(name, scope = page) {
@@ -30,7 +40,133 @@ try {
     expect(response.status(), name).toBe(204);
   }
   const review = () => button(`Review ${input.domain}`).click();
+  const restorePanel = page.getByRole("region", { name: "Volume Restore", exact: true });
+  async function appBackups() {
+    await page.goto(`${input.origin}/apps/${input.appID}`);
+    await page
+      .getByRole("navigation", { name: "App", exact: true })
+      .getByRole("link", { name: /^Backups\b/ })
+      .click();
+    await expect(page.getByText("Volume Restore", { exact: true })).toBeVisible();
+  }
+  async function post(name, suffix, status, scope = page) {
+    const action = button(name, scope);
+    await expect(action).toBeEnabled();
+    const [response] = await Promise.all([
+      page.waitForResponse(
+        (r) =>
+          new URL(r.url()).pathname === `/api/v1/apps/${input.appID}${suffix}` &&
+          r.request().method() === "POST",
+        { timeout: 30_000 },
+      ),
+      action.click(),
+    ]);
+    expect(response.status(), name).toBe(status);
+  }
+
   switch (input.phase) {
+    case "volume-activate":
+      await expect(button("Activate resolved resources")).toBeDisabled();
+      await decide("Mark access reviewed");
+      await decide("Acknowledge original Node is fenced");
+      await page.getByLabel("Replacement Public IPv4").fill(input.publicIP);
+      await decide("Confirm Public IP");
+      await decide("Activate resolved resources");
+      break;
+    case "volume-restore": {
+      await appBackups();
+      await button(
+        input.backupID ? `Restore backup ${input.backupID}` : "Restore from exact S3 object",
+      ).click();
+      const dialog = page.getByRole("dialog");
+      const fill = (name, value) => dialog.getByLabel(name, { exact: true }).fill(value);
+      if (!input.backupID) {
+        await fill("S3 HTTPS endpoint", input.endpoint);
+        await fill("S3 bucket", input.bucket);
+        await fill("S3 signing region", input.region);
+        await fill("Exact S3 object key", input.object);
+        if (input.version) await fill("S3 version ID (optional)", input.version);
+        await dialog
+          .getByRole("checkbox", { name: "Use one-operation S3 read credentials" })
+          .check();
+        await fill("S3 access key", input.readKey);
+        await fill("S3 secret key", input.readSecret);
+        await dialog.getByRole("combobox", { name: "Target App Node" }).click();
+        await page.getByRole("option", { name: input.target, exact: true }).click();
+        await expect(button("Verify and preview", dialog)).toBeDisabled();
+        await dialog.getByRole("checkbox", { name: /is fenced and cannot serve traffic/ }).check();
+      }
+      await fill("Installation ID", input.installation);
+      await fill("Signing fingerprint", input.signing);
+      await fill("Recovery Key", input.key);
+      await post("Verify and preview", "/volume-restore/preview", 200, dialog);
+      await expect(dialog.getByRole("heading", { name: "Confirm Volume Restore" })).toBeVisible();
+      await expect(dialog.getByText(/^(\/data, \/extra|\/extra, \/data)$/)).toBeVisible();
+      if (!input.backupID) {
+        await expect(dialog.getByText("The target must be clean.", { exact: false })).toBeVisible();
+      }
+      await fill("Type the App name", "not-the-app");
+      await expect(button("Restore Volumes", dialog)).toBeDisabled();
+      await fill("Type the App name", input.appName);
+      await post("Restore Volumes", "/volume-restore", 204, dialog);
+      await expect(
+        page.getByText("Restored Volume data selected · Activation required"),
+      ).toBeVisible();
+      break;
+    }
+    case "volume-start":
+      await appBackups();
+      await button("Review starting App").click();
+      await post("Start with selected data", "/start", 200, page.getByRole("dialog"));
+      break;
+    case "volume-reconcile": {
+      await appBackups();
+      await button("Reconcile interrupted restore").click();
+      const set = await page.request.get(
+        `${input.origin}/api/v1/apps/${input.appID}/volume-restore`,
+      );
+      expect(set.ok()).toBe(true);
+      await post(
+        "Reconcile Volume data",
+        `/volume-restore/${(await set.json()).set.id}/reconcile`,
+        204,
+        page.getByRole("dialog"),
+      );
+      break;
+    }
+    case "volume-rollback":
+    case "volume-reselect": {
+      await appBackups();
+      const rollBack = input.phase === "volume-rollback";
+      await button(rollBack ? "Roll back Volumes" : "Select restored data again").click();
+      const set = await page.request.get(
+        `${input.origin}/api/v1/apps/${input.appID}/volume-restore`,
+      );
+      expect(set.ok()).toBe(true);
+      await post(
+        "Switch Volume data",
+        `/volume-restore/${(await set.json()).set.id}/rollback`,
+        204,
+        page.getByRole("dialog"),
+      );
+      await expect(
+        page.getByText(
+          `${rollBack ? "Pre-restore" : "Restored"} Volume data selected · Activation required`,
+        ),
+      ).toBeVisible();
+      break;
+    }
+    case "volume-deploy":
+      await appBackups();
+      await button("Review manual Deployment authorization").click();
+      await decide("Authorize restored App data", page.getByRole("dialog"));
+      await expect(page.getByText("Manual Deployment authorized in Recovery Mode.")).toBeVisible();
+      await post("Deploy", "/deployments", 202, restorePanel);
+      break;
+    case "volume-dns":
+      await review();
+      await decide(`Approve matching DNS for ${input.domain}`);
+      break;
     case "activate":
       await expect(button("Activate resolved resources")).toBeDisabled();
       await decide("Mark access reviewed");
@@ -42,6 +178,7 @@ try {
       await decide("Activate resolved resources");
       await decide("Adopt observed Database");
       break;
+    case "volume-dns-mismatch":
     case "dns-mismatch":
       await review();
       await expect(page.getByText(/^DNS action required:/)).toBeVisible();

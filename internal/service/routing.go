@@ -194,6 +194,8 @@ func (s *Serving) table(ctx context.Context, node string) []NodeDomain {
 	table := []NodeDomain{}
 	for _, app := range s.apps {
 		switch {
+		case slices.Contains(app.FencedVolumeNodes, node):
+			continue
 		case s.Node(ctx, app) == node:
 			live, _ := s.route(app.ID)
 			table = appendAppDomains(table, app, live)
@@ -256,6 +258,9 @@ func appendDomain(table []NodeDomain, app domain.App, dom domain.Domain, live li
 func (d *Deployer) Reached(ctx context.Context, id string) {
 	if n, err := d.deps.Nodes.Get(ctx, id); err != nil || n.Role != domain.NodeRoleApp {
 		return // a Build Node serves no Domains
+	}
+	if err := d.recoverVolumeCaptures(ctx, id); err != nil {
+		d.deps.Log.Warn("recover Volume captures on reconnected App Node", "node", id, "err", err)
 	}
 	d.mu.Lock()
 	leftover := d.interrupted[id]

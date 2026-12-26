@@ -62,6 +62,30 @@ func TestAPushFromAConnectionsAppDeploysEveryAppTrackingTheRepoAndBranch(t *test
 	}
 }
 
+func TestPushSkipsAppWithExclusiveVolumeOperationWithoutQueuingItLater(t *testing.T) {
+	s := newSeam(t)
+	busy := s.appOn("web", "https://github.com/alice/web")
+	idle := s.appOn("copy", "https://github.com/alice/web")
+	release, err := s.deployer.BeginAppVolumeOperation(t.Context(), busy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := s.deliver(delivery{event: "push", body: pushToMain, secret: nodeWebhookSecret})
+	release()
+	if got.status != http.StatusAccepted || deployments(t, got) != 1 {
+		t.Fatalf("push = %d %s; want 202 starting one Deployment", got.status, got.body)
+	}
+	s.runQueued()
+	deps, err := s.edges.Store.ListDeployments(t.Context(), busy)
+	if err != nil || len(deps) != 0 {
+		t.Fatalf("busy App Deployments = %+v, %v; want none", deps, err)
+	}
+	deps, err = s.edges.Store.ListDeployments(t.Context(), idle)
+	if err != nil || len(deps) != 1 || deps[0].Ref != "abc123" {
+		t.Fatalf("unrelated App Deployments = %+v, %v; want the pushed ref", deps, err)
+	}
+}
+
 func TestADeliveryFromAnAppIsCheckedOnlyAgainstItsConnectionsSecret(t *testing.T) {
 	s := newSeam(t)
 	s.connect(withToken(adminToken), aliceApp)

@@ -43,7 +43,7 @@ func TestVerifyInstallationBackup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	trust := Trust{InstallationID: kit.InstallationID, SigningFingerprint: kit.SigningFingerprint, RecoveryKey: kit.RecoveryKey}
+	trust := domain.InstallationBackupTrust{InstallationID: kit.InstallationID, SigningFingerprint: kit.SigningFingerprint, RecoveryKey: kit.RecoveryKey}
 	state := State{Snapshot: sqlite.CaptureInstallation, Check: func(ctx context.Context, image []byte) (domain.InstallationBackupKeyRecord, error) {
 		return sqlite.CheckInstallation(ctx, image, password.ValidHash)
 	}}
@@ -163,7 +163,7 @@ func TestVerifyInstallationBackup(t *testing.T) {
 	for _, tc := range []struct {
 		name          string
 		artifact      []byte
-		trust         Trust
+		trust         domain.InstallationBackupTrust
 		release, want string
 	}{
 		{"truncated header", artifact[:8], trust, "v1.2.3", "truncated"},

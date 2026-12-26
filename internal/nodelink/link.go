@@ -465,6 +465,11 @@ func (l *Link) ServeDomains(ctx context.Context, table []service.NodeDomain) err
 	return err
 }
 
+func (l *Link) WithdrawAppDomains(ctx context.Context, appID string) error {
+	_, err := l.call(ctx, http.MethodDelete, domainsPath, url.Values{"app_id": {appID}}, nil, http.StatusNoContent)
+	return err
+}
+
 // TakeTraffic takes the Traffic the App Node's proxy counted for each
 // App since the last take, which starts it counting again.
 func (l *Link) TakeTraffic(ctx context.Context) (map[string]service.Traffic, error) {

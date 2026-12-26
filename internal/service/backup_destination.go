@@ -12,6 +12,8 @@ import (
 
 type BackupUploader func(ctx context.Context, config domain.BackupDestinationConfig, key string, file *os.File) error
 
+type VersionedBackupUploader func(ctx context.Context, config domain.BackupDestinationConfig, key string, file *os.File) (versionID string, err error)
+
 type BackupDestinations interface {
 	BackupDestination(context.Context) (domain.BackupDestinationConfig, error)
 	SaveBackupDestination(context.Context, domain.BackupDestinationConfig) error
@@ -37,8 +39,10 @@ func (s *DatabaseService) BackupDestination(ctx context.Context) (*domain.Backup
 	return &c.Destination, nil
 }
 
-var backupBucketName = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$`)
-var backupRegionName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9-]{0,62}$`)
+var (
+	backupBucketName = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$`)
+	backupRegionName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9-]{0,62}$`)
+)
 
 func (s *DatabaseService) SaveBackupDestination(ctx context.Context, c domain.BackupDestinationConfig) (*domain.BackupDestination, error) {
 	d := &c.Destination

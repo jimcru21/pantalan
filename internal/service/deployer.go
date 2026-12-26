@@ -22,11 +22,22 @@ import (
 )
 
 type DeployerDeps struct {
-	Apps             AppRepository
-	Deployments      DeploymentRepository
-	RecordLocalImage func(context.Context, domain.Deployment) error
-	Recovery         *RecoveryMode
-	Source           SourceFetcher
+	Apps                  AppRepository
+	Deployments           DeploymentRepository
+	RecordLocalImage      func(context.Context, domain.Deployment) error
+	Recovery              *RecoveryMode
+	VolumeCaptures        VolumeCaptureStore
+	VolumeSets            VolumeSetStore
+	VolumeBackupKeys      *InstallationBackupKeyService
+	VolumeBackups         VolumeBackupStore
+	VolumeBackupSchedules VolumeBackupScheduleStore
+	BackupDestinations    BackupDestinations
+	VolumeBackupUpload    VersionedBackupUploader
+	SealVolumeBackup      SealVolumeBackup
+	VolumeBackupWorker    func(func(context.Context)) bool
+	// ExpectVolumeCaptureStop suppresses a Crash for the accepted stop.
+	ExpectVolumeCaptureStop func(container string) func()
+	Source                  SourceFetcher
 	// GitHub mints the token a github.com repo is fetched with, when a
 	// GitHub Connection covers its owner.
 	GitHub   *GitHubService
@@ -55,6 +66,7 @@ type DeployerDeps struct {
 	Notifications *NotificationService
 	DataDir       string // holds builds/ (scratch checkouts) and logs/
 	Log           *slog.Logger
+	Now           func() time.Time
 	// After is the clock the settle period is timed on; nil is time.After.
 	After func(time.Duration) <-chan time.Time
 	// BuildLimit is how long a Deployment may build, fetching and
@@ -80,6 +92,14 @@ type Deployer struct {
 	// locked while DeleteApp runs, so no Deployment starts on an App
 	// that is being deleted.
 	starting sync.RWMutex
+	// Exclusive App Volume operations, guarded by starting.
+	volumeOperations map[string]chan struct{}
+	// History mutations and worker admission, never held over capture or upload.
+	volumeBackupMu     sync.Mutex
+	volumeBackupActive map[string]bool
+	volumeScheduleMu   sync.Mutex
+	volumeCaptureMu    sync.Mutex
+	volumeCaptureNodes map[string]bool
 	// Initial Setup admissions gate a worker until its queued row exists.
 	initialAdmissions sync.Map
 	// volumes is held while an App's Volumes change, and while removed
@@ -110,21 +130,42 @@ func NewDeployer(deps DeployerDeps) *Deployer {
 	if deps.BuildLimit == 0 {
 		deps.BuildLimit = time.Hour
 	}
-	return &Deployer{deps: deps, now: time.Now, appLocks: map[string]*sync.Mutex{}, interrupted: map[string][]string{}, cancels: map[string]cancelRun{}}
+	if deps.Now == nil {
+		deps.Now = time.Now
+	}
+	return &Deployer{deps: deps, now: time.Now, appLocks: map[string]*sync.Mutex{}, volumeOperations: map[string]chan struct{}{}, volumeBackupActive: map[string]bool{}, volumeCaptureNodes: map[string]bool{}, interrupted: map[string][]string{}, cancels: map[string]cancelRun{}}
 }
 
 // Start records a queued deployment of ref (the app's branch when empty) and
 // hands it to the scheduler. An Image App deploys its Image, or with a
 // ref "sha256:<hex>", that digest of its Image's repository.
 func (d *Deployer) Start(ctx context.Context, appID, ref string, noCache bool) (domain.Deployment, error) {
+	return d.startDeployment(ctx, appID, ref, noCache, false)
+}
+
+// StartFromPush cannot activate an App left stopped by Volume Restore.
+func (d *Deployer) StartFromPush(ctx context.Context, appID, ref string) (domain.Deployment, error) {
+	return d.startDeployment(ctx, appID, ref, false, true)
+}
+
+func (d *Deployer) startDeployment(ctx context.Context, appID, ref string, noCache, push bool) (domain.Deployment, error) {
 	d.starting.RLock()
 	defer d.starting.RUnlock()
+	if err := d.checkAppVolumeOperation(ctx, appID); err != nil {
+		return domain.Deployment{}, err
+	}
 	app, err := d.deps.Apps.GetApp(ctx, appID)
 	if err != nil {
 		return domain.Deployment{}, err
 	}
 	if app.PendingNodeID != "" {
 		return domain.Deployment{}, errNodeMovePending
+	}
+	if slices.Contains(app.FencedVolumeNodes, recoveryNodeID(app.NodeID)) {
+		return domain.Deployment{}, ErrVolumeSourceFenced
+	}
+	if push && app.VolumeStartRequired {
+		return domain.Deployment{}, ErrVolumeRestoreNeedsDeployment
 	}
 	if d.deps.Recovery != nil {
 		if _, err := d.deps.Recovery.CheckDeployment(ctx, app); err != nil {
@@ -188,6 +229,9 @@ func (d *Deployer) checkTemplateApp(ctx context.Context, plan TemplateSetupAppPl
 	if err != nil {
 		return err
 	}
+	if app.VolumeStartRequired || slices.Contains(app.FencedVolumeNodes, recoveryNodeID(app.NodeID)) {
+		return ErrVolumeRestoreNeedsDeployment
+	}
 	if app.PendingNodeID != "" || app.ProjectID != accepted.ProjectID || app.NodeID != accepted.NodeID {
 		return domain.ConflictingField("node_id", fmt.Sprintf("%s's placement has changed. Restore it before resuming.", accepted.Name))
 	}
@@ -210,6 +254,9 @@ func (d *Deployer) checkTemplateApp(ctx context.Context, plan TemplateSetupAppPl
 func (d *Deployer) startTemplateDeployment(ctx context.Context, plan TemplateSetupAppPlan) error {
 	d.starting.RLock()
 	defer d.starting.RUnlock()
+	if err := d.checkAppVolumeOperation(ctx, plan.App.ID); err != nil {
+		return err
+	}
 	if err := d.checkTemplateApp(ctx, plan); err != nil {
 		return err
 	}
@@ -364,6 +411,10 @@ func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployme
 		if err != nil {
 			return err
 		}
+	} else if app.VolumeStartRequired && len(app.FencedVolumeNodes) != 0 && !hasPrevious {
+		if err := checkRecoveredVolumes(ctx, docker, app); err != nil {
+			return err
+		}
 	}
 	before := turns.Worked()
 	err = d.start(ctx, rt, app, dep, logs)
@@ -426,6 +477,10 @@ func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployme
 	// it is still live, so it can't land after this.
 	if err := d.deps.Apps.SetAppRunState(ctx, app.ID, domain.AppRunning, ""); err != nil {
 		d.deps.Log.Error("record the App running", "app", app.ID, "err", err)
+	} else if store := d.deps.VolumeBackupSchedules; app.VolumeStartRequired && store != nil {
+		if err := store.SetVolumeBackupScheduleHold(ctx, app.ID, false); err != nil {
+			d.deps.Log.Error("release the App's Volume Backup schedule after Deployment", "app", app.ID, "err", err)
+		}
 	}
 	if d.deps.Recovery == nil {
 		d.dropRemovedVolumes(ctx, rt, started)
@@ -769,6 +824,9 @@ func imagePort(ctx context.Context, rt Runtime, image string) (int, error) {
 func (d *Deployer) Reconnect(ctx context.Context, before, after domain.App, save func() error) error {
 	d.starting.Lock()
 	defer d.starting.Unlock()
+	if err := d.checkAppVolumeOperation(ctx, before.ID); err != nil {
+		return err
+	}
 
 	before, err := d.deps.Apps.GetApp(ctx, before.ID)
 	if err != nil {
@@ -929,12 +987,18 @@ func (d *Deployer) Get(ctx context.Context, appID, deploymentID string) (domain.
 func (d *Deployer) Redeploy(ctx context.Context, appID, deploymentID string) (domain.Deployment, error) {
 	d.starting.RLock()
 	defer d.starting.RUnlock()
+	if err := d.checkAppVolumeOperation(ctx, appID); err != nil {
+		return domain.Deployment{}, err
+	}
 	app, err := d.deps.Apps.GetApp(ctx, appID)
 	if err != nil {
 		return domain.Deployment{}, err
 	}
 	if app.PendingNodeID != "" {
 		return domain.Deployment{}, errNodeMovePending
+	}
+	if slices.Contains(app.FencedVolumeNodes, recoveryNodeID(app.NodeID)) {
+		return domain.Deployment{}, ErrVolumeSourceFenced
 	}
 	if d.deps.Recovery != nil {
 		if _, err := d.deps.Recovery.CheckDeployment(ctx, app); err != nil {
