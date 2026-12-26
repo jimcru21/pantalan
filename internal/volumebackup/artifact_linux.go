@@ -17,7 +17,6 @@ import (
 
 	"filippo.io/age"
 	"github.com/pantalan/pantalan/internal/domain"
-	"github.com/pantalan/pantalan/internal/service"
 )
 
 const (
@@ -50,29 +49,14 @@ type Manifest struct {
 // SignFunc is satisfied by (*service.InstallationBackupKeyService).Sign.
 type SignFunc func(context.Context, []byte) (ed25519.PublicKey, []byte, error)
 
-// SealCapture adapts the source's capture checkpoint to the signed wire format.
-// Its fingerprint is the same one Verify returns, not a provider's ETag.
-func SealCapture(ctx context.Context, out io.Writer, ciphertext io.Reader, capture service.VolumeCaptureStatus, keys *service.InstallationBackupKeyService) (string, error) {
-	meta := Manifest{AppID: capture.AppID, Revision: capture.Revision, CapturedAt: capture.CapturedAt, Volumes: make([]Volume, len(capture.Volumes))}
-	for i, v := range capture.Volumes {
-		meta.Volumes[i] = Volume{ID: v.ID, MountPath: v.Path}
-	}
-	var fingerprint string
-	_, err := Seal(ctx, out, ciphertext, meta, capture.Keys, func(ctx context.Context, message []byte) (ed25519.PublicKey, []byte, error) {
-		fingerprint = service.InstallationBackupFingerprint(message)
-		return keys.Sign(ctx, message)
-	})
-	return fingerprint, err
-}
-
 // Seal runs on Pantalan's Node. It streams the encrypted capture into a fresh
-// output and appends the signature using the existing Installation Backup
-// signer. Do not retain or publish output if Seal returns an error.
+// output, appends the signature and returns the artifact's verified fingerprint.
+// Do not retain or publish output if Seal returns an error.
 //
 // Wire format: magic, big-endian uint32 manifest length, JSON manifest,
 // age ciphertext, SHA-256 of ciphertext, Ed25519 public key and signature.
 // The signature binds the domain separator, ciphertext digest and manifest.
-func Seal(ctx context.Context, out io.Writer, ciphertext io.Reader, meta Manifest, keys domain.InstallationBackupKeys, sign SignFunc) (Manifest, error) {
+func Seal(ctx context.Context, out io.Writer, ciphertext io.Reader, meta Manifest, keys domain.InstallationBackupKeys, sign SignFunc) (string, error) {
 	meta.Format = format
 	meta.InstallationID = keys.InstallationID
 	meta.RecipientFingerprint = keys.RecipientFingerprint
@@ -81,51 +65,51 @@ func Seal(ctx context.Context, out io.Writer, ciphertext io.Reader, meta Manifes
 	meta.Volumes = slices.Clone(meta.Volumes)
 	sortVolumes(meta.Volumes)
 	if err := validateManifest(meta); err != nil {
-		return Manifest{}, err
+		return "", err
 	}
-	if service.InstallationBackupFingerprint([]byte(keys.Recipient)) != meta.RecipientFingerprint {
-		return Manifest{}, errors.New("Volume Backup recipient fingerprint does not match the selected public recipient")
+	if domain.InstallationBackupFingerprint([]byte(keys.Recipient)) != meta.RecipientFingerprint {
+		return "", errors.New("Volume Backup recipient fingerprint does not match the selected public recipient")
 	}
 	raw, err := json.Marshal(meta)
 	if err != nil {
-		return Manifest{}, err
+		return "", err
 	}
 	if len(raw) > maxManifest {
-		return Manifest{}, errors.New("Volume Backup manifest exceeds size limit")
+		return "", errors.New("Volume Backup manifest exceeds size limit")
 	}
 	var prefix [prefixSize]byte
 	copy(prefix[:], magic)
 	binary.BigEndian.PutUint32(prefix[len(magic):], uint32(len(raw)))
 	if _, err := out.Write(prefix[:]); err != nil {
-		return Manifest{}, err
+		return "", err
 	}
 	if _, err := out.Write(raw); err != nil {
-		return Manifest{}, err
+		return "", err
 	}
 	digest := sha256.New()
 	n, err := io.Copy(io.MultiWriter(out, digest), contextReader{ctx, ciphertext})
 	if err != nil {
-		return Manifest{}, fmt.Errorf("copy encrypted Volume Backup: %w", err)
+		return "", fmt.Errorf("copy encrypted Volume Backup: %w", err)
 	}
 	if n == 0 {
-		return Manifest{}, errors.New("empty encrypted Volume Backup")
+		return "", errors.New("empty encrypted Volume Backup")
 	}
 	var footer [footerSize]byte
 	sum := digest.Sum(footer[:0])
 	message := signed(raw, sum)
 	pub, sig, err := sign(ctx, message)
 	if err != nil {
-		return Manifest{}, err
+		return "", err
 	}
-	if !service.VerifyInstallationBackupSignature(meta.SigningFingerprint, pub, message, sig) {
-		return Manifest{}, errors.New("Volume Backup signing key does not match the selected Installation Backup key")
+	if !domain.VerifyInstallationBackupSignature(meta.SigningFingerprint, pub, message, sig) {
+		return "", errors.New("Volume Backup signing key does not match the selected Installation Backup key")
 	}
 	copy(footer[sha256.Size:], pub)
 	copy(footer[sha256.Size+ed25519.PublicKeySize:], sig)
 	if _, err := out.Write(footer[:]); err != nil {
-		return Manifest{}, err
+		return "", err
 	}
-	return meta, nil
+	return domain.InstallationBackupFingerprint(message), nil
 }
 
 // Verified holds a verified artifact and its operation-local Recovery Key.
@@ -154,6 +138,11 @@ func (v *Verified) Fingerprint() string { return v.fingerprint }
 // counted once. It excludes filesystem allocation and metadata overhead.
 func (v *Verified) DataBytes() int64 { return v.archiveSize.dataBytes }
 
+// ArchiveCounts supplies the capacity-estimation counts for a verified archive.
+func (v *Verified) ArchiveCounts() (entries, inodes uint64) {
+	return v.archiveSize.entries, v.archiveSize.inodes
+}
+
 // Verify runs on Pantalan's Node with trust from the independent Recovery Kit.
 // It checks the complete artifact, including the archive, without disk writes.
 // size is the exact length of the artifact at offset zero.
@@ -177,7 +166,7 @@ func Verify(ctx context.Context, in io.ReaderAt, size int64, trust domain.Instal
 	}
 	sum, pub, sig := footer[:sha256.Size], footer[sha256.Size:sha256.Size+ed25519.PublicKeySize], footer[sha256.Size+ed25519.PublicKeySize:]
 	message := signed(raw, sum)
-	if !service.VerifyInstallationBackupSignature(trust.SigningFingerprint, pub, message, sig) {
+	if !domain.VerifyInstallationBackupSignature(trust.SigningFingerprint, pub, message, sig) {
 		return nil, errors.New("Volume Backup signature does not match the trusted signing fingerprint; check the independent Recovery Kit and artifact")
 	}
 	var meta Manifest
@@ -194,10 +183,10 @@ func Verify(ctx context.Context, in io.ReaderAt, size int64, trust domain.Instal
 	if err != nil {
 		return nil, errors.New("invalid Recovery Key; supply the age private key from the Recovery Kit")
 	}
-	if service.InstallationBackupFingerprint([]byte(key.Recipient().String())) != meta.RecipientFingerprint {
+	if domain.InstallationBackupFingerprint([]byte(key.Recipient().String())) != meta.RecipientFingerprint {
 		return nil, fmt.Errorf("wrong Recovery Key: this Volume Backup needs %s", meta.RecipientFingerprint)
 	}
-	v := &Verified{meta: meta, fingerprint: service.InstallationBackupFingerprint(message), in: in, start: start, size: size - start - footerSize, digest: [sha256.Size]byte(sum), key: key}
+	v := &Verified{meta: meta, fingerprint: domain.InstallationBackupFingerprint(message), in: in, start: start, size: size - start - footerSize, digest: [sha256.Size]byte(sum), key: key}
 	v.archiveSize, err = v.scan(ctx, nil, nil)
 	if err != nil {
 		return nil, err

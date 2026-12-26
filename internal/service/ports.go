@@ -37,6 +37,7 @@ type VolumeSetStore interface {
 	GetVolumeSet(context.Context, string) (VolumeSetStatus, error)
 	SaveVolumeSet(context.Context, VolumeSetStatus) error
 	DeleteVolumeSet(context.Context, string) error
+	AbandonVolumeSet(context.Context, VolumeSetStatus) error
 }
 
 type VolumeCaptureArtifacts interface {
@@ -139,6 +140,7 @@ type RecoveryStore interface {
 	GetDatabase(context.Context, string) (domain.Database, error)
 	GetNode(context.Context, string) (domain.Node, error)
 	LiveDeployment(context.Context, string) (domain.Deployment, error)
+	GetVolumeSet(context.Context, string) (VolumeSetStatus, error)
 }
 
 type AppRepository interface {

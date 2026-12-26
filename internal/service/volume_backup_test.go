@@ -104,13 +104,20 @@ func TestVolumeBackupRetriesTheSameCaptureAfterInterruptedTransferAndFailedUploa
 	appNodes := service.NewAppNodes(service.AppNodeDeps{Nodes: nodes, Docker: service.NodeDocker{Runtime: h.runtime}, VolumeCapture: node})
 	deps := service.DeployerDeps{
 		Apps: h.store, Deployments: h.store, VolumeCaptures: h.store, VolumeBackupKeys: keys, VolumeBackups: h.store,
-		BackupDestinations: h.store, SealVolumeBackup: volumebackup.SealCapture,
+		BackupDestinations: h.store,
+		SealVolumeBackup: func(ctx context.Context, out io.Writer, src io.Reader, capture service.VolumeCaptureStatus, keys *service.InstallationBackupKeyService) (string, error) {
+			mount := capture.Volumes[0]
+			return volumebackup.Seal(ctx, out, src, volumebackup.Manifest{
+				AppID: capture.AppID, Revision: capture.Revision, CapturedAt: capture.CapturedAt,
+				Volumes: []volumebackup.Volume{{ID: mount.ID, MountPath: mount.Path}},
+			}, capture.Keys, keys.Sign)
+		},
 		VolumeBackupWorker: func(run func(context.Context)) bool { work = run; return true },
 		AppNodes:           appNodes, Nodes: nodes, Serving: h.serving, Turns: service.NewTurns(time.Now, time.After),
 		DataDir: t.TempDir(), Log: slog.New(slog.DiscardHandler),
 	}
 	var objectKey, verifiedFingerprint string
-	deps.BackupUpload = func(ctx context.Context, got domain.BackupDestinationConfig, key string, f *os.File) error {
+	deps.VolumeBackupUpload = func(ctx context.Context, got domain.BackupDestinationConfig, key string, f *os.File) (string, error) {
 		uploads++
 		if got != config || key == "" || uploads == 2 && key != objectKey {
 			t.Fatalf("retry changed S3 object coordinates: %s", key)
@@ -131,9 +138,9 @@ func TestVolumeBackupRetriesTheSameCaptureAfterInterruptedTransferAndFailedUploa
 		}
 		verifiedFingerprint = verified.Fingerprint()
 		if uploads == 1 {
-			return errors.New("provider echoed fixture-secret")
+			return "", errors.New("provider echoed fixture-secret")
 		}
-		return nil
+		return "protected-version", nil
 	}
 	d := service.NewDeployer(deps)
 	opts := service.VolumeBackupOptions{AllowDowntime: true, CaptureTimeout: 3 * time.Second}
@@ -171,7 +178,7 @@ func TestVolumeBackupRetriesTheSameCaptureAfterInterruptedTransferAndFailedUploa
 		t.Fatal(err)
 	}
 	work(ctx)
-	if got := read(domain.VolumeBackupProtected); got.StagedBytes == 0 || got.CleanupError == "" || got.Fingerprint != verifiedFingerprint || got.Size <= got.StagedBytes || got.Object.Key != objectKey {
+	if got := read(domain.VolumeBackupProtected); got.StagedBytes == 0 || got.CleanupError == "" || got.Fingerprint != verifiedFingerprint || got.Size <= got.StagedBytes || got.Object.Key != objectKey || got.Object.VersionID != "protected-version" {
 		t.Fatalf("did not record confirmed S3 protection separately from cleanup: %+v", got)
 	}
 	otherDestination := config

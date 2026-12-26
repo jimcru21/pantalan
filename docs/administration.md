@@ -1070,14 +1070,19 @@ the IDs, but only deploy a revision that understands the captured data.
    Preview verifies the complete matching set without stopping the App.
    Review the target, paths, capture time, revision and capacity, then type
    the App name and restore. The App remains stopped with no serving route.
-   After an interruption check **Volume Restore** status and reconcile a
-   recorded operation before retrying; don't delete or rename Docker Volumes
-   to force it through.
+   After an interruption, reconcile the recorded operation before retrying.
+   If its added App Node is permanently lost, isolate it from traffic and
+   writes, then use **Abandon restore on lost Node**. This does not delete
+   remote files, unfence the Node, or authorize startup. Do not delete or
+   rename Docker Volumes to force reconciliation.
 6. **Verify before sending traffic.** Check actual contents, ownership and
    modes (including directories), links and compatibility with the chosen
    revision. Explicitly start or deploy the App with the selected data. In
    Recovery Mode, first **Review manual Deployment authorization** and
-   **Authorize restored App data**, then separately **Deploy**. Check logs,
+   **Authorize restored App data**, then separately **Deploy**. This also
+   applies if the original container is still stopped on the same App Node.
+   For an added App Node, review and publish its verified routes in the
+   Recovery checklist before sending public traffic. Check logs,
    App-user reads and writes, dependencies and the intended HTTP response
    on the target while client traffic is still fenced. Check the old route
    cannot serve. Reassignment does not update DNS: separately review
@@ -1089,7 +1094,8 @@ the IDs, but only deploy a revision that understands the captured data.
    displaced restored set. Start explicitly again after verification.
    **Select restored data again** reverses the selection. **Discard retained
    data** permanently removes the inactive set; confirm no required writes
-   remain there. A clean replacement has no prior set to roll back to:
+   remain there. Resolve the retained set before another restore, even onto
+   a replacement. A clean replacement has no prior set to roll back to:
    clear its completed record only after verification, and keep the original
    fence in place.
 

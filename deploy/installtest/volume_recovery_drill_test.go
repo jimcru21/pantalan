@@ -197,7 +197,7 @@ func TestAppVolumeRecoveryDrill(t *testing.T) {
 	t.Log("wrong Recovery Key, untrusted fingerprint and corrupted S3 copy refused without replacing live data")
 
 	// Hold the graceful stop so the controller can be killed after saving its checkpoint.
-	local.exec(t, "rm /data/value /data/hard; printf accidental-loss >/data/later; touch /data/hold-stop")
+	local.exec(t, "rm /data/value /data/hard; printf accidental-loss >/data/later; printf later-companion >/extra/value; touch /data/hold-stop")
 	var p service.VolumeRestorePreview
 	mustJSON(t, preview(original, local, localReq, 200), &p)
 	applyBody := httpapi.VolumeRestoreConfirmation{Confirmation: p.Confirmation, AppName: local.name}
@@ -215,9 +215,47 @@ func TestAppVolumeRecoveryDrill(t *testing.T) {
 	}
 	volumePath := local.volumePath(t, "/data")
 	sh(t, control, "test ! -e "+shellQuote(volumePath+"/value")+" && test \"$(cat "+shellQuote(volumePath+"/later")+")\" = accidental-loss")
-	t.Log("controller interruption left a blocked checkpoint; Dashboard reconciliation kept original files and did not publish a route")
+	sh(t, control, "systemctl restart pantalan.service")
+	awaitVolumeDashboard(t, original)
+	assertNoVolumeRoute(t, control, local.host)
+	t.Log("controller interruption left a staging checkpoint; Dashboard reconciliation and another restart kept original files and the route closed")
+
+	mustJSON(t, preview(original, local, localReq, 200), &p)
+	first, second := local.volumePath(t, p.Volumes[0].Path), local.volumePath(t, p.Volumes[1].Path)
+	oldFirst, oldSecond := sh(t, control, volumeDrillRead(first)), sh(t, control, volumeDrillRead(second))
+	// A self bind mount keeps the second directory's inode and filesystem
+	// unchanged but makes the real second exchange fail with EBUSY.
+	mountpoint := shellQuote(second)
+	const enter = `nsenter --target "$(systemctl show -p MainPID --value pantalan.service)" --mount -- `
+	sh(t, control, enter+"mount --bind "+mountpoint+" "+mountpoint)
+	got := original.request(t, "POST", local.path()+"/volume-restore", httpapi.VolumeRestoreConfirmation{
+		Confirmation: p.Confirmation, AppName: local.name,
+	}, nil, 409)
+	if !strings.Contains(got, "device or resource busy") || status(original, local).Phase != service.VolumeSetSwitching ||
+		sh(t, control, volumeDrillRead(first)) == oldFirst || sh(t, control, volumeDrillRead(second)) != oldSecond {
+		t.Fatalf("restore did not interrupt after exactly one exchange: %s", got)
+	}
+	sh(t, control, enter+"umount "+mountpoint+" && systemctl restart pantalan.service")
+	awaitVolumeDashboard(t, original)
+	if status(original, local).Phase != service.VolumeSetSwitching {
+		t.Fatal("restart did not preserve the interrupted switching checkpoint")
+	}
+	assertNoVolumeRoute(t, control, local.host)
+	original.request(t, "POST", local.path()+"/deployments", nil, nil, 409)
+	browser(original, local, "volume-reconcile", nil)
+	if status(original, local).ID != "" || sh(t, control, volumeDrillRead(first)) != oldFirst ||
+		sh(t, control, volumeDrillRead(second)) != oldSecond {
+		t.Fatal("reconciliation did not restore the original complete Volume set")
+	}
+	assertNoVolumeRoute(t, control, local.host)
+	t.Log("real second exchange failed after the first changed disk; restart held the mixed set offline and explicit reconciliation undid it")
 
 	browser(original, local, "volume-restore", mergeDrillOptions(keys, map[string]string{"backupID": localBackup.ID}))
+	sh(t, control, "systemctl restart pantalan.service")
+	awaitVolumeDashboard(t, original)
+	if selected := status(original, local); !selected.Restored || !selected.ActivationRequired {
+		t.Fatalf("restart lost successful selection or the activation hold: %+v", selected)
+	}
 	assertNoVolumeRoute(t, control, local.host)
 	browser(original, local, "volume-start", nil)
 	local.assertRoute(t, volumeRevision)
@@ -428,6 +466,11 @@ func interruptVolumeRestore(t *testing.T, control Node, api drillAPI, app volume
 		t.Fatal("interrupted restore returned a response")
 	}
 	awaitVolumeDashboard(t, api)
+}
+
+func volumeDrillRead(path string) string {
+	file := shellQuote(path + "/value")
+	return "if test -f " + file + "; then cat " + file + "; else printf '(missing)'; fi"
 }
 
 func awaitVolumeDashboard(t *testing.T, api drillAPI) {

@@ -3,6 +3,7 @@ package httpapi_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +13,9 @@ import (
 
 	"github.com/pantalan/pantalan/internal/domain"
 	"github.com/pantalan/pantalan/internal/httpapi"
+	"github.com/pantalan/pantalan/internal/nodeinfo"
+	"github.com/pantalan/pantalan/internal/nodelink"
+	"github.com/pantalan/pantalan/internal/pantalan"
 	"github.com/pantalan/pantalan/internal/service"
 )
 
@@ -88,6 +92,36 @@ func TestRecoveredAppServesOnlyAfterExplicitDeployment(t *testing.T) {
 				t.Fatalf("preview without source fencing = %+v", got)
 			}
 			request.FencedSourceNodeID = source
+			checkpoint := service.VolumeSetStatus{
+				ID: "interrupted-at-source", AppID: app, NodeID: source, Phase: service.VolumeSetSwitching,
+				Sequence: 1, Volumes: []service.VolumeRestoreVolume{{ID: volume, Path: "/data"}},
+			}
+			if err := s.store.SaveVolumeSet(ctx, checkpoint); err != nil {
+				t.Fatal(err)
+			}
+			abandon := "/" + checkpoint.ID + "/abandon"
+			if mode == "installation-recovery" {
+				s.reconnected(source, agent)
+				if got := post(abandon, map[string]any{"confirm": true, "fenced_node_id": source}); got.status != http.StatusConflict {
+					t.Fatalf("abandoned restore on a connected App Node: %+v", got)
+				}
+				s.restartWithReopenedStore()
+			}
+			if got := post(abandon, map[string]any{"confirm": true, "fenced_node_id": domain.FirstNodeID}); got.status != http.StatusBadRequest {
+				t.Fatalf("abandonment accepted the wrong fenced Node: %+v", got)
+			}
+			if got := post(abandon, map[string]any{"confirm": true, "fenced_node_id": source}); got.status != http.StatusNoContent {
+				t.Fatalf("could not abandon the interrupted operation on the fenced lost source: %+v", got)
+			}
+			s.restartWithReopenedStore()
+			got := s.get(restorePath, withToken(adminToken))
+			abandoned := decode[httpapi.VolumeRestoreStatus](t, got).Set
+			if abandoned.ID != "" || !abandoned.ActivationRequired || !slices.Contains(abandoned.FencedSourceNodeIDs, source) {
+				t.Fatalf("abandonment lost the startup hold or source fence after restart: %+v", abandoned)
+			}
+			if got := s.do(http.MethodPost, appPath+"/deployments", "", withToken(adminToken)); got.status != http.StatusConflict {
+				t.Fatalf("abandonment authorized a Deployment: %+v", got)
+			}
 			prepare := func() httpapi.VolumeRestoreConfirmation {
 				t.Helper()
 				got := post("/preview", request)
@@ -191,6 +225,162 @@ func TestRecoveredAppServesOnlyAfterExplicitDeployment(t *testing.T) {
 			id := slices.IndexFunc(s.cloudflare.recordsNow(), func(r fakeRecord) bool { return r.Name == host && r.Content == oldIP && r.Managed })
 			if id == -1 {
 				t.Fatalf("recovery took over DNS: %+v", s.cloudflare.recordsNow())
+			}
+		})
+	}
+}
+
+func TestRecoveryModeVolumeRestoreOnSurvivingAddedNode(t *testing.T) {
+	s := newSeam(t, withProxy())
+	var app, volume, node string
+	s.edges.VolumeRestoreDownload = func(context.Context, domain.BackupObject, service.VolumeRestoreCredentials, io.Writer) error {
+		return nil
+	}
+	s.edges.VolumeRestoreVerify = func(context.Context, io.ReaderAt, int64, domain.InstallationBackupTrust) (service.VolumeRestoreArtifact, error) {
+		return service.VolumeRestoreArtifact{AppID: app, Fingerprint: "artifact", Volumes: []service.VolumeRestoreVolume{{ID: volume, Path: "/data"}}}, nil
+	}
+	added := s.edges.AppNodeDocker
+	s.edges.AppNodeDocker = func(id, socket string) pantalan.AppNodeDocker {
+		d := added(id, socket)
+		d.RestoreContainer = func(ctx context.Context, container string) (service.VolumeRestoreContainer, error) {
+			runtime := s.appNode(id)
+			running, err := runtime.Running(ctx, container)
+			return service.VolumeRestoreContainer{ContainerPresent: err == nil, Running: running, Mounts: runtime.mountsOf(container)}, err
+		}
+		return d
+	}
+	var agent *fakeNodeAgent
+	s.edges.VolumeSets = replacementSetNode{runtime: s.runtime}
+	s.edges.VolumeRestoreSpace = func(context.Context) (service.VolumeRestoreSpace, error) {
+		return service.VolumeRestoreSpace{FreeBytes: 1 << 20, BlockBytes: 4096}, nil
+	}
+	s.restart()
+	const host = "restore.example.com"
+	const neighbor = "neighbor.example.test"
+	node, _, agent = s.readyAppNode("surviving-source", func(a *nodelink.Agent) {
+		a.Node.(*nodeinfo.AgentReader).RestoreSpace = func(string) (service.VolumeRestoreSpace, error) {
+			return service.VolumeRestoreSpace{FreeBytes: 1 << 20, BlockBytes: 4096}, nil
+		}
+		a.VolumeSets = func(ctx context.Context, req service.VolumeSetRequest, _ io.Reader) (service.VolumeSetReply, error) {
+			if req.Action == service.VolumeSetStop {
+				if agent.request(host).status != http.StatusNotFound || agent.request(neighbor).status != http.StatusOK {
+					return service.VolumeSetReply{}, fmt.Errorf("App route withdrawal was not scoped and acknowledged")
+				}
+				if err := s.appNode(node).Stop(ctx, req.ContainerID); err != nil {
+					return service.VolumeSetReply{}, err
+				}
+			}
+			return replacementSetNode{runtime: s.appNode(node)}.VolumeSet(ctx, req, nil)
+		}
+	})
+	s.appNode(node).listenAt(revisionBackend(t, "surviving revision"))
+	s.onNode(node)
+	app = s.createPrivateApp("restore")
+	s.mustAddDomain(app, host)
+	volume = s.mustAddVolume(app, "/data")
+	s.deployNow(app, "original")
+	original := s.liveContainer(app)
+	other := s.createApp("neighbor")
+	s.deployNow(other, "untouched")
+	agent.waitServes(host, http.StatusOK)
+	agent.waitServes(neighbor, http.StatusOK)
+	s.enterRecovery("same-node")
+	s.reconnected(node, agent)
+	s.recoveryAction(http.StatusNoContent, service.RecoveryReviewAccess, "", "")
+	s.recoveryAction(http.StatusNoContent, service.RecoveryFenceOriginal, "", "")
+	s.recoveryAction(http.StatusNoContent, service.RecoveryActivate, "", "")
+	s.recoveryAction(http.StatusConflict, service.RecoveryRestoreAppData, app, "")
+
+	path := "/api/v1/apps/" + app
+	post := func(suffix string, body any) response {
+		t.Helper()
+		raw, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s.do(http.MethodPost, path+suffix, string(raw), withToken(adminToken))
+	}
+	request := httpapi.VolumeRestorePreviewRequest{
+		Object:         &domain.BackupObject{Endpoint: "https://s3.example.test", Bucket: "backups", Region: "region-1", Key: "app/artifact"},
+		InstallationID: "installation", SigningFingerprint: "fingerprint", RecoveryKey: "recovery-key",
+		ReadCredentials: &httpapi.VolumeRestoreReadCredentials{AccessKey: "fixture-access", SecretKey: "fixture-secret"},
+	}
+	got := post("/volume-restore/preview", request)
+	if got.status != http.StatusOK {
+		t.Fatalf("restore preview = %+v", got)
+	}
+	p := decode[service.VolumeRestorePreview](t, got)
+	if got := post("/volume-restore", httpapi.VolumeRestoreConfirmation{Confirmation: p.Confirmation, AppName: p.Target.AppName}); got.status != http.StatusNoContent {
+		t.Fatalf("restore same-Node App = %+v; App route = %+v; neighbor route = %+v", got, agent.request(host), agent.request(neighbor))
+	}
+	current := decode[httpapi.VolumeRestoreStatus](t, s.get(path+"/volume-restore", withToken(adminToken))).Set
+	request.ReplacementNodeID, request.FencedSourceNodeID = domain.FirstNodeID, node
+	got = post("/volume-restore/preview", request)
+	if got.status != http.StatusOK {
+		t.Fatalf("preview replacement before applying the retained-set gate: %+v", got)
+	}
+	replacement := decode[service.VolumeRestorePreview](t, got)
+	got = post("/volume-restore", httpapi.VolumeRestoreConfirmation{Confirmation: replacement.Confirmation, AppName: replacement.Target.AppName})
+	if got.status != http.StatusConflict || !strings.Contains(got.body, "retained Volume set") {
+		t.Fatalf("replacement bypassed retained Volume data: %+v", got)
+	}
+	if got := decode[httpapi.VolumeRestoreStatus](t, s.get(path+"/volume-restore", withToken(adminToken))).Set; got.ID != current.ID || !got.Restored {
+		t.Fatalf("replacement changed the retained checkpoint: %+v", got)
+	}
+	if got := post("/deployments", struct{}{}); got.status != http.StatusConflict {
+		t.Fatalf("Deployment without approval = %+v", got)
+	}
+	s.recoveryAction(http.StatusConflict, service.RecoveryAdoptApp, app, original)
+	s.recoveryAction(http.StatusNoContent, service.RecoveryRestoreAppData, app, "")
+	agent.waitServes(host, http.StatusNotFound)
+	s.deployNow(app, "restored")
+	s.recoveryAction(http.StatusNoContent, service.RecoveryAdoptApp, other, s.liveContainer(other))
+	s.recoveryAction(http.StatusNoContent, service.RecoveryPublishNodeRoutes, node, "")
+	agent.waitServes(host, http.StatusOK)
+	agent.waitServes(neighbor, http.StatusOK)
+}
+
+func TestVolumeRestoreHistoryPinsArtifact(t *testing.T) {
+	s := newSeam(t)
+	app := s.createApp("history")
+	volume := s.mustAddVolume(app, "/data")
+	object := domain.BackupObject{Endpoint: "https://old.example.test", Bucket: "archive", Region: "region-1", Key: "app/backup", VersionID: "original-version"}
+	row := domain.VolumeBackup{ID: "original", AppID: app, Status: domain.VolumeBackupProtected, Object: object, Fingerprint: "original-fingerprint"}
+	if err := s.store.SaveVolumeBackup(t.Context(), row); err != nil {
+		t.Fatal(err)
+	}
+	s.edges.VolumeRestoreSpace = func(context.Context) (service.VolumeRestoreSpace, error) {
+		return service.VolumeRestoreSpace{FreeBytes: 1 << 20, BlockBytes: 4096}, nil
+	}
+	s.edges.VolumeRestoreDownload = func(_ context.Context, got domain.BackupObject, _ service.VolumeRestoreCredentials, w io.Writer) error {
+		if got != object {
+			return fmt.Errorf("download used %+v; want %+v", got, object)
+		}
+		_, err := io.WriteString(w, "valid-artifact")
+		return err
+	}
+	s.edges.VolumeRestoreVerify = func(_ context.Context, _ io.ReaderAt, _ int64, trust domain.InstallationBackupTrust) (service.VolumeRestoreArtifact, error) {
+		return service.VolumeRestoreArtifact{AppID: app, Fingerprint: trust.RecoveryKey, Volumes: []service.VolumeRestoreVolume{{ID: volume, Path: "/data"}}}, nil
+	}
+	s.restartWithReopenedStore()
+	for _, test := range []struct {
+		name, fingerprint string
+		want              int
+	}{
+		{"different-valid-backup", "different-fingerprint", http.StatusConflict},
+		{"recorded-backup", row.Fingerprint, http.StatusOK},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			body, err := json.Marshal(httpapi.VolumeRestorePreviewRequest{
+				BackupID: row.ID, InstallationID: "installation", SigningFingerprint: "signer", RecoveryKey: test.fingerprint,
+				ReadCredentials: &httpapi.VolumeRestoreReadCredentials{AccessKey: "fixture-access", SecretKey: "fixture-secret"},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := s.do(http.MethodPost, "/api/v1/apps/"+app+"/volume-restore/preview", string(body), withToken(adminToken))
+			if got.status != test.want {
+				t.Fatalf("preview = %+v, want %d", got, test.want)
 			}
 		})
 	}

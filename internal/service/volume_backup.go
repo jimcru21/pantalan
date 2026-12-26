@@ -321,7 +321,7 @@ func (d *Deployer) allowVolumeBackup() error {
 		return ErrRecoveryConflict
 	}
 	if d.deps.VolumeBackups == nil || d.deps.VolumeCaptures == nil || d.deps.VolumeBackupKeys == nil ||
-		d.deps.BackupDestinations == nil || d.deps.BackupUpload == nil || d.deps.SealVolumeBackup == nil || d.deps.VolumeBackupWorker == nil {
+		d.deps.BackupDestinations == nil || d.deps.VolumeBackupUpload == nil || d.deps.SealVolumeBackup == nil || d.deps.VolumeBackupWorker == nil {
 		return fmt.Errorf("%w: Volume Backup uploads are unavailable", domain.ErrConflict)
 	}
 	return nil
@@ -427,9 +427,11 @@ func (d *Deployer) sendVolumeBackup(ctx context.Context, b *domain.VolumeBackup,
 	if !d.recordVolumeBackup(ctx, *b) {
 		return "Could not record the sealed Volume Backup before upload."
 	}
-	if err := d.deps.BackupUpload(ctx, cfg, b.Object.Key, f); err != nil {
+	version, err := d.deps.VolumeBackupUpload(ctx, cfg, b.Object.Key, f)
+	if err != nil {
 		return "S3 did not confirm the upload. Check the destination, credentials, provider limits and connection, then retry."
 	}
+	b.Object.VersionID = version
 	return ""
 }
 

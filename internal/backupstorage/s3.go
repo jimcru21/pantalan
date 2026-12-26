@@ -19,18 +19,24 @@ import (
 // Upload streams a staged Backup to the configured HTTPS S3 origin. The caller
 // owns the file and must keep it unchanged until Upload returns.
 func Upload(ctx context.Context, config domain.BackupDestinationConfig, key string, file *os.File) error {
+	_, err := UploadVersion(ctx, config, key, file)
+	return err
+}
+
+// UploadVersion returns the version in the successful S3 receipt, if the bucket supplies one.
+func UploadVersion(ctx context.Context, config domain.BackupDestinationConfig, key string, file *os.File) (string, error) {
 	return uploadTo(ctx, nil, config, key, file)
 }
 
-func uploadTo(ctx context.Context, transport http.RoundTripper, config domain.BackupDestinationConfig, key string, file *os.File) error {
+func uploadTo(ctx context.Context, transport http.RoundTripper, config domain.BackupDestinationConfig, key string, file *os.File) (string, error) {
 	d := config.Destination
 	endpoint, err := domain.BackupEndpoint(d.Endpoint)
 	if err != nil {
-		return err
+		return "", err
 	}
 	info, err := file.Stat()
 	if err != nil {
-		return errors.New("could not read staged Backup size")
+		return "", errors.New("could not read staged Backup size")
 	}
 	client := newS3Client(transport, endpoint, d.Region, config.AccessKey, config.SecretKey, "")
 
@@ -43,22 +49,22 @@ func uploadTo(ctx context.Context, transport http.RoundTripper, config domain.Ba
 			Bucket: b, Key: k, Body: io.NewSectionReader(file, 0, size), ContentLength: &size,
 		})
 		if err != nil || aws.ToString(result.ETag) == "" {
-			return s3Error(ctx, "S3 did not confirm the Backup upload")
+			return "", s3Error(ctx, "S3 did not confirm the Backup upload")
 		}
-		return nil
+		return aws.ToString(result.VersionId), nil
 	}
 
 	// Seekable sections are streamed one at a time; even larger parts need no part-sized buffers.
 	partSize := max(minPartSize, (size-1)/maxParts+1)
 	if partSize > 5<<30 {
-		return errors.New("staged Backup exceeds the S3 multipart upload limit")
+		return "", errors.New("staged Backup exceeds the S3 multipart upload limit")
 	}
 	init, err := client.CreateMultipartUpload(ctx, &s3.CreateMultipartUploadInput{Bucket: b, Key: k}, func(o *s3.Options) {
 		// If the response is lost, retrying would create another upload whose predecessor cannot be aborted.
 		o.Retryer = aws.NopRetryer{}
 	})
 	if err != nil || aws.ToString(init.UploadId) == "" {
-		return s3Error(ctx, "S3 did not confirm the start of the multipart upload")
+		return "", s3Error(ctx, "S3 did not confirm the start of the multipart upload")
 	}
 	complete := false
 	defer func() {
@@ -78,7 +84,7 @@ func uploadTo(ctx context.Context, transport http.RoundTripper, config domain.Ba
 			Body: io.NewSectionReader(file, offset, length), ContentLength: &length,
 		})
 		if err != nil || aws.ToString(part.ETag) == "" {
-			return s3Error(ctx, "S3 did not confirm a Backup upload part")
+			return "", s3Error(ctx, "S3 did not confirm a Backup upload part")
 		}
 		parts = append(parts, types.CompletedPart{PartNumber: &num, ETag: part.ETag})
 		offset += length
@@ -88,10 +94,10 @@ func uploadTo(ctx context.Context, transport http.RoundTripper, config domain.Ba
 		MultipartUpload: &types.CompletedMultipartUpload{Parts: parts},
 	})
 	if err != nil || aws.ToString(result.ETag) == "" {
-		return s3Error(ctx, "S3 did not confirm completion of the multipart upload")
+		return "", s3Error(ctx, "S3 did not confirm completion of the multipart upload")
 	}
 	complete = true
-	return nil
+	return aws.ToString(result.VersionId), nil
 }
 
 func newS3Client(transport http.RoundTripper, endpoint, region, access, secret, session string) *s3.Client {

@@ -41,7 +41,6 @@ import (
 	"github.com/pantalan/pantalan/internal/sshstatus"
 	"github.com/pantalan/pantalan/internal/store/sqlite"
 	"github.com/pantalan/pantalan/internal/upgrader"
-	"github.com/pantalan/pantalan/internal/volumebackup"
 	"github.com/pantalan/pantalan/internal/webhook"
 	"github.com/pantalan/pantalan/web"
 )
@@ -266,9 +265,10 @@ func serve(ctx context.Context, log *slog.Logger, cfg config.Config, store *sqli
 		DataDir:                cfg.DataDir,
 		BackupDir:              filepath.Join(cfg.DataDir, "backups"),
 		BackupUpload:           backupstorage.Upload,
-		SealVolumeBackup:       volumebackup.SealCapture,
+		VolumeBackupUpload:     backupstorage.UploadVersion,
+		SealVolumeBackup:       sealVolumeBackup,
 		VolumeRestoreDownload:  backupstorage.Download,
-		VolumeRestoreVerify:    volumebackup.VerifyForRestore,
+		VolumeRestoreVerify:    verifyVolumeRestore,
 		VolumeRestoreContainer: runtime.VolumeRestoreContainer,
 		VolumeRestoreSpace: func(ctx context.Context) (service.VolumeRestoreSpace, error) {
 			return docker.LocalVolumeSetSpace(ctx, volumeSets)

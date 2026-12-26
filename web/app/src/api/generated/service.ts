@@ -110,6 +110,7 @@ export interface RecoveryAppInspection {
   expected_volume_names: string[];
   missing_volume_ids: string[];
   removed_volume_ids: string[];
+  restored_stopped?: boolean;
 }
 export interface RecoveryDatabaseInspection {
   database_id: string;

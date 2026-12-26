@@ -36,6 +36,11 @@ func TestVolumeSetSchemaUpgradesExistingVolumesAndPersistsPolicy(t *testing.T) {
 		Volumes: []service.VolumeRestoreVolume{{ID: "v", Path: "/saved"}},
 	}
 	must(store.SaveVolumeSet(ctx, state))
+	another := state
+	another.ID, another.Phase = "another-operation", service.VolumeSetStaging
+	if err := store.SaveVolumeSet(ctx, another); !errors.Is(err, service.ErrVolumeSetRetained) {
+		t.Fatalf("overwriting a retained checkpoint: %v", err)
+	}
 	must(store.Close())
 	store, err = OpenCurrent(ctx, dir)
 	must(err)

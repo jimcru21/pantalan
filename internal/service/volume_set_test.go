@@ -51,6 +51,30 @@ func TestRestoreAndRollbackLeaveAppStopped(t *testing.T) {
 	defer prepared.Close()
 	events := &volumeSetScenario{h: h, app: app, dep: dep, active: "before"}
 	d := restoreDeployer(h, volumeSetNodeFunc(events.node))
+	stageFailed := errors.New("staging interrupted")
+	interrupted := restoreDeployer(h, volumeSetNodeFunc(func(ctx context.Context, req service.VolumeSetRequest, archive service.VolumeRestoreArchive) (service.VolumeSetReply, error) {
+		if req.Action == service.VolumeSetStage {
+			return service.VolumeSetReply{}, stageFailed
+		}
+		return events.node(ctx, req, archive)
+	}))
+	discarded, err := f.prepare()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer discarded.Close()
+	if _, err := interrupted.RestoreVolumes(ctx, discarded, discarded.Preview().Confirmation); !errors.Is(err, stageFailed) {
+		t.Fatalf("interrupted restore: %v", err)
+	}
+	if err := d.Recover(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.router.routes[app.Name+".example.test"]; got != "" {
+		t.Fatalf("ordinary restart published the original route after a failed first restore: %q", got)
+	}
+	if err := d.StartApp(ctx, app.ID); err != nil {
+		t.Fatal(err)
+	}
 	cfg := domain.VolumeBackupScheduleConfig{Enabled: true, TimeUTC: "04:00"}
 	if _, err := d.SetVolumeBackupSchedule(ctx, app.ID, cfg, true); err != nil {
 		t.Fatal(err)
@@ -307,7 +331,7 @@ func TestReplacementRestoreDoesNotNeedSourceAndStaysBlockedOnRestart(t *testing.
 				}},
 			})
 			prepare := service.NewVolumeRestorePreparer(service.VolumeRestoreDeps{
-				Store: h.store, Download: f.download, Verify: volumebackup.VerifyForRestore,
+				Store: h.store, Download: f.download, Verify: verifyVolumeRestoreFixture,
 				Inspect: appNodes.InspectVolumeRestore, ReplacementNodes: appNodes, ScratchDir: f.scratch,
 			})
 			f.request.ReadCredentials = &service.VolumeRestoreCredentials{AccessKey: "restore", SecretKey: "restore"}

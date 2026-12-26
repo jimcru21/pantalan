@@ -18,9 +18,10 @@ import (
 // entered by the Admin. ReadCredentials overrides saved credentials for this
 // operation only, even when the coordinates match the configured destination.
 type VolumeRestoreRequest struct {
-	Object          domain.BackupObject
-	Trust           domain.InstallationBackupTrust
-	ReadCredentials *VolumeRestoreCredentials `json:"-"`
+	Object              domain.BackupObject
+	Trust               domain.InstallationBackupTrust
+	ReadCredentials     *VolumeRestoreCredentials `json:"-"`
+	ExpectedFingerprint string                    `json:"-"` // recorded by the upload, never supplied by the operator
 	// FencedSourceNodeID confirms this specific source is isolated from traffic and writes.
 	ReplacementNodeID  string `json:"replacement_node_id,omitempty"`
 	FencedSourceNodeID string `json:"fenced_source_node_id,omitempty"`
@@ -169,6 +170,9 @@ func (s *VolumeRestorePreparer) Prepare(ctx context.Context, appID string, req V
 			return nil, ctx.Err()
 		}
 		return nil, domain.InvalidField("artifact", err.Error())
+	}
+	if req.ExpectedFingerprint != "" && verified.Fingerprint != req.ExpectedFingerprint {
+		return nil, domain.ConflictingField("backup_id", "This S3 object does not match the Volume Backup recorded in history.")
 	}
 	if verified.AppID != appID {
 		return nil, domain.ConflictingField("app_id", "This Volume Backup belongs to a different App ID.")

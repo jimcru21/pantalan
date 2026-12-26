@@ -63,6 +63,7 @@ type RecoveryAppInspection struct {
 	ExpectedVolumeNames []string                    `json:"expected_volume_names"`
 	MissingVolumeIDs    []string                    `json:"missing_volume_ids"`
 	RemovedVolumeIDs    []string                    `json:"removed_volume_ids"`
+	RestoredStopped     bool                        `json:"restored_stopped,omitempty"`
 }
 
 type RecoveryDatabaseInspection struct {
@@ -235,6 +236,11 @@ func inspectRecovery(ctx context.Context, store RecoveryInventoryStore, inventor
 				a.MissingVolumeIDs = append(a.MissingVolumeIDs, v.ID)
 			}
 		}
+		a.RestoredStopped = a.Status == RecoveryExact && a.SavedNodeID == a.NodeID &&
+			len(a.Observed) == 1 && a.Observed[0].State == "exited" &&
+			app.RunState == domain.AppStopped && app.VolumeStartRequired &&
+			len(a.ExpectedVolumeNames) > 0 && len(a.MissingVolumeIDs) == 0 &&
+			!slices.ContainsFunc(app.Volumes, func(v domain.Volume) bool { return !v.Removed && !v.Restored })
 		result.Apps = append(result.Apps, a)
 	}
 	for _, db := range dbs {

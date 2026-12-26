@@ -21,6 +21,23 @@ import (
 
 var restoreCaptureTime = time.Date(2026, 12, 26, 13, 0, 0, 0, time.UTC)
 
+func verifyVolumeRestoreFixture(ctx context.Context, in io.ReaderAt, size int64, trust domain.InstallationBackupTrust) (service.VolumeRestoreArtifact, error) {
+	v, err := volumebackup.Verify(ctx, in, size, trust)
+	if err != nil {
+		return service.VolumeRestoreArtifact{}, err
+	}
+	meta := v.Manifest()
+	volumes := make([]service.VolumeRestoreVolume, len(meta.Volumes))
+	for i, volume := range meta.Volumes {
+		volumes[i] = service.VolumeRestoreVolume{ID: volume.ID, Path: volume.MountPath}
+	}
+	entries, inodes := v.ArchiveCounts()
+	return service.VolumeRestoreArtifact{
+		AppID: meta.AppID, Volumes: volumes, CapturedAt: meta.CapturedAt, Revision: meta.Revision,
+		Fingerprint: v.Fingerprint(), DataBytes: v.DataBytes(), Entries: entries, Inodes: inodes, Archive: v,
+	}, nil
+}
+
 func TestPrepareVolumeRestoreFromExactObject(t *testing.T) {
 	f := newRestoreFixture(t)
 	prepared, err := f.prepare()
@@ -265,7 +282,7 @@ func TestPrepareVolumeRestoreReadsAssignedAppNode(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			f.preparer = service.NewVolumeRestorePreparer(service.VolumeRestoreDeps{Store: f, Download: f.download, Verify: volumebackup.VerifyForRestore, Inspect: appNodes.InspectVolumeRestore, ScratchDir: f.scratch})
+			f.preparer = service.NewVolumeRestorePreparer(service.VolumeRestoreDeps{Store: f, Download: f.download, Verify: verifyVolumeRestoreFixture, Inspect: appNodes.InspectVolumeRestore, ScratchDir: f.scratch})
 			p, err := f.prepare()
 			if err != nil {
 				t.Fatal(err)
@@ -328,7 +345,7 @@ func newRestoreFixture(t *testing.T) *restoreFixture {
 		saved:   domain.BackupDestinationConfig{Destination: domain.BackupDestination{Endpoint: object.Endpoint + "/", Region: object.Region, Bucket: object.Bucket}, AccessKey: "saved-access", SecretKey: "saved-secret"},
 		request: service.VolumeRestoreRequest{Object: object, Trust: trust},
 	}
-	f.preparer = service.NewVolumeRestorePreparer(service.VolumeRestoreDeps{Store: f, Download: f.download, Inspect: f.inspect, Verify: volumebackup.VerifyForRestore, ScratchDir: f.scratch})
+	f.preparer = service.NewVolumeRestorePreparer(service.VolumeRestoreDeps{Store: f, Download: f.download, Inspect: f.inspect, Verify: verifyVolumeRestoreFixture, ScratchDir: f.scratch})
 	return f
 }
 
@@ -372,8 +389,8 @@ func restoreArtifact(t *testing.T, appID, path string) ([]byte, domain.Installat
 		t.Fatal(err)
 	}
 	keys := domain.InstallationBackupKeys{
-		InstallationID: "installation-1", SigningFingerprint: service.InstallationBackupFingerprint(pub),
-		Recipient: key.Recipient().String(), RecipientFingerprint: service.InstallationBackupFingerprint([]byte(key.Recipient().String())),
+		InstallationID: "installation-1", SigningFingerprint: domain.InstallationBackupFingerprint(pub),
+		Recipient: key.Recipient().String(), RecipientFingerprint: domain.InstallationBackupFingerprint([]byte(key.Recipient().String())),
 	}
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "message"), []byte("hello"), 0o640); err != nil {

@@ -88,7 +88,9 @@ func newVolumeScheduleFixture(t *testing.T, capture service.VolumeCaptureNode) *
 			_, err := io.Copy(f, src)
 			return "test-fingerprint", err
 		},
-		BackupUpload: func(context.Context, domain.BackupDestinationConfig, string, *os.File) error { return nil },
+		VolumeBackupUpload: func(context.Context, domain.BackupDestinationConfig, string, *os.File) (string, error) {
+			return "", nil
+		},
 	}
 	s.d = service.NewDeployer(s.deps)
 	return s
@@ -163,16 +165,16 @@ func TestVolumeBackupScheduleQueuesByNodeAndGlobalLimitWithoutHoldingDuringUploa
 	}
 	s := newVolumeScheduleFixture(t, capture)
 	uploadStarted, finishUpload := make(chan struct{}), make(chan struct{})
-	s.deps.BackupUpload = func(ctx context.Context, _ domain.BackupDestinationConfig, key string, _ *os.File) error {
+	s.deps.VolumeBackupUpload = func(ctx context.Context, _ domain.BackupDestinationConfig, key string, _ *os.File) (string, error) {
 		if strings.Contains(key, "/"+first.ID+"/") {
 			close(uploadStarted)
 			select {
 			case <-finishUpload:
 			case <-ctx.Done():
-				return ctx.Err()
+				return "", ctx.Err()
 			}
 		}
-		return nil
+		return "", nil
 	}
 	s.d = service.NewDeployer(s.deps)
 	remoteStarted, finishRemote := make(chan service.VolumeCaptureRequest, 1), make(chan struct{})
@@ -263,8 +265,8 @@ func TestVolumeBackupScheduleClaimsSurviveRestartAndBlockFailedUploads(t *testin
 		discard: func(context.Context, string, string) error { return nil },
 	}
 	s := newVolumeScheduleFixture(t, capture)
-	s.deps.BackupUpload = func(context.Context, domain.BackupDestinationConfig, string, *os.File) error {
-		return errors.New("S3 fixture failure")
+	s.deps.VolumeBackupUpload = func(context.Context, domain.BackupDestinationConfig, string, *os.File) (string, error) {
+		return "", errors.New("S3 fixture failure")
 	}
 	s.d = service.NewDeployer(s.deps)
 	app := s.app(t, "daily", domain.FirstNodeID, "02:00", 0)

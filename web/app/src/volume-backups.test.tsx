@@ -236,79 +236,110 @@ test("reconciles an interrupted operation only after explicit confirmation", asy
     await screen.findByText("Restored Volume data selected · Activation required"),
   ).toBeVisible();
   expect(screen.getByText(/Retained set uses 4/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Restore from exact S3 object" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Restore backup b1" })).toBeDisabled();
 });
 
-test("in Recovery Mode, authorizes restored data without deploying the App", async () => {
-  const inspected: RecoveryChecklistResponse = {
-    recovery_mode: true,
-    checklist: {
-      state: {
-        access_reviewed: true,
-        original_fenced: true,
-        activated: true,
-        partially_complete: false,
-        complete: false,
-        public_ip: "203.0.113.8",
-        resolutions: {},
+test.each(["missing", "exact"] as const)(
+  "in Recovery Mode, authorizes restored data for a %s App without deploying it",
+  async (inventoryStatus) => {
+    const inspected: RecoveryChecklistResponse = {
+      recovery_mode: true,
+      checklist: {
+        state: {
+          access_reviewed: true,
+          original_fenced: true,
+          activated: true,
+          partially_complete: false,
+          complete: false,
+          public_ip: "203.0.113.8",
+          resolutions: {},
+        },
+        inventory: {
+          nodes: [],
+          apps: [
+            {
+              app_id: app.id,
+              node_id: app.node_id,
+              status: inventoryStatus,
+              observed: [],
+              restored_stopped: inventoryStatus === "exact" || undefined,
+              expected_volume_names: ["pantalan-app1-volume-v1"],
+              missing_volume_ids: [],
+              removed_volume_ids: [],
+            },
+          ],
+          databases: [],
+          orphans: [],
+          orphan_volumes: [],
+        },
+        domains: [],
+        access_warning: "",
       },
-      inventory: {
-        nodes: [],
-        apps: [
-          {
-            app_id: app.id,
-            node_id: app.node_id,
-            status: "missing",
-            observed: [],
-            expected_volume_names: ["pantalan-app1-volume-v1"],
-            missing_volume_ids: [],
-            removed_volume_ids: [],
-          },
-        ],
-        databases: [],
-        orphans: [],
-        orphan_volumes: [],
+    };
+    const { user, calls } = renderApp("/apps/app1/backups", {
+      api: {
+        ...baseAPI,
+        "GET /api/v1/recovery": () => json(inspected),
+        [`GET ${restore}`]: () =>
+          json<VolumeRestoreStatus>({
+            set: {
+              ...idle.set,
+              id: "recovered",
+              node_id: app.node_id,
+              phase: "retained",
+              restored: true,
+              activation_required: true,
+              volumes: preview.volumes,
+            },
+          }),
+        "POST /api/v1/recovery/actions": async (request) => {
+          const decision: RecoveryDecision = await request.json();
+          expect(decision).toEqual({ action: "restore-app-data", id: app.id });
+          inspected.checklist!.state.resolutions["app/" + app.id] = "restore-app-data";
+          return status(204);
+        },
       },
-      domains: [],
-      access_warning: "",
-    },
-  };
+    });
+    expect(await screen.findByText(/Recovery Mode suspends manual/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Back up now" })).toBeDisabled();
+    await user.click(
+      await screen.findByRole("button", { name: "Review manual Deployment authorization" }),
+    );
+    await user.click(
+      within(screen.getByRole("dialog", { name: "Authorize manual Deployment?" })).getByRole(
+        "button",
+        { name: "Authorize restored App data" },
+      ),
+    );
+    expect(await screen.findByText("Manual Deployment authorized in Recovery Mode.")).toBeVisible();
+    expect(
+      calls.some((call) => call.method === "POST" && call.path === `${base}/deployments`),
+    ).toBe(false);
+  },
+);
+
+test("abandoning an interrupted restore confirms the fence on the recorded added App Node", async () => {
+  const request = `${restore}/interrupted/abandon`;
   const { user, calls } = renderApp("/apps/app1/backups", {
     api: {
       ...baseAPI,
-      "GET /api/v1/recovery": () => json(inspected),
       [`GET ${restore}`]: () =>
         json<VolumeRestoreStatus>({
-          set: {
-            ...idle.set,
-            id: "recovered",
-            node_id: app.node_id,
-            phase: "retained",
-            restored: true,
-            activation_required: true,
-            volumes: preview.volumes,
-          },
+          set: { ...idle.set, id: "interrupted", node_id: "lost-node", phase: "switching" },
         }),
-      "POST /api/v1/recovery/actions": async (request) => {
-        const decision: RecoveryDecision = await request.json();
-        expect(decision).toEqual({ action: "restore-app-data", id: app.id });
-        inspected.checklist!.state.resolutions["app/" + app.id] = "restore-app-data";
-        return status(204);
-      },
+      [`POST ${request}`]: () => status(204),
     },
   });
-  expect(await screen.findByText(/Recovery Mode suspends manual/)).toBeVisible();
-  expect(screen.getByRole("button", { name: "Back up now" })).toBeDisabled();
-  await user.click(
-    await screen.findByRole("button", { name: "Review manual Deployment authorization" }),
-  );
-  await user.click(
-    within(screen.getByRole("dialog", { name: "Authorize manual Deployment?" })).getByRole(
-      "button",
-      { name: "Authorize restored App data" },
-    ),
-  );
-  expect(await screen.findByText("Manual Deployment authorized in Recovery Mode.")).toBeVisible();
-  expect(calls.some((call) => call.method === "POST" && call.path === `${base}/deployments`)).toBe(
-    false,
-  );
+  const button = await screen.findByRole("button", { name: "Abandon restore on lost Node" });
+  await user.click(button);
+  const dialog = within(screen.getByRole("dialog"));
+  expect(dialog.getByText("lost-node")).toBeVisible();
+  expect(calls.some((call) => call.path === request)).toBe(false);
+  await user.click(dialog.getByRole("button", { name: "Confirm fence and abandon" }));
+  await waitFor(() => expect(calls.some((call) => call.path === request)).toBe(true));
+  expect(await calls.find((call) => call.path === request)?.request.json()).toEqual({
+    confirm: true,
+    fenced_node_id: "lost-node",
+  });
 });

@@ -174,6 +174,7 @@ type Edges struct {
 	// BackupDir is where Databases' Backups are kept.
 	BackupDir                 string
 	BackupUpload              service.BackupUploader
+	VolumeBackupUpload        service.VersionedBackupUploader
 	SealVolumeBackup          service.SealVolumeBackup
 	VolumeRestoreDownload     service.VolumeRestoreDownload
 	VolumeRestoreVerify       service.VolumeRestoreVerify
@@ -414,7 +415,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		VolumeBackupSchedules: store,
 		Now:                   e.Now,
 		BackupDestinations:    store,
-		BackupUpload:          e.BackupUpload,
+		VolumeBackupUpload:    e.VolumeBackupUpload,
 		SealVolumeBackup:      e.SealVolumeBackup,
 		VolumeBackupWorker: func(run func(context.Context)) bool {
 			return ctx.Err() == nil && r.spawn(func() { run(ctx) })

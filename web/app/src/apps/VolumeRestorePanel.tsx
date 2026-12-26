@@ -73,10 +73,11 @@ export function VolumeRestorePanel({
   const approved = recovery && appResolution(recovery.state, app.id) === RecoveryRestoreAppData;
   const canApprove =
     !!inspected &&
-    inspected.status === RecoveryMissing &&
-    (!inspected.saved_node_id || inspected.saved_node_id === inspected.node_id) &&
-    !!inspected.expected_volume_names.length &&
-    !inspected.missing_volume_ids.length;
+    (inspected.restored_stopped ||
+      (inspected.status === RecoveryMissing &&
+        (!inspected.saved_node_id || inspected.saved_node_id === inspected.node_id) &&
+        !!inspected.expected_volume_names.length &&
+        !inspected.missing_volume_ids.length));
 
   return (
     <Panel title="Volume Restore">
@@ -109,6 +110,31 @@ export function VolumeRestorePanel({
                   act={() => change.mutateAsync({ id: set.id, action: "reconcile" })}
                   after={() => focus.current?.focus()}
                 />
+                {set.node_id && set.node_id !== FirstNodeID && (
+                  <ConfirmVolumeAction
+                    label="Abandon restore on lost Node"
+                    title="Abandon the interrupted restore on this App Node?"
+                    detail={
+                      <>
+                        Only continue if <code className="font-mono">{set.node_id}</code> is
+                        permanently lost and you have isolated it from traffic and writes. Pantalan
+                        will forget the interrupted operation without deleting its files. The App
+                        remains blocked until you recover it explicitly.
+                      </>
+                    }
+                    confirm="Confirm fence and abandon"
+                    danger
+                    disabled={!canChange}
+                    act={() =>
+                      change.mutateAsync({
+                        id: set.id,
+                        action: "abandon",
+                        fencedNodeID: set.node_id,
+                      })
+                    }
+                    after={() => focus.current?.focus()}
+                  />
+                )}
               </div>
             </>
           ) : (
@@ -209,6 +235,13 @@ export function VolumeRestorePanel({
                 <>
                   <p className="m-0">Manual Deployment authorized in Recovery Mode.</p>
                   {deploy}
+                  {inspected.node_id !== FirstNodeID && (
+                    <p className="m-0">
+                      After deployment, review the added App Node’s routes in the{" "}
+                      <Link to="/recovery">Recovery checklist</Link> before restoring public
+                      traffic.
+                    </p>
+                  )}
                 </>
               ) : canApprove ? (
                 <RecoveryActions

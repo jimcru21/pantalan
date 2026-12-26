@@ -32,7 +32,7 @@ type DeployerDeps struct {
 	VolumeBackups         VolumeBackupStore
 	VolumeBackupSchedules VolumeBackupScheduleStore
 	BackupDestinations    BackupDestinations
-	BackupUpload          BackupUploader
+	VolumeBackupUpload    VersionedBackupUploader
 	SealVolumeBackup      SealVolumeBackup
 	VolumeBackupWorker    func(func(context.Context)) bool
 	// ExpectVolumeCaptureStop suppresses a Crash for the accepted stop.

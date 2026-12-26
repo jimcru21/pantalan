@@ -193,7 +193,7 @@ func NewHandler(deps Deps) http.Handler {
 	api.HandleFunc("POST /api/v1/apps/{id}/volume-restore/preview", h.prepareVolumeRestore)
 	api.HandleFunc("POST /api/v1/apps/{id}/volume-restore/preview/cancel", h.cancelVolumeRestore)
 	api.HandleFunc("POST /api/v1/apps/{id}/volume-restore", h.applyVolumeRestore)
-	for _, action := range []string{"rollback", "discard", "reconcile"} {
+	for _, action := range []string{"rollback", "discard", "reconcile", "abandon"} {
 		api.HandleFunc("POST /api/v1/apps/{id}/volume-restore/{setID}/"+action, h.changeVolumeSet(action))
 	}
 	api.HandleFunc("GET /api/v1/apps/{id}/deployments", h.listDeployments)

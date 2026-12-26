@@ -388,8 +388,11 @@ after its agent reconnects.
 
 The drill also checks a forced stop, a failed upload and retry without
 another App restart, capacity and occupied-target refusals, corrupted and
-wrong-key input, controller interruption and reconciliation, and
-same-Node accidental loss, rollback and re-selection after newer writes.
+wrong-key input, and same-Node accidental loss, rollback and re-selection
+after newer writes. It kills the controller during staging, forces the
+second real Volume exchange to fail after the first succeeds, and restarts
+before reconciliation and after a completed switch. It does not kill the
+process during the exchange itself.
 This is not a provider failover drill: it does not exercise public DNS or
 Certificate issuance, live migration, VM reboot, or Database restore.
 Save the exact tested commit, commands, environment and pass/skip outcomes

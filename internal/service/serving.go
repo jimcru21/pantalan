@@ -399,6 +399,12 @@ func (s *Serving) isolateVolumes(ctx context.Context, appID, node string) error 
 		return errNodeMovePending
 	}
 	s.set(appID, liveRoute{})
+	if !domain.IsFirstNode(node) {
+		if err := s.deps.AppNodes.withdrawRemoteAppDomains(ctx, node, appID); err != nil {
+			return fmt.Errorf("the App Node did not acknowledge public traffic isolation: %w", err)
+		}
+		return nil
+	}
 	s.handOver(ctx, node)
 	if s.pendingRoutes[node] {
 		return fmt.Errorf("the App Node did not acknowledge public traffic isolation")

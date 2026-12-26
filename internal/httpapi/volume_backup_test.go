@@ -20,12 +20,15 @@ func TestVolumeBackupHTTPKeepsStagingAfterShutdownAndAllowsExplicitDiscard(t *te
 	s := newSeam(t)
 	node := &httpVolumeCapture{directory: t.TempDir(), capturedAt: time.Unix(42, 0).UTC()}
 	s.edges.VolumeCapture = node
-	s.edges.SealVolumeBackup = volumebackup.SealCapture
+	s.edges.SealVolumeBackup = func(_ context.Context, out io.Writer, src io.Reader, _ service.VolumeCaptureStatus, _ *service.InstallationBackupKeyService) (string, error) {
+		_, err := io.Copy(out, src)
+		return "fixture-fingerprint", err
+	}
 	started := make(chan struct{})
-	s.edges.BackupUpload = func(ctx context.Context, _ domain.BackupDestinationConfig, _ string, _ *os.File) error {
+	s.edges.VolumeBackupUpload = func(ctx context.Context, _ domain.BackupDestinationConfig, _ string, _ *os.File) (string, error) {
 		close(started)
 		<-ctx.Done()
-		return errors.New("provider echoed fixture-secret-key")
+		return "", errors.New("provider echoed fixture-secret-key")
 	}
 	s.restart()
 	app := s.createApp("volume-backup")

@@ -33,7 +33,8 @@ type VolumeRestoreConfirmation struct {
 }
 
 type VolumeSetConfirmation struct {
-	Confirm bool `json:"confirm"`
+	Confirm      bool   `json:"confirm"`
+	FencedNodeID string `json:"fenced_node_id,omitempty"`
 }
 
 type VolumeRestoreStatus struct {
@@ -92,7 +93,11 @@ func (h *handler) prepareVolumeRestore(w http.ResponseWriter, r *http.Request) {
 			h.writeError(w, domain.ConflictingField("backup_id", "Choose a protected Volume Backup from history."))
 			return
 		}
-		req.Object = b.Object
+		if b.Fingerprint == "" {
+			h.writeError(w, domain.ConflictingField("backup_id", "This history entry has no verified artifact fingerprint. Use exact S3 coordinates and the original Recovery Kit."))
+			return
+		}
+		req.Object, req.ExpectedFingerprint = b.Object, b.Fingerprint
 	}
 	p, err := h.deps.VolumeRestore.Prepare(ctx, appID, req)
 	if err != nil {
@@ -206,6 +211,8 @@ func (h *handler) changeVolumeSet(action string) http.HandlerFunc {
 			err = h.deps.Deployer.DiscardRetainedVolumes(ctx, app, set, input.Confirm)
 		case "reconcile":
 			_, err = h.deps.Deployer.ReconcileVolumeRestore(ctx, app, set)
+		case "abandon":
+			err = h.deps.Deployer.AbandonVolumeRestore(ctx, app, set, input.FencedNodeID)
 		}
 		if err != nil {
 			h.writeError(w, err)

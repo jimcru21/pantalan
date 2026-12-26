@@ -13,7 +13,6 @@ import (
 
 	"filippo.io/age"
 	"github.com/pantalan/pantalan/internal/domain"
-	"github.com/pantalan/pantalan/internal/service"
 	"github.com/pantalan/pantalan/internal/volumebackup"
 )
 
@@ -113,8 +112,8 @@ func identity(t *testing.T) (domain.InstallationBackupKeys, domain.InstallationB
 	must(t, err)
 	keys := domain.InstallationBackupKeys{
 		InstallationID: "installation", Recipient: key.Recipient().String(),
-		RecipientFingerprint: service.InstallationBackupFingerprint([]byte(key.Recipient().String())),
-		SigningFingerprint:   service.InstallationBackupFingerprint(pub),
+		RecipientFingerprint: domain.InstallationBackupFingerprint([]byte(key.Recipient().String())),
+		SigningFingerprint:   domain.InstallationBackupFingerprint(pub),
 	}
 	return keys, domain.InstallationBackupTrust{
 			InstallationID: keys.InstallationID, SigningFingerprint: keys.SigningFingerprint, RecoveryKey: key.String(),

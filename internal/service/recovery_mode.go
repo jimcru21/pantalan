@@ -3,6 +3,7 @@ package service
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"net/netip"
 	"slices"
@@ -170,6 +171,11 @@ func (r *RecoveryMode) resolveApp(ctx context.Context, state *domain.RecoverySta
 	if _, err := r.store.GetApp(ctx, d.ID); err != nil {
 		return err
 	}
+	if set, err := r.store.GetVolumeSet(ctx, d.ID); err != nil && !errors.Is(err, domain.ErrNotFound) {
+		return err
+	} else if set.Pending() {
+		return ErrVolumeSetReconcile
+	}
 	i, err := InspectRecovery(ctx, r.store, r.nodes)
 	if err != nil {
 		return err
@@ -179,6 +185,8 @@ func (r *RecoveryMode) resolveApp(ctx context.Context, state *domain.RecoverySta
 	switch {
 	case d.Action == RecoveryAdoptApp && usableApp(a) && d.Token == a.SavedContainerID:
 		grant = RecoveryAdoptedPrefix + a.SavedContainerID
+	case d.Action == RecoveryRestoreAppData && a.RestoredStopped && state.Activated:
+		grant = d.Action
 	case a.Status != RecoveryMissing || a.SavedNodeID != "" && a.SavedNodeID != a.NodeID:
 		return recoveryBlocked("the App must be absent on its assigned Node, with no different workload observed")
 	case d.Action == RecoveryDeployStateless && len(a.ExpectedVolumeNames) == 0,
@@ -254,6 +262,9 @@ func (r *RecoveryMode) CheckDeployment(ctx context.Context, app domain.App) (rep
 		if !domain.IsFirstNode(a.NodeID) {
 			return "", recoveryBlocked("a surviving App on an added Node keeps serving until normal activation; its whole route table cannot be safely replaced by a Deployment")
 		}
+		return a.SavedContainerID, nil
+	}
+	if a.RestoredStopped && grant == RecoveryRestoreAppData {
 		return a.SavedContainerID, nil
 	}
 	if a.Status == RecoveryMissing && (a.SavedNodeID == "" || a.SavedNodeID == a.NodeID) &&
@@ -366,7 +377,7 @@ func (r *RecoveryMode) verifiedRoutes(ctx context.Context, state domain.Recovery
 		if err != nil {
 			return nil, err
 		}
-		if app.RunState == domain.AppStopped {
+		if app.RunState == domain.AppStopped || app.VolumeStartRequired {
 			continue
 		}
 		dep, err := r.store.LiveDeployment(ctx, a.AppID)

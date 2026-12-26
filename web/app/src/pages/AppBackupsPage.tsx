@@ -9,7 +9,6 @@ import {
   VolumeBackupScheduled,
   VolumeBackupUnprotected,
 } from "@/api/generated/domain";
-import { VolumeSetRetained } from "@/api/generated/service";
 import { useInstallationBackupKeys } from "@/api/installation-backup-keys";
 import { useRecovery } from "@/api/recovery";
 import {
@@ -74,16 +73,9 @@ function AppBackups({ app, offline }: AppTab) {
     stagedBackup ||
     change.isPending;
   const assignedNode = app.node_id || FirstNodeID;
-  const retained = restoreSet?.phase === VolumeSetRetained;
-  const requiresReplacement =
-    (!!restoreSet?.id && retained) || !!restoreSet?.fenced_source_node_ids?.includes(assignedNode);
+  const requiresReplacement = !!restoreSet?.fenced_source_node_ids?.includes(assignedNode);
   const restoreDisabled =
-    disabled ||
-    !hasVolumes ||
-    !restore.data ||
-    restore.isError ||
-    (!!restoreSet?.id && (!retained || restoreSet.node_id !== assignedNode)) ||
-    busyBackup;
+    disabled || !hasVolumes || !restore.data || restore.isError || !!restoreSet?.id || busyBackup;
   const recoveryState = recovery.data?.checklist?.state;
   const canApply = !inRecovery || (!!recoveryState?.activated && !recoveryState.complete);
   const restoreButton = {

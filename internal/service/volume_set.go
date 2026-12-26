@@ -120,8 +120,7 @@ func (d *Deployer) RestoreVolumes(ctx context.Context, p *PreparedVolumeRestore,
 		return s, err
 	}
 	defer release()
-	if previous, err := d.volumeSet(ctx, preview.Target.AppID); err != nil ||
-		previous.ID != "" && (preview.SourceNodeID == "" || previous.NodeID != preview.SourceNodeID) {
+	if previous, err := d.volumeSet(ctx, preview.Target.AppID); err != nil || previous.ID != "" {
 		if err != nil {
 			return previous, err
 		}
@@ -151,7 +150,7 @@ func (d *Deployer) RestoreVolumes(ctx context.Context, p *PreparedVolumeRestore,
 				return err
 			}
 		} else {
-			if err := d.deps.VolumeSets.SaveVolumeSet(ctx, s); err != nil {
+			if err := d.saveVolumeSet(ctx, s); err != nil {
 				return err
 			}
 			if err := d.stopForVolumeSet(ctx, s, req); err != nil {
@@ -207,7 +206,7 @@ func (d *Deployer) RollbackVolumes(ctx context.Context, appID, setID string, con
 	}
 	s.Phase = VolumeSetSwitching
 	s.Sequence++
-	if err = d.deps.VolumeSets.SaveVolumeSet(ctx, s); err != nil {
+	if err = d.saveVolumeSet(ctx, s); err != nil {
 		return s, err
 	}
 	if err = d.stopForVolumeSet(ctx, s, req); err != nil {
@@ -219,7 +218,7 @@ func (d *Deployer) RollbackVolumes(ctx context.Context, appID, setID string, con
 func (d *Deployer) switchVolumeSet(ctx context.Context, s VolumeSetStatus, req VolumeSetRequest) (VolumeSetStatus, error) {
 	s.Phase = VolumeSetSwitching
 	s.Sequence++
-	if err := d.deps.VolumeSets.SaveVolumeSet(ctx, s); err != nil {
+	if err := d.saveVolumeSet(ctx, s); err != nil {
 		return s, errors.Join(err, ErrVolumeSetReconcile)
 	}
 	return d.applyVolumeSetSwitch(ctx, s, req)
@@ -286,18 +285,11 @@ func (d *Deployer) discardVolumeSet(ctx context.Context, s VolumeSetStatus) erro
 
 // ReconcileVolumeRestore is an explicit resolution, not a retry of the restore.
 // It adopts a completed switch or undoes a partial one; staging is discarded.
-func (d *Deployer) ReconcileVolumeRestore(ctx context.Context, appID, setID string) (s VolumeSetStatus, err error) {
-	d.starting.Lock()
-	s, err = d.matchesVolumeSet(ctx, appID, setID, true)
-	if err == nil && d.volumeOperations[appID] != nil {
-		err = ErrAppVolumeOperation
-	}
+func (d *Deployer) ReconcileVolumeRestore(ctx context.Context, appID, setID string) (VolumeSetStatus, error) {
+	s, release, err := d.beginVolumeSetResolution(ctx, appID, setID)
 	if err != nil {
-		d.starting.Unlock()
 		return s, err
 	}
-	release := d.ownAppVolumeOperation(appID)
-	d.starting.Unlock()
 	defer release()
 	turn, req, err := d.volumeSetTarget(ctx, s, VolumeSetReconcile)
 	if err != nil {
@@ -334,6 +326,56 @@ func (d *Deployer) ReconcileVolumeRestore(ctx context.Context, appID, setID stri
 		return s, err
 	}
 	return VolumeSetStatus{}, nil
+}
+
+// AbandonVolumeRestore forgets an interrupted operation only on a lost,
+// explicitly fenced added Node. No remote data is deleted or adopted.
+func (d *Deployer) AbandonVolumeRestore(ctx context.Context, appID, setID, fencedNode string) error {
+	s, release, err := d.beginVolumeSetResolution(ctx, appID, setID)
+	if err != nil {
+		return err
+	}
+	defer release()
+	if domain.IsFirstNode(s.NodeID) || fencedNode != s.NodeID {
+		return domain.InvalidField("fenced_node_id", "Confirm the interrupted operation's added App Node is permanently lost and cannot serve or write.")
+	}
+	if r := d.deps.Recovery; r != nil {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		if err := r.CheckVolumeRestore(ctx); err != nil {
+			return err
+		}
+	}
+	serving := d.deps.Serving
+	serving.changing.Lock()
+	defer serving.changing.Unlock()
+	// Serialize the fence with a reconnect, which must see it before publishing.
+	nodes := d.deps.Nodes
+	nodes.mu.Lock()
+	if nodes.links[s.NodeID] != nil {
+		nodes.mu.Unlock()
+		return domain.ConflictingField("fenced_node_id", "This App Node is connected. Reconcile the interrupted operation on it instead.")
+	}
+	err = d.deps.VolumeSets.AbandonVolumeSet(ctx, s)
+	nodes.mu.Unlock()
+	if err == nil {
+		serving.set(s.AppID, liveRoute{})
+		serving.readApps(ctx)
+	}
+	return err
+}
+
+func (d *Deployer) beginVolumeSetResolution(ctx context.Context, appID, setID string) (VolumeSetStatus, func(), error) {
+	d.starting.Lock()
+	defer d.starting.Unlock()
+	s, err := d.matchesVolumeSet(ctx, appID, setID, true)
+	if err != nil {
+		return s, nil, err
+	}
+	if d.volumeOperations[appID] != nil {
+		return s, nil, ErrAppVolumeOperation
+	}
+	return s, d.ownAppVolumeOperation(appID), nil
 }
 
 func (d *Deployer) matchesVolumeSet(ctx context.Context, appID, setID string, pending bool) (VolumeSetStatus, error) {
@@ -396,7 +438,7 @@ func (d *Deployer) volumeSetTarget(ctx context.Context, s VolumeSetStatus, actio
 }
 
 func (d *Deployer) saveVolumeSet(ctx context.Context, s VolumeSetStatus) error {
-	if d.deps.Recovery != nil && s.SourceNodeID != "" && s.Phase == VolumeSetStaging {
+	if d.deps.Recovery != nil {
 		d.deps.Recovery.mu.Lock()
 		defer d.deps.Recovery.mu.Unlock()
 	}
@@ -467,7 +509,7 @@ func (d *Deployer) stopForVolumeSet(ctx context.Context, s VolumeSetStatus, req 
 			return err
 		}
 	}
-	if err := d.deps.Serving.isolateVolumes(ctx, s.AppID, s.NodeID); err != nil {
+	if err := d.isolateVolumeSetRoutes(ctx, s); err != nil {
 		return err
 	}
 	if req.ContainerID != "" && d.deps.ExpectVolumeCaptureStop != nil {
@@ -478,4 +520,12 @@ func (d *Deployer) stopForVolumeSet(ctx context.Context, s VolumeSetStatus, req 
 		return err
 	}
 	return d.deps.Apps.SetAppRunState(ctx, s.AppID, domain.AppStopped, req.DeploymentID)
+}
+
+func (d *Deployer) isolateVolumeSetRoutes(ctx context.Context, s VolumeSetStatus) error {
+	if r := d.deps.Recovery; r != nil {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+	}
+	return d.deps.Serving.isolateVolumes(ctx, s.AppID, s.NodeID)
 }

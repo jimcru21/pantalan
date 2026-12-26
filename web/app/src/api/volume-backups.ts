@@ -148,10 +148,18 @@ export function refreshVolumeRestore(client: QueryClient, appId: string, inRecov
 export function useChangeVolumeSet(appId: string, inRecovery: boolean) {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, action }: { id: string; action: "rollback" | "discard" | "reconcile" }) =>
+    mutationFn: ({
+      id,
+      action,
+      fencedNodeID,
+    }: {
+      id: string;
+      action: "rollback" | "discard" | "reconcile" | "abandon";
+      fencedNodeID?: string;
+    }) =>
       request<void>(`${appPaths.volumeRestore(appId)}/${encodeURIComponent(id)}/${action}`, {
         method: "POST",
-        json: { confirm: true } satisfies VolumeSetConfirmation,
+        json: { confirm: true, fenced_node_id: fencedNodeID } satisfies VolumeSetConfirmation,
       }),
     onSettled: () => refreshVolumeRestore(client, appId, inRecovery),
   });

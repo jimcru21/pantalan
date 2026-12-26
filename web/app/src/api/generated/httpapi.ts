@@ -1555,6 +1555,7 @@ export interface VolumeRestoreConfirmation {
 }
 export interface VolumeSetConfirmation {
   confirm: boolean;
+  fenced_node_id?: string;
 }
 export interface VolumeRestoreStatus {
   set: service.VolumeSetStatus;
