@@ -225,14 +225,6 @@ func seal(ctx context.Context, out io.WriteSeeker, meta domain.InstallationBacku
 	return err
 }
 
-// Trust must come from an independent Recovery Kit, not the artifact.
-// RecoveryKey is the age X25519 private key; it is never included in a report.
-type Trust struct {
-	InstallationID     string
-	SigningFingerprint string
-	RecoveryKey        string
-}
-
 type Verified struct {
 	domain.InstallationBackupArtifact
 	ExpiredCertificates []string `json:"expired_certificates,omitempty"`
@@ -252,7 +244,7 @@ func (v Verified) File(name string) ([]byte, bool) {
 
 // Verify authenticates the independent identity and the complete payload,
 // then checks its contents and migration compatibility without mutating disk.
-func (s State) Verify(ctx context.Context, in io.Reader, trust Trust, release string, now time.Time) (Verified, error) {
+func (s State) Verify(ctx context.Context, in io.Reader, trust domain.InstallationBackupTrust, release string, now time.Time) (Verified, error) {
 	meta, digest, public, err := readHeader(in, trust, release)
 	if err != nil {
 		return Verified{}, err
@@ -284,7 +276,7 @@ func (s State) Verify(ctx context.Context, in io.Reader, trust Trust, release st
 	return Verified{InstallationBackupArtifact: meta, ExpiredCertificates: expired, files: files}, nil
 }
 
-func readHeader(in io.Reader, trust Trust, release string) (domain.InstallationBackupArtifact, []byte, ed25519.PublicKey, error) {
+func readHeader(in io.Reader, trust domain.InstallationBackupTrust, release string) (domain.InstallationBackupArtifact, []byte, ed25519.PublicKey, error) {
 	var prefix [len(magic) + 4 + ed25519.PublicKeySize + ed25519.SignatureSize + sha256.Size]byte
 	if _, err := io.ReadFull(in, prefix[:]); err != nil || string(prefix[:len(magic)]) != magic {
 		return domain.InstallationBackupArtifact{}, nil, nil, errors.New("not an Installation Backup or its header is truncated")
