@@ -397,7 +397,7 @@ func TestTemplateSetupReplaysMixedResourcesAfterDomainCheckpointInterrupt(t *tes
 			if err != nil {
 				t.Fatal(err)
 			}
-			exec := s.setupCheckpointSQL()
+			exec := s.execStoreSQL()
 			exec(`CREATE TRIGGER interrupt_web_domain BEFORE UPDATE ON template_setups
 				WHEN NEW.step = 3 AND NEW.step > OLD.step
 				BEGIN SELECT RAISE(ABORT, 'interrupted web Domain checkpoint'); END`)

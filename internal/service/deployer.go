@@ -784,7 +784,7 @@ func (d *Deployer) reconnectLive(ctx context.Context, rt Runtime, live domain.De
 	// Docker may rebind the published port after its last network is detached.
 	networkCtx := context.WithoutCancel(ctx)
 	if err := d.moveContainer(networkCtx, rt, live.ContainerID, from, to, oldAlias, newAlias); err != nil {
-		d.refreshLiveRoute(networkCtx, rt, live)
+		d.deps.Serving.refreshLiveRoute(networkCtx, live.AppID)
 		return domain.ConflictingField("project_id", err.Error())
 	}
 	if err := save(); err != nil {
@@ -792,13 +792,13 @@ func (d *Deployer) reconnectLive(ctx context.Context, rt Runtime, live domain.De
 		if back == nil {
 			back = rt.Connect(networkCtx, from, live.ContainerID, oldAlias)
 		}
-		d.refreshLiveRoute(networkCtx, rt, live)
+		d.deps.Serving.refreshLiveRoute(networkCtx, live.AppID)
 		if back != nil {
 			return errors.Join(err, fmt.Errorf("put the container back on %s: %w", from, back))
 		}
 		return err
 	}
-	d.refreshLiveRoute(networkCtx, rt, live)
+	d.deps.Serving.refreshLiveRoute(networkCtx, live.AppID)
 	return nil
 }
 
@@ -993,11 +993,18 @@ func (d *Deployer) finish(ctx context.Context, dep *domain.Deployment, runErr er
 		dep.Status = domain.DeploymentFailed
 		dep.Error = runErr.Error()
 	}
-	if err := d.deps.Deployments.SaveDeployment(context.WithoutCancel(ctx), *dep); err != nil {
+	ctx = context.WithoutCancel(ctx)
+	var err error
+	if dep.Status == domain.DeploymentLive {
+		err = d.deps.Serving.saveLiveDeployment(ctx, *dep)
+	} else {
+		err = d.deps.Deployments.SaveDeployment(ctx, *dep)
+	}
+	if err != nil {
 		return errors.Join(runErr, fmt.Errorf("save deployment: %w", err))
 	}
 	if runErr != nil {
-		d.notifyFailed(context.WithoutCancel(ctx), *dep)
+		d.notifyFailed(ctx, *dep)
 	}
 	return runErr
 }

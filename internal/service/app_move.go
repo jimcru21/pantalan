@@ -109,7 +109,12 @@ func (d *Deployer) cutOverMove(ctx context.Context, rt Runtime, app domain.App, 
 			return fmt.Errorf("commit the App Node move: %w", err)
 		}
 		*dep = live
-		serving.retiring[app.ID] = &moveRetirement{previous: previous, hosts: hosts}
+		retirement := &moveRetirement{previous: previous, hosts: hosts}
+		if source, ok := serving.route(app.ID); ok && source.deploymentID == previous.ID {
+			retirement.previous.Upstream = source.upstream
+			retirement.update = source.update
+		}
+		serving.retiring[app.ID] = retirement
 		serving.set(app.ID, liveAt(live))
 		return nil
 	})
@@ -174,6 +179,7 @@ func (s *Serving) publishMove(ctx context.Context, appID, node string, publish f
 
 type moveRetirement struct {
 	previous domain.Deployment
+	update   upstreamUpdate
 	hosts    []string // still need the old proxy
 	ready    bool     // the destination has its canonical Internal name
 }
@@ -264,8 +270,8 @@ func (d *Deployer) moveAliases(ctx context.Context, app domain.App, dep domain.D
 			if err := d.deps.Deployments.SaveDeployment(ctx, dep); err != nil {
 				return err
 			}
-			d.deps.Serving.set(app.ID, liveAt(dep))
 		}
+		d.deps.Serving.set(app.ID, liveAt(dep))
 	}
 	if len(r.hosts) > 0 && app.RunState != domain.AppStopped {
 		old := &r.previous
@@ -280,7 +286,11 @@ func (d *Deployer) moveAliases(ctx context.Context, app domain.App, dep domain.D
 		if err != nil {
 			return err
 		}
-		old.Upstream = upstream
+		r.update.version = d.deps.Serving.nextRouteVersion()
+		if old.Upstream != upstream {
+			old.Upstream = upstream
+			r.update.dirty = true
+		}
 	}
 	return nil
 }

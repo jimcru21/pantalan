@@ -363,9 +363,10 @@ type fakeRuntime struct {
 	streamCode                 int
 	streamStdout, streamStderr string
 	// onStop, when set, runs after each Stop, outside the lock.
-	onStop      func()
-	beforeStart func(context.Context) error
-	afterCreate func(context.Context) error
+	onStop         func()
+	beforeStart    func(context.Context) error
+	afterCreate    func(context.Context) error
+	upstreamLookup func(string, int) error
 	// onDie, when set, hears of each running container Stop, Remove or
 	// RemoveLabelled ends, with its attributes and exit code, as Docker's
 	// event stream reports its die; outside the lock.
@@ -1259,14 +1260,20 @@ func (r *fakeRuntime) Remove(_ context.Context, idOrName string) error {
 	return nil
 }
 
-func (r *fakeRuntime) Upstream(_ context.Context, idOrName string, _ int) (string, error) {
+func (r *fakeRuntime) Upstream(_ context.Context, idOrName string, port int) (string, error) {
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	id, ok := r.find(idOrName)
+	upstream, lookup := r.containers[id].upstream, r.upstreamLookup
+	r.mu.Unlock()
 	if !ok {
 		return "", fmt.Errorf("no such container: %s", idOrName)
 	}
-	return r.containers[id].upstream, nil
+	if lookup != nil {
+		if err := lookup(id, port); err != nil {
+			return "", err
+		}
+	}
+	return upstream, nil
 }
 
 // fakeHealth finds every upstream healthy, and records each it checked.

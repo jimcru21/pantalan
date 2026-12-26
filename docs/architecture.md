@@ -937,9 +937,13 @@ Apps reconnect by the same name.
   `DashboardDomainService` sets on the same proxy, stays. Each added App
   Node's Node agent runs a proxy of its own on ports 80 and 443 and gets
   its Domains' Certificates itself. `linkNode` sends it the table, and it
-  gets it again each time it connects, since it keeps it in memory only;
-  one that isn't connected is skipped until then. Health checks run on
-  the Node, where the upstream is on its loopback.
+  gets it again each time it connects, since it keeps it in memory only.
+  Before republishing, Serving refreshes the published port of the
+  Deployment already backing each primary route, even if its predecessor
+  is still recorded as live. If Docker cannot report the port, the last
+  known address stays in use. A Node that isn't connected is skipped
+  until then. Health checks run on the Node, where the upstream is on its
+  loopback.
 - **Where a Domain is served.** `service.Serving` is the module that
   answers it, and updates what follows when it changes. Callers say
   what happened to an App: its Domains changed (`ChangeDomains`, from

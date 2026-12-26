@@ -40,7 +40,9 @@ type Serving struct {
 	// recovery, when the Domains change, when the App moves or is
 	// deleted. So a go-live never routes a Domain that was just removed.
 	changing sync.Mutex
-	mu       sync.Mutex
+	// routeVersion orders lookups and route replacements. Guarded by changing.
+	routeVersion uint64
+	mu           sync.Mutex
 	// live is, by App ID, its live Deployment's App Node and upstream.
 	// Guarded by mu.
 	live map[string]liveRoute
@@ -219,16 +221,101 @@ func (s *Serving) wentLive(ctx context.Context, app domain.App, dep domain.Deplo
 	return hostnames, app, moved
 }
 
-func (s *Serving) rebind(ctx context.Context, dep domain.Deployment, upstream string) {
+type routeRefresh struct {
+	liveRoute
+	source  *moveRetirement
+	version uint64
+}
+
+type upstreamUpdate struct {
+	version uint64 // newest successful lookup or route replacement
+	dirty   bool   // address served but not saved
+}
+
+func (s *Serving) nextRouteVersion() uint64 {
+	s.routeVersion++
+	return s.routeVersion
+}
+
+// refreshLiveRoute refreshes the Deployment actually answering for appID.
+func (s *Serving) refreshLiveRoute(ctx context.Context, appID string) {
+	s.changing.Lock()
+	live, ok := s.route(appID)
+	version := s.nextRouteVersion()
+	s.changing.Unlock()
+	if ok {
+		s.refreshUpstream(ctx, appID, routeRefresh{liveRoute: live, version: version}, true)
+	}
+}
+
+func (s *Serving) refreshUpstream(ctx context.Context, appID string, route routeRefresh, publish bool) {
+	_, docker, err := s.deps.AppNodes.Docker(ctx, route.node)
+	var upstream string
+	if err == nil {
+		upstream, err = docker.Runtime.Upstream(ctx, route.containerID, route.port)
+	}
+	if err != nil {
+		s.deps.Log.Warn("look up upstream, keeping the previous address", "deployment", route.deploymentID, "err", err)
+		return
+	}
+
+	s.changing.Lock()
+	defer s.changing.Unlock()
+	source := route.source
+	var current liveRoute
+	if source != nil {
+		if s.retiring[appID] != source || len(source.hosts) == 0 {
+			return
+		}
+		current = liveAt(source.previous)
+		current.update = source.update
+	} else {
+		var ok bool
+		if current, ok = s.route(appID); !ok {
+			return
+		}
+	}
+	if current.update.version >= route.version {
+		return // a route replacement or newer lookup won
+	}
+	changed := current.upstream != upstream
+	current.upstream = upstream
+	current.update.version = route.version // unchanged answers also supersede older lookups
+	if changed || current.update.dirty {
+		err := s.deps.Deployments.SetDeploymentUpstream(ctx, current.deploymentID, upstream)
+		current.update.dirty = err != nil
+		if err != nil {
+			s.deps.Log.Warn("save refreshed upstream", "deployment", current.deploymentID, "err", err)
+		}
+	}
+	if source != nil {
+		source.previous.Upstream, source.update = current.upstream, current.update
+	} else {
+		s.set(appID, current)
+	}
+	if publish && changed {
+		s.handOver(ctx, current.node)
+	}
+}
+
+// saveLiveDeployment records go-live without losing a refresh between
+// publication and the worker's final write.
+func (s *Serving) saveLiveDeployment(ctx context.Context, dep domain.Deployment) error {
 	s.changing.Lock()
 	defer s.changing.Unlock()
 	live, ok := s.route(dep.AppID)
-	if !ok || live.deploymentID != dep.ID || live.upstream == upstream {
-		return
+	isServing := ok && live.deploymentID == dep.ID
+	if isServing {
+		dep.Upstream = live.upstream
 	}
-	live.upstream = upstream
-	s.set(dep.AppID, live)
-	s.handOver(ctx, live.node)
+	if err := s.deps.Deployments.SaveDeployment(ctx, dep); err != nil {
+		return err
+	}
+	if isServing && live.update.dirty {
+		live.update.dirty = false
+		s.set(dep.AppID, live)
+	}
+	return nil
 }
 
 // switchTo has app's DNS records, then its Certificates, follow it to the
@@ -310,22 +397,14 @@ func (s *Serving) Restore(app domain.App, dep domain.Deployment) {
 	}
 }
 
-// Reached sends added App Node node, whose Node agent has connected, its
-// Domains, each App live there routed to the upstream refresh gives it
-// now ("" keeps the one before).
-func (s *Serving) Reached(ctx context.Context, node string, refresh func(appID string) (upstream string, err error)) {
+// Reached refreshes and republishes the Node's routes, even if the
+// addresses haven't changed: the Node agent may have lost its table.
+func (s *Serving) Reached(ctx context.Context, node string) {
+	for appID, route := range s.routesOn(node) {
+		s.refreshUpstream(ctx, appID, route, false)
+	}
 	s.changing.Lock()
 	defer s.changing.Unlock()
-	for _, appID := range s.liveOn(node) {
-		upstream, err := refresh(appID)
-		if err != nil {
-			s.deps.Log.Warn("look up upstream, keeping the stored one", "app", appID, "err", err)
-		} else if upstream != "" {
-			live, _ := s.route(appID)
-			live.upstream = upstream
-			s.set(appID, live)
-		}
-	}
 	s.readApps(ctx)
 	s.handOver(ctx, node)
 }
@@ -339,25 +418,37 @@ func (s *Serving) route(appID string) (liveRoute, bool) {
 }
 
 // set has the App with ID appID live at r; a zero r, nowhere.
+// The caller holds changing.
 func (s *Serving) set(appID string, r liveRoute) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if r == (liveRoute{}) {
 		delete(s.live, appID)
 	} else {
+		if r.update.version == 0 {
+			r.update.version = s.nextRouteVersion()
+		}
 		s.live[appID] = r
 	}
 }
 
-// liveOn is the IDs of the Apps live on App Node node.
-func (s *Serving) liveOn(node string) []string {
+// routesOn snapshots primary and retained routes so Docker lookups don't hold locks.
+func (s *Serving) routesOn(node string) map[string]routeRefresh {
+	s.changing.Lock()
+	defer s.changing.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var ids []string
+	version := s.nextRouteVersion()
+	routes := make(map[string]routeRefresh)
 	for id, live := range s.live {
 		if live.node == node {
-			ids = append(ids, id)
+			routes[id] = routeRefresh{liveRoute: live, version: version}
 		}
 	}
-	return ids
+	for id, r := range s.retiring {
+		if previous := liveAt(r.previous); previous.node == node && len(r.hosts) != 0 {
+			routes[id] = routeRefresh{liveRoute: previous, source: r, version: version}
+		}
+	}
+	return routes
 }
