@@ -425,6 +425,24 @@ export interface HTTPAccessLog {
 }
 
 //////////
+// source: installation_backup_keys.go
+
+export interface GenerateRecoveryKitRequest {
+  previous_revision: string;
+}
+export interface ConfirmRecoveryKitRequest {
+  revision: string;
+}
+/**
+ * GeneratedRecoveryKit is sent only in the response that creates the recipient.
+ */
+export interface GeneratedRecoveryKit {
+  keys: domain.InstallationBackupKeys;
+  instructions: string;
+  recovery_key: string;
+}
+
+//////////
 // source: node_types.go
 
 /**

@@ -108,15 +108,16 @@ func run(ctx context.Context, args, env []string, stdio Stdio, world World) int 
 
 // commands are the subcommands, by name.
 var commands = map[string]command{
-	"admin":          {run: adminCmd},         // opens the data dir itself, except for `create --check`
-	"agent":          {run: agentCmd},         // on an added Node, which has no data dir
-	"private-relay":  {run: privateRelayCmd},  // only inside a Project's relay container
-	"firewall":       {run: firewallCmd},      // stays root: it runs ufw (ADR 0021)
-	"ssh-protection": {run: sshProtectionCmd}, // stays root: manages Pantalan's Fail2Ban jail
-	"ssh-status":     {run: sshStatusCmd},     // stays root: reads and changes OpenSSH
-	"ssh-recover":    {run: sshRecoverCmd},
-	"serve":          {opensDataDir: true, run: serveCmd},
-	"tls":            {opensDataDir: true, run: tlsCmd},
+	"admin":                    {run: adminCmd},         // opens the data dir itself, except for `create --check`
+	"agent":                    {run: agentCmd},         // on an added Node, which has no data dir
+	"private-relay":            {run: privateRelayCmd},  // only inside a Project's relay container
+	"firewall":                 {run: firewallCmd},      // stays root: it runs ufw (ADR 0021)
+	"ssh-protection":           {run: sshProtectionCmd}, // stays root: manages Pantalan's Fail2Ban jail
+	"ssh-status":               {run: sshStatusCmd},     // stays root: reads and changes OpenSSH
+	"ssh-recover":              {run: sshRecoverCmd},
+	"serve":                    {opensDataDir: true, run: serveCmd},
+	"tls":                      {opensDataDir: true, run: tlsCmd},
+	"installation-backup-keys": {opensDataDir: true, run: installationBackupKeysCmd},
 	// Stays root: it runs the installer (ADR 0013).
 	"upgrade": {run: upgradeCmd},
 	"version": {run: versionCmd},
@@ -162,6 +163,7 @@ Commands:
   ssh-recover restore unconfirmed SSH sign-in settings (from systemd)
   serve     run the Pantalan service (what the systemd unit runs)
   tls       show or replace the Dashboard's TLS certificate
+  installation-backup-keys  manage the public recipient for Installation Backups
   upgrade   run the requested Upgrade (what pantalan-upgrade.service runs)
   version   print the version
 `

@@ -752,6 +752,34 @@ configuration, and `ssh_to_open` lists which SSH ports it would open.
 The Dashboard reads again after a change and when the tab regains focus,
 without polling. Neither switch direction makes a Notification.
 
+## Installation Backup keys
+
+In **Settings → System → Installation Backup keys**, generate a Recovery Kit
+and download it before leaving the page. Store it offline, separately from
+Pantalan and the backup destination. Confirm safekeeping only after you have
+the kit and the matching private Recovery Key. Keep separate access to the
+storage provider: the kit contains no Admin or storage credentials.
+
+If you already manage an age X25519 key, supply only its public recipient:
+
+```sh
+sudo pantalan installation-backup-keys set-recipient '<age1-public-recipient>'
+```
+
+Save the output offline with your existing private key, then run
+`sudo pantalan installation-backup-keys confirm <revision>` using the revision
+from that output. `sudo pantalan installation-backup-keys status` shows the
+current revision and fingerprints. To replace an external recipient, pass the
+current revision after the new public recipient.
+
+Replacement changes only future recipients and requires confirming safekeeping
+again. Take a fresh Installation Backup when capture becomes available; keep
+old keys for older copies. If you lose both the installation and the key
+needed for a copy, Pantalan cannot recover it. The signing identity is
+independent of both the recipient and Dashboard TLS.
+
+This setup does not create, schedule, or restore Installation Backups.
+
 ## Database Backup destination
 
 By default, Pantalan keeps Database Backups on the Node where it is

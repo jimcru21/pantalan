@@ -66,6 +66,15 @@ const liveSession: Api = {
   "GET /api/v1/cloudflare-connection": () =>
     json<CloudflareConnection>({ connection: null, domains: [] }),
   "GET /api/v1/backup-destination": () => json<BackupDestinationSettings>({ destination: null }),
+  "GET /api/v1/installation-backup-keys": () =>
+    json({
+      installation_id: "",
+      recipient: "",
+      recipient_fingerprint: "",
+      signing_fingerprint: "",
+      revision: "",
+      confirmed: false,
+    }),
 };
 
 // No retries, so an error shows at once instead of after the backoff.
