@@ -22,18 +22,19 @@ import (
 )
 
 type DeployerDeps struct {
-	Apps               AppRepository
-	Deployments        DeploymentRepository
-	RecordLocalImage   func(context.Context, domain.Deployment) error
-	Recovery           *RecoveryMode
-	VolumeCaptures     VolumeCaptureStore
-	VolumeSets         VolumeSetStore
-	VolumeBackupKeys   *InstallationBackupKeyService
-	VolumeBackups      VolumeBackupStore
-	BackupDestinations BackupDestinations
-	BackupUpload       BackupUploader
-	SealVolumeBackup   SealVolumeBackup
-	VolumeBackupWorker func(func(context.Context)) bool
+	Apps                  AppRepository
+	Deployments           DeploymentRepository
+	RecordLocalImage      func(context.Context, domain.Deployment) error
+	Recovery              *RecoveryMode
+	VolumeCaptures        VolumeCaptureStore
+	VolumeSets            VolumeSetStore
+	VolumeBackupKeys      *InstallationBackupKeyService
+	VolumeBackups         VolumeBackupStore
+	VolumeBackupSchedules VolumeBackupScheduleStore
+	BackupDestinations    BackupDestinations
+	BackupUpload          BackupUploader
+	SealVolumeBackup      SealVolumeBackup
+	VolumeBackupWorker    func(func(context.Context)) bool
 	// ExpectVolumeCaptureStop suppresses a Crash for the accepted stop.
 	ExpectVolumeCaptureStop func(container string) func()
 	Source                  SourceFetcher
@@ -65,6 +66,7 @@ type DeployerDeps struct {
 	Notifications *NotificationService
 	DataDir       string // holds builds/ (scratch checkouts) and logs/
 	Log           *slog.Logger
+	Now           func() time.Time
 	// After is the clock the settle period is timed on; nil is time.After.
 	After func(time.Duration) <-chan time.Time
 	// BuildLimit is how long a Deployment may build, fetching and
@@ -95,6 +97,9 @@ type Deployer struct {
 	// History mutations and worker admission, never held over capture or upload.
 	volumeBackupMu     sync.Mutex
 	volumeBackupActive map[string]bool
+	volumeScheduleMu   sync.Mutex
+	volumeCaptureMu    sync.Mutex
+	volumeCaptureNodes map[string]bool
 	// Initial Setup admissions gate a worker until its queued row exists.
 	initialAdmissions sync.Map
 	// volumes is held while an App's Volumes change, and while removed
@@ -125,7 +130,10 @@ func NewDeployer(deps DeployerDeps) *Deployer {
 	if deps.BuildLimit == 0 {
 		deps.BuildLimit = time.Hour
 	}
-	return &Deployer{deps: deps, now: time.Now, appLocks: map[string]*sync.Mutex{}, volumeOperations: map[string]chan struct{}{}, volumeBackupActive: map[string]bool{}, interrupted: map[string][]string{}, cancels: map[string]cancelRun{}}
+	if deps.Now == nil {
+		deps.Now = time.Now
+	}
+	return &Deployer{deps: deps, now: time.Now, appLocks: map[string]*sync.Mutex{}, volumeOperations: map[string]chan struct{}{}, volumeBackupActive: map[string]bool{}, volumeCaptureNodes: map[string]bool{}, interrupted: map[string][]string{}, cancels: map[string]cancelRun{}}
 }
 
 // Start records a queued deployment of ref (the app's branch when empty) and

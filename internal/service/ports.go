@@ -53,6 +53,19 @@ type VolumeBackupStore interface {
 	DeleteVolumeBackup(ctx context.Context, app, id string) error
 }
 
+type VolumeBackupScheduleStore interface {
+	GetVolumeBackupSchedule(ctx context.Context, app string) (VolumeBackupScheduleRecord, error)
+	ListVolumeBackupSchedules(context.Context) ([]VolumeBackupScheduleRecord, error)
+	SaveVolumeBackupSchedule(context.Context, string, domain.VolumeBackupScheduleConfig, time.Time) error
+	MarkVolumeBackupStaleNotified(context.Context, VolumeBackupScheduleRecord) error
+	SetVolumeBackupScheduleHold(ctx context.Context, app string, awaitingService bool) error
+	ClaimVolumeBackupSlot(context.Context, VolumeBackupScheduleRecord, domain.VolumeBackupSlot) (bool, error)
+	LatestVolumeBackupSlot(ctx context.Context, app string) (VolumeBackupSlotRecord, error)
+	PendingVolumeBackupSlots(context.Context) ([]VolumeBackupSlotRecord, error)
+	FailInterruptedVolumeBackupSlot(context.Context, VolumeBackupSlotRecord) (bool, error)
+	MarkVolumeBackupSlotNotified(context.Context, VolumeBackupSlotRecord) error
+}
+
 type SealVolumeBackup func(context.Context, io.Writer, io.Reader, VolumeCaptureStatus, *InstallationBackupKeyService) (fingerprint string, err error)
 
 // VolumeRestoreStore supplies the current target definition and saved S3

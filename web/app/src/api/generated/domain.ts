@@ -1287,6 +1287,11 @@ export const NotificationBackupFailed: NotificationKind = "backup_failed";
  */
 export const NotificationInstallationBackupFailed: NotificationKind = "installation_backup_failed";
 /**
+ * Scheduled App Volume protection needs the Admin's attention.
+ */
+export const NotificationVolumeBackupFailed: NotificationKind = "volume_backup_failed";
+export const NotificationVolumeBackupStale: NotificationKind = "volume_backup_stale";
+/**
  * NotificationOutOfMemory is a Database or an App Docker killed for
  * running out of memory; its subject is the Database, or the App with
  * AppID set.
@@ -1727,6 +1732,8 @@ export const VolumeBackupRunning: VolumeBackupStatus = "running";
 export const VolumeBackupUnprotected: VolumeBackupStatus = "unprotected";
 export const VolumeBackupProtected: VolumeBackupStatus = "protected";
 export const VolumeBackupFailed: VolumeBackupStatus = "failed";
+export const VolumeBackupMissed: VolumeBackupStatus = "missed";
+export const VolumeBackupSkipped: VolumeBackupStatus = "skipped";
 export const VolumeBackupDiscarded: VolumeBackupStatus = "discarded";
 export type VolumeBackupPhase = string;
 export const VolumeBackupCapturing: VolumeBackupPhase = "capturing";
@@ -1765,4 +1772,38 @@ export interface VolumeBackup {
   error?: string;
   recovery_error?: string;
   cleanup_error?: string;
+}
+
+//////////
+// source: volume_backup_schedule.go
+
+export interface VolumeBackupScheduleConfig {
+  enabled: boolean;
+  time_utc: string;
+  capture_timeout_minutes: number /* int */;
+}
+export type VolumeBackupSlotStatus = string;
+export const VolumeBackupSlotRunning: VolumeBackupSlotStatus = "running";
+export const VolumeBackupSlotProtected: VolumeBackupSlotStatus = "protected";
+export const VolumeBackupSlotFailed: VolumeBackupSlotStatus = "failed";
+export const VolumeBackupSlotSkipped: VolumeBackupSlotStatus = "skipped";
+export const VolumeBackupSlotMissed: VolumeBackupSlotStatus = "missed";
+/**
+ * VolumeBackupSlot describes the last daily window, including windows that never stopped the App.
+ */
+export interface VolumeBackupSlot {
+  scheduled_at: string /* RFC 3339 */;
+  status: VolumeBackupSlotStatus;
+  reason?: string;
+  backup_id?: string;
+}
+/**
+ * VolumeBackupSchedule reports daily downtime consent and protection health independently of backup history.
+ */
+export interface VolumeBackupSchedule extends VolumeBackupScheduleConfig {
+  next_slot_at?: string /* RFC 3339 */;
+  last_slot?: VolumeBackupSlot;
+  blocked_reason?: string;
+  last_protected_at?: string /* RFC 3339 */;
+  stale: boolean;
 }

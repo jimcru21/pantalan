@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -50,6 +51,17 @@ func TestRestoreAndRollbackLeaveAppStopped(t *testing.T) {
 	defer prepared.Close()
 	events := &volumeSetScenario{h: h, app: app, dep: dep, active: "before"}
 	d := restoreDeployer(h, volumeSetNodeFunc(events.node))
+	cfg := domain.VolumeBackupScheduleConfig{Enabled: true, TimeUTC: "04:00"}
+	if _, err := d.SetVolumeBackupSchedule(ctx, app.ID, cfg, true); err != nil {
+		t.Fatal(err)
+	}
+	scheduleAwaitingStart := func(d *service.Deployer, want bool) {
+		t.Helper()
+		view, err := d.VolumeBackupSchedule(ctx, app.ID)
+		if err != nil || strings.Contains(view.BlockedReason, "return the restored App to service") != want {
+			t.Fatalf("schedule awaiting explicit start = %+v, %v; want %v", view, err, want)
+		}
+	}
 	if _, err := d.RestoreVolumes(ctx, prepared, "not-the-preview"); !errors.Is(err, domain.ErrConflict) {
 		t.Fatalf("unconfirmed restore: %v", err)
 	}
@@ -60,6 +72,8 @@ func TestRestoreAndRollbackLeaveAppStopped(t *testing.T) {
 	if events.active != "hello" || events.retained != "before" || status.Phase != service.VolumeSetRetained || !status.Restored {
 		t.Fatalf("restore = active %q retained %q, %+v", events.active, events.retained, status)
 	}
+	d = restoreDeployer(h, volumeSetNodeFunc(events.node))
+	scheduleAwaitingStart(d, true)
 	if err := d.DeleteApp(ctx, app.ID); !errors.Is(err, domain.ErrConflict) {
 		t.Fatalf("deleting App with retained set: %v", err)
 	}
@@ -69,6 +83,11 @@ func TestRestoreAndRollbackLeaveAppStopped(t *testing.T) {
 	if got := h.router.routes[app.Name+".example.test"]; got == "" {
 		t.Fatal("explicit startup did not restore public traffic")
 	}
+	scheduleAwaitingStart(d, false)
+	if err := d.StopApp(ctx, app.ID); err != nil {
+		t.Fatal(err)
+	}
+	scheduleAwaitingStart(d, false) // an ordinary stop does not re-arm the restore hold
 	events.active = "new writes"
 	if _, err := d.RollbackVolumes(ctx, app.ID, status.ID, false); !errors.Is(err, domain.ErrInvalid) {
 		t.Fatalf("rollback without destructive confirmation: %v", err)
@@ -90,9 +109,11 @@ func TestRestoreAndRollbackLeaveAppStopped(t *testing.T) {
 	if events.active != "before" || events.retained != "" {
 		t.Fatalf("discard affected the selected set: %q, %q", events.active, events.retained)
 	}
-	if err := restoreDeployer(h, volumeSetNodeFunc(events.node)).Recover(ctx); err != nil {
+	d = restoreDeployer(h, volumeSetNodeFunc(events.node))
+	if err := d.Recover(ctx); err != nil {
 		t.Fatal(err)
 	}
+	scheduleAwaitingStart(d, true) // discarding retained data does not authorize service
 	if got := h.router.routes[app.Name+".example.test"]; got != "" {
 		t.Fatalf("a restart after discard republished stopped App traffic: %q", got)
 	}
@@ -143,7 +164,7 @@ func TestVolumeRestoreAddedNodeDisconnectRequiresReconciliation(t *testing.T) {
 			boot := func() *service.Deployer {
 				serving := service.NewServing(service.ServingDeps{Apps: h.store, Deployments: h.store, AppNodes: appNodes, Log: log})
 				return service.NewDeployer(service.DeployerDeps{
-					Apps: h.store, Deployments: h.store, VolumeSets: h.store,
+					Apps: h.store, Deployments: h.store, VolumeSets: h.store, VolumeBackupSchedules: h.store,
 					AppNodes: appNodes, Nodes: nodes, Turns: turns, Serving: serving, Scheduler: h.scheduler, Log: log,
 				})
 			}
@@ -203,6 +224,11 @@ func TestVolumeRestoreAddedNodeDisconnectRequiresReconciliation(t *testing.T) {
 			}
 			if err := d.DeleteApp(ctx, app.ID); !errors.Is(err, service.ErrVolumeSetReconcile) {
 				t.Fatalf("interrupted restore admitted deletion: %v", err)
+			}
+			cfg := domain.VolumeBackupScheduleConfig{Enabled: true, TimeUTC: "04:00"}
+			view, err := d.SetVolumeBackupSchedule(ctx, app.ID, cfg, true)
+			if err != nil || !strings.Contains(view.BlockedReason, "unfinished Volume Restore") {
+				t.Fatalf("interrupted restore did not visibly suspend the schedule: %+v, %v", view, err)
 			}
 
 			reconnected := testAppNodeLink(t, &nodelink.Agent{Proxy: &fakeRouter{routes: map[string]string{}}, VolumeSets: func(_ context.Context, req service.VolumeSetRequest, _ io.Reader) (service.VolumeSetReply, error) {
@@ -412,7 +438,7 @@ func restoreDeployer(h *harness, adapter service.VolumeSetNode) *service.Deploye
 	nodes := service.NewNodeService(h.store, service.NodeAgentVersion{}, nil, turns)
 	appNodes := service.NewAppNodes(service.AppNodeDeps{Nodes: nodes, VolumeSets: adapter, Docker: service.NodeDocker{Runtime: h.runtime}, Router: h.router})
 	return service.NewDeployer(service.DeployerDeps{
-		Apps: h.store, Deployments: h.store, VolumeSets: h.store, AppNodes: appNodes,
+		Apps: h.store, Deployments: h.store, VolumeSets: h.store, AppNodes: appNodes, VolumeBackupSchedules: h.store,
 		Turns: turns, Nodes: nodes, Serving: h.serving, Runtime: h.runtime, Scheduler: h.scheduler, DataDir: h.dataDir, Log: slog.New(slog.DiscardHandler),
 	})
 }

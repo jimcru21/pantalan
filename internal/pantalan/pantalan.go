@@ -50,6 +50,7 @@ type Store interface {
 	service.RecoveryStore
 	service.VolumeCaptureStore
 	service.VolumeBackupStore
+	service.VolumeBackupScheduleStore
 	service.VolumeSetStore
 }
 
@@ -180,6 +181,7 @@ type Edges struct {
 	VolumeRestoreSpace        func(context.Context) (service.VolumeRestoreSpace, error)
 	InstallationBackupCapture service.InstallationBackupCapture
 	InstallationBackupTicks   <-chan time.Time
+	VolumeBackupTicks         <-chan time.Time
 	Files                     fs.FS // the built SPA
 
 	Hostname       string
@@ -404,14 +406,16 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	builders := nodes.Builders(e.Builders, e.BuildNodeBuilders, e.BuildNodeRegistry, r.BuildNodeRegistryRelay)
 	backupKeys := service.NewInstallationBackupKeyService(store, store)
 	deployer := service.NewDeployer(service.DeployerDeps{
-		Recovery:           recovery,
-		VolumeCaptures:     store,
-		VolumeSets:         store,
-		VolumeBackupKeys:   backupKeys,
-		VolumeBackups:      store,
-		BackupDestinations: store,
-		BackupUpload:       e.BackupUpload,
-		SealVolumeBackup:   e.SealVolumeBackup,
+		Recovery:              recovery,
+		VolumeCaptures:        store,
+		VolumeSets:            store,
+		VolumeBackupKeys:      backupKeys,
+		VolumeBackups:         store,
+		VolumeBackupSchedules: store,
+		Now:                   e.Now,
+		BackupDestinations:    store,
+		BackupUpload:          e.BackupUpload,
+		SealVolumeBackup:      e.SealVolumeBackup,
 		VolumeBackupWorker: func(run func(context.Context)) bool {
 			return ctx.Err() == nil && r.spawn(func() { run(ctx) })
 		},
@@ -612,6 +616,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		func() { upgrades.RunChecks(ctx, e.ReleaseTicks) },
 		func() { databases.RunSchedule(ctx, e.BackupTicks) },
 		func() { installationBackups.RunSchedule(ctx, e.InstallationBackupTicks) },
+		func() { deployer.RunVolumeBackupSchedules(ctx, e.VolumeBackupTicks) },
 		func() { adminTools.RunIdleStop(ctx, e.IdleTicks) },
 		func() { databases.WatchOutOfMemory(ctx) },
 		func() { deployer.WatchOutOfMemory(ctx) },

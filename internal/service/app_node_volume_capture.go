@@ -32,14 +32,17 @@ type VolumeCaptureRequest struct {
 	Recipient                            string
 	WasRunning, Resume                   bool
 	Timeout                              time.Duration
+	StartBefore                          time.Time `json:",omitzero"`
 }
 
 type VolumeCaptureReply struct {
-	Problem    string
-	PriorState VolumeCapturePriorState
-	Stopped    bool
-	Bytes      int64
-	CapturedAt time.Time
+	Problem     string
+	TimedOut    bool      `json:",omitempty"`
+	StartBefore time.Time `json:",omitzero"`
+	PriorState  VolumeCapturePriorState
+	Stopped     bool
+	Bytes       int64
+	CapturedAt  time.Time
 }
 
 func (n localNode) VolumeCapture(ctx context.Context, req VolumeCaptureRequest) (VolumeCaptureReply, error) {

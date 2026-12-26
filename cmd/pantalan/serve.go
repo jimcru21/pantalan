@@ -132,6 +132,8 @@ func serve(ctx context.Context, log *slog.Logger, cfg config.Config, store *sqli
 	defer backupTicks.Stop()
 	installationBackupTicks := time.NewTicker(time.Minute)
 	defer installationBackupTicks.Stop()
+	volumeBackupTicks := time.NewTicker(time.Minute)
+	defer volumeBackupTicks.Stop()
 	defer idleTicks.Stop()
 	defer nodeTicks.Stop()
 	// The Node refresh of added Nodes may wait for builds, so it has a
@@ -276,6 +278,7 @@ func serve(ctx context.Context, log *slog.Logger, cfg config.Config, store *sqli
 			Settings: func() (map[string]string, error) { return config.InstallationSettings(getenv), nil },
 		},
 		InstallationBackupTicks: installationBackupTicks.C,
+		VolumeBackupTicks:       volumeBackupTicks.C,
 		Files:                   web.Dist(),
 		Hostname:                hostname,
 		AdminToken:              cfg.AdminToken,

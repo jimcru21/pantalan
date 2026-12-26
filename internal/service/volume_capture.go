@@ -12,14 +12,19 @@ import (
 )
 
 var (
-	ErrAppVolumeOperation   = fmt.Errorf("%w: an App Volume operation is in progress", domain.ErrConflict)
-	ErrVolumeCaptureRestart = errors.New("could not restore the App's prior run state after Volume capture")
+	ErrAppVolumeOperation             = fmt.Errorf("%w: an App Volume operation is in progress", domain.ErrConflict)
+	ErrVolumeCaptureRestart           = errors.New("could not restore the App's prior run state after Volume capture")
+	errVolumeCaptureTimeout           = errors.New("The App Node timed out while stopping or capturing the App.")
+	errVolumeCapturePreflight         = fmt.Errorf("%w: the Volume capture prerequisites were not met", domain.ErrConflict)
+	errVolumeCaptureWindowUnsupported = fmt.Errorf("%w: the App Node does not support scheduled Volume capture windows", domain.ErrConflict)
 )
 
 type VolumeCaptureOptions struct {
 	AllowDowntime bool
 	// Timeout limits source capture, not preflight, restart or later transfer.
-	Timeout time.Duration
+	Timeout  time.Duration
+	node     string // a Volume Backup worker already holds this Node's capture turn
+	schedule *scheduledVolumeCapture
 }
 
 type VolumeCapturePhase string
@@ -48,7 +53,7 @@ type VolumeCaptureStatus struct {
 	ID, AppID, NodeID, DeploymentID, ContainerID, Revision string
 	Volumes                                                []VolumeCaptureMount
 	Keys                                                   domain.InstallationBackupKeys // public status for sealing on Pantalan
-	StartedAt, CapturedAt                                  time.Time
+	StartedAt, CapturedAt, StartBefore                     time.Time
 	Bytes                                                  int64
 	Phase                                                  VolumeCapturePhase
 	PriorState                                             VolumeCapturePriorState
@@ -148,7 +153,7 @@ func (d *Deployer) captureVolumes(ctx context.Context, appID, id string, opts Vo
 		return VolumeCaptureStatus{}, domain.InvalidField("timeout", "Capture timeout cannot be negative.")
 	}
 	if opts.Timeout == 0 {
-		opts.Timeout = 30 * time.Minute
+		opts.Timeout = volumeBackupCaptureDefault
 	}
 	if d.deps.VolumeCaptures == nil || d.deps.VolumeBackupKeys == nil {
 		return VolumeCaptureStatus{}, fmt.Errorf("%w: Volume capture is not configured", domain.ErrConflict)
@@ -164,8 +169,28 @@ func (d *Deployer) captureVolumes(ctx context.Context, appID, id string, opts Vo
 	if err != nil {
 		return status, err
 	}
-	if reply, err := d.volumeCaptureOnNode(ctx, status, VolumeCaptureCheck, false, 0); err != nil || reply.Problem != "" {
-		return status, errors.Join(err, captureProblem(reply.Problem))
+	preflight := ctx
+	var deadline time.Time
+	if s := opts.schedule; s != nil {
+		deadline = s.slot.ScheduledAt.Add(volumeBackupWindow)
+		status.StartBefore = deadline
+		left := deadline.Sub(d.deps.Now())
+		if left <= 0 {
+			return status, ErrVolumeBackupWindowMissed
+		}
+		var cancel context.CancelFunc
+		preflight, cancel = context.WithTimeout(ctx, left)
+		defer cancel()
+	}
+	reply, err := d.volumeCaptureOnNode(preflight, status, VolumeCaptureCheck, false, 0)
+	if err != nil || reply.Problem != "" {
+		if opts.schedule != nil && errors.Is(preflight.Err(), context.DeadlineExceeded) {
+			return status, ErrVolumeBackupWindowMissed
+		}
+		return status, errors.Join(errVolumeCapturePreflight, err, captureProblem(reply.Problem))
+	}
+	if !deadline.IsZero() && !reply.StartBefore.Equal(deadline) {
+		return status, errVolumeCaptureWindowUnsupported
 	}
 
 	release, err := d.BeginAppVolumeOperation(ctx, appID)
@@ -186,6 +211,16 @@ func (d *Deployer) captureVolumes(ctx context.Context, appID, id string, opts Vo
 	if err != nil {
 		return status, err
 	}
+	if opts.node == "" {
+		release, err := d.takeVolumeCaptureTurn(ctx, status.NodeID)
+		if err != nil {
+			return status, err
+		}
+		defer release()
+	} else if opts.node != status.NodeID {
+		return status, errNodeMovePending
+	}
+	status.StartBefore = deadline
 	node, err := d.deps.Nodes.Get(ctx, status.NodeID)
 	if err != nil {
 		return status, err
@@ -200,17 +235,34 @@ func (d *Deployer) captureVolumes(ctx context.Context, appID, id string, opts Vo
 	if err := store.SaveVolumeCapture(ctx, status); err != nil {
 		return status, err
 	}
-	prepared, opErr := d.volumeCaptureOnNode(ctx, status, VolumeCapturePrepare, false, 0)
+	prepared, opErr := d.volumeCaptureOnNode(preflight, status, VolumeCapturePrepare, false, 0)
 	opErr = errors.Join(opErr, captureProblem(prepared.Problem))
 	if opErr == nil {
 		status.Phase = VolumeCaptureCapturing
 		opErr = store.SaveVolumeCapture(ctx, status)
+		if opErr == nil && opts.schedule != nil {
+			opErr = d.checkVolumeBackupCaptureWindow(ctx, opts.schedule, status.StartBefore)
+		}
 		if opErr == nil {
 			if status.WasRunning && d.deps.ExpectVolumeCaptureStop != nil {
 				defer d.deps.ExpectVolumeCaptureStop(status.ContainerID)()
 			}
 			captured, err := d.volumeCaptureOnNode(ctx, status, VolumeCaptureRun, false, opts.Timeout)
-			opErr = errors.Join(err, captureProblem(captured.Problem))
+			opErr = err
+			switch {
+			case captured.Problem == volumeBackupWindowMissedMessage:
+				opErr = ErrVolumeBackupWindowMissed
+			case captured.TimedOut:
+				opErr = errVolumeCaptureTimeout
+			case captured.Problem != "":
+				opErr = errors.Join(err, errors.New(captured.Problem))
+			}
+		}
+	} else if opts.schedule != nil {
+		if errors.Is(preflight.Err(), context.DeadlineExceeded) {
+			opErr = ErrVolumeBackupWindowMissed
+		} else {
+			opErr = errors.Join(errVolumeCapturePreflight, opErr)
 		}
 	}
 	if opErr != nil {
@@ -252,7 +304,7 @@ func (d *Deployer) volumeCapturePlan(ctx context.Context, appID, id string) (Vol
 	}
 	status := VolumeCaptureStatus{
 		ID: id, AppID: appID, NodeID: cmp.Or(dep.NodeID, domain.FirstNodeID), DeploymentID: dep.ID,
-		ContainerID: dep.ContainerID, Revision: dep.Commit, WasRunning: app.RunState != domain.AppStopped, StartedAt: d.now().UTC(),
+		ContainerID: dep.ContainerID, Revision: dep.Commit, WasRunning: app.RunState != domain.AppStopped, StartedAt: d.deps.Now().UTC(),
 	}
 	for _, v := range app.Volumes {
 		if v.Removed {
@@ -277,7 +329,7 @@ func (d *Deployer) volumeCaptureOnNode(ctx context.Context, status VolumeCapture
 	}
 	return node.VolumeCapture(ctx, VolumeCaptureRequest{
 		Action: action, ID: status.ID, AppID: status.AppID, DeploymentID: status.DeploymentID,
-		ContainerID: status.ContainerID, Volumes: status.Volumes, Recipient: status.Keys.Recipient, WasRunning: status.WasRunning, Resume: resume, Timeout: limit,
+		ContainerID: status.ContainerID, Volumes: status.Volumes, Recipient: status.Keys.Recipient, WasRunning: status.WasRunning, Resume: resume, Timeout: limit, StartBefore: status.StartBefore,
 	})
 }
 

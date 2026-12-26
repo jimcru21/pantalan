@@ -177,6 +177,8 @@ func NewHandler(deps Deps) http.Handler {
 	api.HandleFunc("POST /api/v1/apps/{id}/volumes", h.addVolume)
 	api.HandleFunc("PATCH /api/v1/apps/{id}/volumes/{volumeID}", h.updateVolume)
 	api.HandleFunc("DELETE /api/v1/apps/{id}/volumes/{volumeID}", h.removeVolume)
+	api.HandleFunc("GET /api/v1/apps/{id}/volume-backup-schedule", h.getVolumeBackupSchedule)
+	api.HandleFunc("PUT /api/v1/apps/{id}/volume-backup-schedule", h.setVolumeBackupSchedule)
 	api.HandleFunc("GET /api/v1/apps/{id}/volume-backups", h.listVolumeBackups)
 	api.HandleFunc("POST /api/v1/apps/{id}/volume-backups", h.startVolumeBackup)
 	api.HandleFunc("GET /api/v1/apps/{id}/volume-backups/{backupID}", h.getVolumeBackup)

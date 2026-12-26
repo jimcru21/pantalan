@@ -14,6 +14,9 @@ const (
 	NotificationBackupFailed NotificationKind = "backup_failed"
 	// NotificationInstallationBackupFailed is a failed or missed scheduled Installation Backup.
 	NotificationInstallationBackupFailed NotificationKind = "installation_backup_failed"
+	// Scheduled App Volume protection needs the Admin's attention.
+	NotificationVolumeBackupFailed NotificationKind = "volume_backup_failed"
+	NotificationVolumeBackupStale  NotificationKind = "volume_backup_stale"
 	// NotificationOutOfMemory is a Database or an App Docker killed for
 	// running out of memory; its subject is the Database, or the App with
 	// AppID set.

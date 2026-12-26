@@ -491,6 +491,11 @@ func (d *Deployer) stopForVolumeSet(ctx context.Context, s VolumeSetStatus, req 
 	// Once isolated, leave the App stopped even when the requester goes away.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 	defer cancel()
+	if store := d.deps.VolumeBackupSchedules; store != nil {
+		if err := store.SetVolumeBackupScheduleHold(ctx, s.AppID, true); err != nil {
+			return err
+		}
+	}
 	if err := d.deps.Serving.isolateVolumes(ctx, s.AppID, s.NodeID); err != nil {
 		return err
 	}

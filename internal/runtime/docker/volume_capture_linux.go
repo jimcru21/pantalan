@@ -80,7 +80,7 @@ func (c *VolumeCapturer) VolumeCapture(ctx context.Context, req service.VolumeCa
 			return captureRefusal(err), nil
 		}
 		if req.Action == service.VolumeCaptureCheck {
-			return service.VolumeCaptureReply{}, nil
+			return service.VolumeCaptureReply{StartBefore: req.StartBefore}, nil
 		}
 		if err := os.Mkdir(dir, 0o700); err != nil {
 			return captureRefusal(fmt.Errorf("reserve Volume staging: %w", err)), nil
@@ -147,6 +147,7 @@ func lockCaptureApp(ctx context.Context, base, app string) (_ *os.File, err erro
 func captureRefusal(err error) (reply service.VolumeCaptureReply) {
 	if err != nil {
 		reply.Problem = err.Error()
+		reply.TimedOut = errors.Is(err, context.DeadlineExceeded)
 	}
 	return reply
 }
@@ -206,6 +207,9 @@ func (c *VolumeCapturer) capture(ctx context.Context, dir, final string, req ser
 	if err := c.checkVolumeWriters(ctx, req, sources, req.WasRunning); err != nil {
 		return err
 	}
+	if !journal.Request.StartBefore.IsZero() && !time.Now().Before(journal.Request.StartBefore) {
+		return service.ErrVolumeBackupWindowMissed
+	}
 	if req.WasRunning {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -213,6 +217,9 @@ func (c *VolumeCapturer) capture(ctx context.Context, dir, final string, req ser
 		journal.Phase = captureStopping
 		if err := writeVolumeJournal(dir, journal); err != nil {
 			return err
+		}
+		if !journal.Request.StartBefore.IsZero() && !time.Now().Before(journal.Request.StartBefore) {
+			return service.ErrVolumeBackupWindowMissed
 		}
 		// Let Docker finish its bounded stop even when the link or requester
 		// leaves: a cancelled CLI does not cancel the daemon's stop.

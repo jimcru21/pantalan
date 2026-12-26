@@ -96,6 +96,9 @@ func (d *Deployer) setRunState(ctx context.Context, appID, verb string, state do
 		} else {
 			d.deps.Serving.refreshLiveRoute(ctx, appID)
 		}
+		if store := d.deps.VolumeBackupSchedules; store != nil {
+			return store.SetVolumeBackupScheduleHold(ctx, appID, false)
+		}
 	}
 	return nil
 }
