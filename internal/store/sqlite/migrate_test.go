@@ -253,6 +253,101 @@ func TestUpgradingToProjectsDeletesAppsAndDeploymentsButKeepsTheAdminAndSessions
 	}
 }
 
+func TestUpgradingGitDeploymentsRequiresUnambiguousManagedImageIdentity(t *testing.T) {
+	ctx := t.Context()
+	dir := t.TempDir()
+	old, err := open(ctx, dir, releasedMigrations(t, 78))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const node = domain.FirstNodeID
+	at := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	must(old.CreateProject(ctx, domain.Project{ID: "p", Name: "Project", CreatedAt: at}))
+	must(old.CreateApp(ctx, domain.App{ID: "web", ProjectID: "p", NodeID: node, Name: "web", CreatedAt: at}))
+	const previous = "previous"
+	must(old.AddNode(ctx, domain.Node{ID: previous, Name: previous, Role: domain.NodeRoleApp, State: domain.NodeReady}, "previous-secret"))
+	known := "sha256:" + strings.Repeat("a", 64)
+	other := "sha256:" + strings.Repeat("b", 64)
+	remoteID := "sha256:" + strings.Repeat("c", 64)
+	for _, tc := range []struct {
+		deployment, container string
+		managed               []string
+	}{
+		{deployment: "proven", managed: []string{known}},
+		{deployment: "ambiguous", managed: []string{known, other}},
+		{deployment: "tag-only"},
+		{deployment: "container", container: "exact-old-container"},
+		{deployment: "remote", managed: []string{remoteID}},
+	} {
+		deploymentNode := node
+		if tc.deployment == "remote" {
+			deploymentNode = previous
+		}
+		image := "pantalan/web:" + tc.deployment
+		_, err := old.db.ExecContext(ctx, `INSERT INTO deployments
+			(id, app_id, ref, status, build_type, node_id, image, container_id, created_at)
+			VALUES (?, 'web', 'main', 'superseded', 'railpack', ?, ?, ?, ?)`,
+			tc.deployment, deploymentNode, image, tc.container, formatTime(at))
+		must(err)
+		for _, id := range tc.managed {
+			_, err := old.db.ExecContext(ctx, `INSERT INTO managed_local_images (node_id, image_id, tag) VALUES (?, ?, ?)`,
+				deploymentNode, id, "docker.io/"+image)
+			must(err)
+		}
+	}
+	must(old.Close())
+	upgraded, err := Open(ctx, dir)
+	must(err)
+	defer upgraded.Close()
+	for _, name := range []string{"proven", "ambiguous", "tag-only", "container"} {
+		dep, err := upgraded.GetDeployment(ctx, name)
+		must(err)
+		var wantID string
+		if name == "proven" {
+			wantID = known
+		}
+		if dep.ImageID != wantID || dep.ImageRetained != (name == "proven") ||
+			dep.RollbackAvailable != (name == "proven" || name == "container") {
+			t.Errorf("%s after migration: %+v", name, dep)
+		}
+	}
+
+	retained, err := upgraded.LocalImageRetained(ctx, node, remoteID)
+	must(err)
+	if !retained {
+		t.Fatal("upgrade did not reserve a retention slot for an image known only on the previous Node")
+	}
+	remote, err := upgraded.GetDeployment(ctx, "remote")
+	must(err)
+	if remote.ImageRetained || !remote.RollbackAvailable {
+		t.Fatalf("remote history after upgrade: %+v, want rollback eligible without observed local presence", remote)
+	}
+
+	must(upgraded.AddNode(ctx, domain.Node{ID: "new", Role: domain.NodeRoleApp, State: domain.NodeReady}, "secret"))
+	must(upgraded.SetAppNode(ctx, "web", "new"))
+	dep, err := upgraded.GetDeployment(ctx, "container")
+	must(err)
+	if dep.RollbackAvailable {
+		t.Fatal("historical container on previous Node became a rollback target")
+	}
+	dep, err = upgraded.GetDeployment(ctx, "proven")
+	must(err)
+	if dep.ImageRetained || !dep.RollbackAvailable {
+		t.Fatalf("after Node assignment changes: %+v, want rollback eligible without observed local presence", dep)
+	}
+	retained, err = upgraded.LocalImageRetained(ctx, "new", known)
+	must(err)
+	if !retained {
+		t.Fatal("migrated identity did not reserve a retention slot on the assigned Node")
+	}
+}
+
 func TestUpgradingToDeploymentSourcesGivesEachDeploymentItsAppsSource(t *testing.T) {
 	dir := t.TempDir()
 	old, err := open(t.Context(), dir, releasedMigrations(t, 4))

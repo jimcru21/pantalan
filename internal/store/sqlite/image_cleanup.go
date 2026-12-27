@@ -40,11 +40,15 @@ func (s *Store) ObserveUnusedLocalImages(ctx context.Context, node string, unuse
 	}
 	var eligible []string
 	err = s.inTx(ctx, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM local_image_observations WHERE node_id = ? AND image_id NOT IN (SELECT value FROM json_each(?))`, node, string(ids)); err != nil {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM local_image_observations WHERE node_id = ? AND (
+			image_id NOT IN (SELECT value FROM json_each(?)) OR EXISTS (SELECT 1 FROM git_retained_images AS retained
+				WHERE retained.node_id = local_image_observations.node_id AND retained.image_id = local_image_observations.image_id)
+		)`, node, string(ids)); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO local_image_observations (node_id, image_id, unused_since)
-			SELECT ?, value, ? FROM json_each(?)`, node, formatTime(now), string(ids)); err != nil {
+			SELECT ?1, value, ?2 FROM json_each(?3)
+			WHERE NOT EXISTS (SELECT 1 FROM git_retained_images WHERE node_id = ?1 AND image_id = value)`, node, formatTime(now), string(ids)); err != nil {
 			return err
 		}
 		rows, err := tx.QueryContext(ctx, `SELECT image_id FROM local_image_observations WHERE node_id = ? AND unused_since <= ? ORDER BY image_id`, node, formatTime(eligibleBefore))
@@ -69,10 +73,75 @@ func (s *Store) ForgetUnusedLocalImage(ctx context.Context, node, id string) err
 	return err
 }
 
-// RecordManagedLocalImage records observed use as well as immutable provenance.
+func refreshGitImageRetention(ctx context.Context, tx *sql.Tx, appID string, at time.Time) error {
+	const keep = `WITH keep AS (
+		SELECT node_id, image_id FROM git_rollback_images WHERE app_id = ?1
+		ORDER BY live DESC, last_success DESC, image_id DESC LIMIT 5
+	) `
+	const evicted = `app_id = ?1 AND (node_id, image_id) NOT IN (SELECT node_id, image_id FROM keep)`
+	// The grace period starts on eviction, unless another App still retains the image.
+	if _, err := tx.ExecContext(ctx, keep+`INSERT INTO local_image_observations (node_id, image_id, unused_since)
+		SELECT node_id, image_id, ?2 FROM git_retained_images AS retiring
+		WHERE `+evicted+` AND NOT EXISTS (SELECT 1 FROM git_retained_images AS other
+			WHERE other.node_id = retiring.node_id AND other.image_id = retiring.image_id AND other.app_id != ?1)
+		ON CONFLICT (node_id, image_id) DO UPDATE SET unused_since = excluded.unused_since`, appID, formatTime(at)); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, keep+`DELETE FROM git_retained_images WHERE `+evicted, appID); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, keep+`INSERT OR IGNORE INTO git_retained_images (app_id, node_id, image_id)
+		SELECT ?1, node_id, image_id FROM keep`, appID)
+	return err
+}
+
+func (s *Store) RetainedLocalImages(ctx context.Context, node string) (map[string]bool, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT image_id FROM git_retained_images WHERE node_id = ?`, node)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out map[string]bool
+	for rows.Next() {
+		var image string
+		if err := rows.Scan(&image); err != nil {
+			return nil, err
+		}
+		if out == nil {
+			out = make(map[string]bool)
+		}
+		out[image] = true
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) LocalImageRetained(ctx context.Context, node, id string) (bool, error) {
+	var retained bool
+	err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM git_retained_images
+		WHERE node_id = ? AND image_id = ?)`, node, id).Scan(&retained)
+	return retained, err
+}
+
+func (s *Store) MarkLocalImageRemoved(ctx context.Context, node, id string) error {
+	return s.inTx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO removed_local_images (node_id, image_id)
+			SELECT ?1, ?2 WHERE EXISTS (SELECT 1 FROM git_retained_images WHERE node_id = ?1 AND image_id = ?2)
+				OR EXISTS (SELECT 1 FROM managed_local_images WHERE node_id = ?1 AND image_id = ?2)`, node, id); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `DELETE FROM local_image_observations WHERE node_id = ? AND image_id = ?`, node, id)
+		return err
+	})
+}
+
+// RecordManagedLocalImage records observed use, and immutable tag provenance if tag is nonempty.
 func (s *Store) RecordManagedLocalImage(ctx context.Context, node, id, tag string) error {
 	return s.inTx(ctx, func(tx *sql.Tx) error {
+		// An empty tag records exact image presence without claiming tag ownership.
 		if _, err := tx.ExecContext(ctx, `INSERT INTO managed_local_images (node_id, image_id, tag) VALUES (?, ?, ?) ON CONFLICT DO NOTHING`, node, id, tag); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM removed_local_images WHERE node_id = ? AND image_id = ?`, node, id); err != nil {
 			return err
 		}
 		_, err := tx.ExecContext(ctx, `DELETE FROM local_image_observations WHERE node_id = ? AND image_id = ?`, node, id)
@@ -83,12 +152,13 @@ func (s *Store) RecordManagedLocalImage(ctx context.Context, node, id, tag strin
 func (s *Store) LocalImageUnusedSince(ctx context.Context, node, id string, before time.Time) (bool, error) {
 	var unused bool
 	err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM local_image_observations
-		WHERE node_id = ? AND image_id = ? AND unused_since <= ?)`, node, id, formatTime(before)).Scan(&unused)
+		WHERE node_id = ?1 AND image_id = ?2 AND unused_since <= ?3)
+		AND NOT EXISTS (SELECT 1 FROM git_retained_images WHERE node_id = ?1 AND image_id = ?2)`, node, id, formatTime(before)).Scan(&unused)
 	return unused, err
 }
 
 func (s *Store) ManagedLocalImageTags(ctx context.Context, node, id string) ([]string, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT tag FROM managed_local_images WHERE node_id = ? AND image_id = ?`, node, id)
+	rows, err := s.db.QueryContext(ctx, `SELECT tag FROM managed_local_images WHERE node_id = ? AND image_id = ? AND tag != ''`, node, id)
 	if err != nil {
 		return nil, err
 	}
@@ -105,7 +175,7 @@ func (s *Store) ManagedLocalImageTags(ctx context.Context, node, id string) ([]s
 }
 
 func (s *Store) LocalImageDeployments(ctx context.Context, node string) ([]domain.Deployment, error) {
-	return s.queryDeployments(ctx, `SELECT `+deploymentColumns+` FROM deployments
+	return s.queryDeployments(ctx, `SELECT `+deploymentReadColumns+` FROM deployments
 		WHERE node_id = ? AND image != '' AND container_id != ''`, node)
 }
 

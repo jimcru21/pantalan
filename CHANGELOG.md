@@ -7,6 +7,10 @@ a minor release may break the API.
 
 ## [Unreleased]
 
+- Roll back a Git App to a successful Deployment's exact image without
+  rebuilding. Pantalan protects five distinct Git-built images per App
+  from automatic Local image cleanup.
+
 ## [0.21.0] - 2026-12-25
 
 ### Added

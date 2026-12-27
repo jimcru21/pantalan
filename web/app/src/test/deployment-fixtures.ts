@@ -60,7 +60,7 @@ export function deploymentsServer(
   };
   for (const dep of existing) addRead(dep.id);
 
-  async function deploy(ref: string) {
+  async function deploy(ref: string, rollbackOf?: string) {
     deploys++;
     const dep: Deployment = {
       id: `dep-${deploys}`,
@@ -71,6 +71,7 @@ export function deploymentsServer(
       status: "queued",
       build_type: app.build_type,
       created_at: new Date(Date.UTC(2026, 10, 9, 12, 0, deploys)).toISOString(),
+      rollback_of: rollbackOf,
     };
     deployments.push(dep);
     addRead(dep.id);
@@ -98,6 +99,12 @@ export function deploymentsServer(
           { status: 409 },
         );
       return deploy(dep.commit);
+    };
+    api[`POST ${base}/deployments/${id}/rollback`] = () => {
+      const dep = find();
+      if (!dep?.rollback_available)
+        return json({ error: "Not an eligible rollback target" }, { status: 409 });
+      return deploy(dep.commit, dep.id);
     };
     api[`POST ${base}/deployments/${id}/cancel`] = () => {
       const i = deployments.findIndex((d) => d.id === id);

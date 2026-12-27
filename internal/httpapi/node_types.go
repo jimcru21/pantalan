@@ -31,9 +31,10 @@ type Node struct {
 	Docker    DockerTile `json:"docker"`
 }
 
-// DeleteLocalImage confirms the tags shown for a Local image.
+// DeleteLocalImage confirms the tags and, for retained images, acknowledges rollback loss.
 type DeleteLocalImage struct {
-	Tags []string `json:"tags"`
+	Tags              []string `json:"tags"`
+	AllowRollbackLoss bool     `json:"allow_rollback_loss,omitempty"`
 }
 
 // SetImageCleanup is the body of PUT /api/v1/nodes/image-cleanup.

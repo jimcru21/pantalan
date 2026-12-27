@@ -26,6 +26,9 @@ type ImageCleanupStore interface {
 	SetImageCleanup(context.Context, bool) (changed bool, err error)
 	ObserveUnusedLocalImages(ctx context.Context, node string, unused []string, now, eligibleBefore time.Time) ([]string, error)
 	ForgetUnusedLocalImage(ctx context.Context, node, id string) error
+	RetainedLocalImages(ctx context.Context, node string) (map[string]bool, error)
+	LocalImageRetained(ctx context.Context, node, id string) (bool, error)
+	MarkLocalImageRemoved(ctx context.Context, node, id string) error
 	LocalImageUnusedSince(ctx context.Context, node, id string, before time.Time) (bool, error)
 	RecordManagedLocalImage(ctx context.Context, node, id, tag string) error
 	ManagedLocalImageTags(ctx context.Context, node, id string) ([]string, error)
@@ -74,25 +77,62 @@ func (s *ImageCleanupService) SetEnabled(ctx context.Context, enabled bool) erro
 	return err
 }
 
+func (s *ImageCleanupService) LocalImages(ctx context.Context, node string) (domain.LocalImageInventory, error) {
+	out, err := s.nodes.LocalImages(ctx, s.apps, s.linked, node)
+	if err != nil {
+		return domain.LocalImageInventory{}, err
+	}
+	retained, err := s.store.RetainedLocalImages(ctx, node)
+	if err != nil {
+		return domain.LocalImageInventory{}, err
+	}
+	for i := range out.Images {
+		out.Images[i].ImageRetained = retained[out.Images[i].ID]
+	}
+	return out, nil
+}
+
+func (s *ImageCleanupService) DeleteLocalImage(ctx context.Context, node, image string, tags []string, allowRollbackLoss bool) error {
+	return s.nodes.deleteLocalImage(ctx, s.apps, s.linked, node, image, tags, func(domain.LocalImage, DockerInventory) error {
+		if allowRollbackLoss {
+			return nil
+		}
+		retained, err := s.store.LocalImageRetained(ctx, node, image)
+		if retained {
+			return ErrLocalImageRetained
+		}
+		return err
+	}, func() error {
+		return s.store.MarkLocalImageRemoved(context.WithoutCancel(ctx), node, image)
+	})
+}
+
 // RecordStarted uses the container just started by Pantalan, not the current
 // target of its mutable tag. It runs while the Deployment holds the Node turn.
 func (s *ImageCleanupService) RecordStarted(ctx context.Context, dep domain.Deployment) error {
-	n, err := s.nodes.Get(ctx, dep.NodeID)
-	if err != nil {
-		return err
-	}
-	engine, err := s.nodes.imageDocker(s.apps, s.linked, n)
-	if err != nil {
-		return err
-	}
-	id, err := engine.ContainerImageID(ctx, dep.ContainerID)
-	if err != nil {
-		return err
+	id := dep.ImageID
+	if id == "" {
+		n, err := s.nodes.Get(ctx, dep.NodeID)
+		if err != nil {
+			return err
+		}
+		engine, err := s.nodes.imageDocker(s.apps, s.linked, n)
+		if err != nil {
+			return err
+		}
+		id, err = engine.ContainerImageID(ctx, dep.ContainerID)
+		if err != nil {
+			return err
+		}
 	}
 	if !fullLocalImageID.MatchString(id) {
 		return fmt.Errorf("Docker did not return a full image ID for container %s", dep.ContainerID)
 	}
-	return s.store.RecordManagedLocalImage(ctx, n.ID, id, imageReference(dep.Image))
+	var tag string
+	if dep.Image != id {
+		tag = imageReference(dep.Image)
+	}
+	return s.store.RecordManagedLocalImage(ctx, dep.NodeID, id, tag)
 }
 
 func (s *ImageCleanupService) Run(ctx context.Context) {
@@ -257,7 +297,7 @@ func (s *ImageCleanupService) remove(ctx context.Context, node string, image dom
 			s.policy.RUnlock()
 		}
 	}()
-	err := s.nodes.DeleteLocalImage(ctx, s.apps, s.linked, node, image.ID, image.Tags, func(fresh domain.LocalImage, snapshot DockerInventory) error {
+	err := s.nodes.deleteLocalImage(ctx, s.apps, s.linked, node, image.ID, image.Tags, func(fresh domain.LocalImage, snapshot DockerInventory) error {
 		// A setting change can proceed throughout inspection, but cannot take
 		// effect between the final permission check and Docker's removal.
 		s.policy.RLock()
@@ -277,8 +317,10 @@ func (s *ImageCleanupService) remove(ctx context.Context, node string, image dom
 			return errImageOwnershipChanged
 		}
 		return err
+	}, func() error {
+		return s.store.MarkLocalImageRemoved(context.WithoutCancel(ctx), node, image.ID)
 	})
-	if err == nil || errors.Is(err, ErrLocalImageInUse) || errors.Is(err, ErrLocalImageChanged) {
+	if errors.Is(err, ErrLocalImageInUse) || errors.Is(err, ErrLocalImageChanged) {
 		if !locked {
 			s.policy.RLock()
 			locked = true

@@ -100,6 +100,97 @@ async function deployFromDashboard(page: Page, app: string, name: string) {
   return (await response.json()) as Deployment;
 }
 
+test("rolls a Git App back to its exact image with the Source gone", async ({
+  page,
+  admin,
+  api,
+}) => {
+  test.setTimeout(90_000);
+  if (!process.env.CI) {
+    const docker = await run("docker", ["version"]).then(
+      () => true,
+      () => false,
+    );
+    test.skip(!docker, "needs docker (try make smoke-docker)");
+  }
+  const name = `rollback-${randomBytes(4).toString("hex")}`;
+  const hostname = `${name}.test`;
+  const repo = await smokeRepo();
+  let projectId = "";
+  let appId = "";
+  try {
+    const project = await api.post("/api/v1/projects", { data: { name } });
+    expect(project.status(), await project.text()).toBe(201);
+    projectId = ((await project.json()) as Project).id;
+    const created = await api.post("/api/v1/apps", {
+      data: { project_id: projectId, name, repo_url: repo, port: 8080 },
+    });
+    expect(created.status(), await created.text()).toBe(201);
+    appId = ((await created.json()) as App).id;
+    const history = `/apps/${appId}/deployments`;
+    const path = `/api/v1${history}`;
+    const domain = await api.post(`/api/v1/apps/${appId}/domains`, {
+      data: { hostname, certificate_authority: "none" },
+    });
+    expect(domain.status(), await domain.text()).toBe(201);
+
+    async function waitForLive(id: string) {
+      let deployment: Deployment | undefined;
+      await expect
+        .poll(
+          async () => {
+            deployment = (await (await api.get(`${path}/${id}`)).json()) as Deployment;
+            if (deployment.status === "failed") throw new Error(deployment.error);
+            return deployment.status;
+          },
+          { timeout: 25_000 },
+        )
+        .toBe("live");
+      return deployment!;
+    }
+    const original = await api.post(path);
+    expect(original.status(), await original.text()).toBe(202);
+    const target = await waitForLive(((await original.json()) as Deployment).id);
+    const originalMarker = await buildMarker(api, hostname);
+    const next = await api.post(path, { data: { no_cache: true } });
+    expect(next.status(), await next.text()).toBe(202);
+    await waitForLive(((await next.json()) as Deployment).id);
+    expect(await buildMarker(api, hostname)).not.toBe(originalMarker);
+    await rm(repo, { recursive: true });
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await openDeploymentPage(page, history);
+    await signIn(page, admin);
+    const row = page.getByRole("row").filter({ hasText: target.id });
+    await row.getByRole("button", { name: target.id, exact: true }).press("Enter");
+    const dialog = page.getByRole("dialog", { name: new RegExp(`Deployment ${target.id}`) });
+    await expect(dialog).toHaveJSProperty("open", true);
+    await expect(dialog.getByText("Retained for rollback")).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "Redeploy this commit" })).toBeVisible();
+    await test.info().attach("Git rollback actions", {
+      body: await dialog.screenshot(),
+      contentType: "image/png",
+    });
+    const queued = page.waitForResponse(
+      (resp) =>
+        resp.request().method() === "POST" &&
+        new URL(resp.url()).pathname === `${path}/${target.id}/rollback`,
+    );
+    await dialog.getByRole("button", { name: "Roll back to this image" }).press("Enter");
+    const response = await queued;
+    expect(response.status(), await response.text()).toBe(202);
+    const { id } = (await response.json()) as Deployment;
+    const rollback = await waitForLive(id);
+    expect(rollback.image_id).toBe(target.image_id);
+    expect(rollback.rollback_of).toBe(target.id);
+    expect(await buildMarker(api, hostname)).toBe(originalMarker);
+  } finally {
+    if (appId) await api.delete(`/api/v1/apps/${appId}`);
+    if (projectId) await api.delete(`/api/v1/projects/${projectId}`);
+    await rm(repo, { recursive: true, force: true });
+  }
+});
+
 test("opts in to App IP bans and lifts a live ban from the Dashboard", async ({
   page,
   admin,

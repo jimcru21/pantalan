@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -14,6 +15,81 @@ import (
 	"github.com/pantalan/pantalan/internal/service"
 	"github.com/pantalan/pantalan/internal/store/sqlite"
 )
+
+func TestGitRollbackVerifiesRegistryRecoveryBeforeCutover(t *testing.T) {
+	for _, tc := range []struct {
+		name, failure string
+	}{
+		{name: "verified"},
+		{name: "mismatched", failure: "does not match"},
+		{name: "expired", failure: "manifest unknown"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			h := newHarness(t)
+			var original domain.Deployment
+			h.recoverGitImage = func(_ context.Context, req service.BuildRequest, refs []string, verify func(string) error) error {
+				if !slices.Equal(refs, []string{original.Image}) {
+					t.Fatalf("recovery references = %q, want only %q", refs, original.Image)
+				}
+				id := original.ImageID
+				switch tc.name {
+				case "mismatched":
+					id = "sha256:" + strings.Repeat("f", 64)
+				case "expired":
+					return errors.New("manifest unknown")
+				}
+				h.runtime.images[req.Image] = id
+				return verify(refs[0])
+			}
+			h.wire()
+			app := h.createApp(t, "web")
+			var err error
+			original, err = h.deploy(app.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			live, err := h.deploy(app.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := h.runtime.RemoveImage(ctx, original.Image); err != nil {
+				t.Fatal(err)
+			}
+
+			rollback, err := h.deployer.Rollback(ctx, app.ID, original.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			runErr := h.deployer.Run(ctx, rollback.ID)
+			rollback = h.get(t, rollback.ID)
+			current, err := h.store.LiveDeployment(ctx, app.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			route := h.router.routes["web.example.test"]
+			if tc.failure != "" {
+				if runErr == nil || !strings.Contains(runErr.Error(), tc.failure) || rollback.Status != domain.DeploymentFailed {
+					t.Fatalf("rollback status = %s, error = %v; want failed with %q", rollback.Status, runErr, tc.failure)
+				}
+				if current.ID != live.ID || route != live.Upstream || rollback.ContainerID != "" {
+					t.Fatalf("artifact failure changed the live Deployment or started a container: live=%s, route=%s, candidate=%s", current.ID, route, rollback.ContainerID)
+				}
+				if _, exists := h.runtime.images[rollback.Image]; exists {
+					t.Errorf("unverified image kept its managed tag %s", rollback.Image)
+				}
+				return
+			}
+			if runErr != nil || current.ID != rollback.ID || route != rollback.Upstream || rollback.RollbackOf != original.ID {
+				t.Fatalf("verified rollback did not take over: live=%s, new=%+v, error=%v", current.ID, rollback, runErr)
+			}
+			id, err := h.runtime.ContainerImageID(ctx, rollback.ContainerID)
+			if err != nil || id == "" || id != original.ImageID || id != rollback.ImageID {
+				t.Errorf("rollback container image = %q, recorded %q, original %q, error = %v", id, rollback.ImageID, original.ImageID, err)
+			}
+		})
+	}
+}
 
 func TestDeploySwitchesTrafficAndRetiresPrevious(t *testing.T) {
 	h := newHarness(t)
@@ -106,18 +182,19 @@ func TestStartRejectsFlagLikeRef(t *testing.T) {
 // SQLite store. The store, data dir and runtime (standing in for Docker)
 // outlive a restart; the deployer, router and scheduler are rebuilt by it.
 type harness struct {
-	store     *sqlite.Store
-	dataDir   string
-	apps      *service.AppService
-	deployer  *service.Deployer
-	runtime   *fakeRuntime
-	health    *fakeHealth
-	router    *fakeRouter
-	scheduler *fakeScheduler
-	builder   service.Builder // fakeBuilder{} when nil
-	serving   *service.Serving
-	certs     *service.CertificateService
-	dns       *service.DNSService
+	store           *sqlite.Store
+	dataDir         string
+	apps            *service.AppService
+	deployer        *service.Deployer
+	runtime         *fakeRuntime
+	health          *fakeHealth
+	router          *fakeRouter
+	scheduler       *fakeScheduler
+	builder         service.Builder // fakeBuilder{} when nil
+	recoverGitImage func(context.Context, service.BuildRequest, []string, func(string) error) error
+	serving         *service.Serving
+	certs           *service.CertificateService
+	dns             *service.DNSService
 }
 
 func newHarness(t *testing.T) *harness {
@@ -125,7 +202,7 @@ func newHarness(t *testing.T) *harness {
 	h := &harness{
 		store:   openStore(t),
 		dataDir: t.TempDir(),
-		runtime: &fakeRuntime{containers: map[string]fakeContainer{}},
+		runtime: &fakeRuntime{containers: map[string]fakeContainer{}, images: map[string]string{}},
 		health:  &fakeHealth{unhealthy: map[string]bool{}},
 	}
 	h.wire()
@@ -176,18 +253,19 @@ func (h *harness) wire() {
 	h.dns = service.NewDNSService(service.DNSDeps{Apps: h.store, Connections: h.store, AppNodes: h.appNodes(), Serving: h.serving, Log: slog.New(slog.DiscardHandler)})
 	h.serving.Follow(h.certs, h.dns)
 	h.deployer = service.NewDeployer(service.DeployerDeps{
-		Apps:        h.store,
-		Deployments: h.store,
-		Source:      fakeSource{},
-		Builders:    map[domain.BuildType]service.Builder{domain.BuildDockerfile: builder},
-		Runtime:     h.runtime,
-		AppNodes:    h.appNodes(),
-		Projects:    h.store,
-		Turns:       service.NewTurns(time.Now, time.After),
-		Serving:     h.serving,
-		Scheduler:   h.scheduler,
-		DataDir:     h.dataDir,
-		Log:         slog.New(slog.DiscardHandler),
+		Apps:            h.store,
+		Deployments:     h.store,
+		Source:          fakeSource{},
+		Builders:        map[domain.BuildType]service.Builder{domain.BuildDockerfile: builder},
+		RecoverGitImage: h.recoverGitImage,
+		Runtime:         h.runtime,
+		AppNodes:        h.appNodes(),
+		Projects:        h.store,
+		Turns:           service.NewTurns(time.Now, time.After),
+		Serving:         h.serving,
+		Scheduler:       h.scheduler,
+		DataDir:         h.dataDir,
+		Log:             slog.New(slog.DiscardHandler),
 	})
 }
 
@@ -283,6 +361,7 @@ func (fakeBuilder) Build(context.Context, service.BuildRequest) error { return n
 type fakeRuntime struct {
 	started    int
 	containers map[string]fakeContainer // by ID
+	images     map[string]string        // immutable ID by local tag
 	removed    []string                 // IDs or names passed to Remove
 	exposed    []int                    // the ports every image exposes
 	connectErr error                    // what every Connect fails with
@@ -290,19 +369,28 @@ type fakeRuntime struct {
 
 type fakeContainer struct {
 	name     string
+	imageID  string
 	upstream string
 	port     int // 0 for a planted container: any port
 	env      map[string]string
 	mounts   []service.Mount
 }
 
-func (r *fakeRuntime) Start(_ context.Context, spec service.ContainerSpec) (service.Container, error) {
+func (r *fakeRuntime) Start(ctx context.Context, spec service.ContainerSpec) (service.Container, error) {
 	r.started++
+	id, err := r.ImageID(ctx, spec.Image)
+	if err != nil {
+		if strings.HasPrefix(spec.Image, "sha256:") {
+			return service.Container{}, err
+		}
+		id = fmt.Sprintf("sha256:%064x", r.started)
+		r.images[spec.Image] = id
+	}
 	ctr := service.Container{
 		ID:       fmt.Sprintf("ctr-%d", r.started),
 		Upstream: fmt.Sprintf("127.0.0.1:%d", 9000+r.started),
 	}
-	r.containers[ctr.ID] = fakeContainer{name: spec.Name, upstream: ctr.Upstream, port: spec.Port, env: spec.Env, mounts: spec.Mounts}
+	r.containers[ctr.ID] = fakeContainer{name: spec.Name, imageID: id, upstream: ctr.Upstream, port: spec.Port, env: spec.Env, mounts: spec.Mounts}
 	return ctr, nil
 }
 
@@ -363,7 +451,11 @@ func (*fakeRuntime) NodeTotals(context.Context) (int, int64, error)     { return
 func (*fakeRuntime) SaveImage(context.Context, string, io.Writer) error { return nil }
 
 func (*fakeRuntime) LoadImage(context.Context, io.Reader) error { return nil }
-func (*fakeRuntime) RemoveImage(context.Context, string) error  { return nil }
+
+func (r *fakeRuntime) RemoveImage(_ context.Context, ref string) error {
+	delete(r.images, ref)
+	return nil
+}
 
 func (*fakeRuntime) OutOfMemoryKills(ctx context.Context, _ string, _ func(string, time.Time)) error {
 	<-ctx.Done()
@@ -371,8 +463,30 @@ func (*fakeRuntime) OutOfMemoryKills(ctx context.Context, _ string, _ func(strin
 }
 func (*fakeRuntime) VolumeSize(context.Context, string) (int64, error) { return 0, nil }
 
-func (*fakeRuntime) ContainerImageID(context.Context, string) (string, error) {
-	return "", errors.New("fake runtime has no local image ID")
+func (r *fakeRuntime) ContainerImageID(_ context.Context, id string) (string, error) {
+	if ctr, ok := r.containers[id]; ok {
+		return ctr.imageID, nil
+	}
+	return "", domain.ErrNotFound
+}
+
+func (r *fakeRuntime) ImageID(_ context.Context, ref string) (string, error) {
+	if id := r.images[ref]; id != "" {
+		return id, nil
+	}
+	if strings.HasPrefix(ref, "sha256:") {
+		for _, id := range r.images {
+			if id == ref {
+				return id, nil
+			}
+		}
+		for _, ctr := range r.containers {
+			if ctr.imageID == ref {
+				return ref, nil
+			}
+		}
+	}
+	return "", domain.ErrNotFound
 }
 
 func (*fakeRuntime) ContainerStatus(context.Context, string) (string, error) {

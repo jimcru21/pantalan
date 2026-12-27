@@ -141,6 +141,34 @@ describe("the Nodes page", () => {
     expect(within(unknownMount!).queryByRole("button")).not.toBeInTheDocument();
   });
 
+  it("warns before deleting a retained image and acknowledges the rollback loss on confirmation", async () => {
+    const id = `sha256:${"a".repeat(64)}`;
+    let deleted = false;
+    const { user, calls } = renderApp("/nodes/node/images", {
+      api: {
+        "GET /api/v1/nodes/node/images": () =>
+          json<LocalImageInventory>({
+            node_name: "node-1",
+            images: deleted ? [] : [{ id, tags: [], size_bytes: 0, image_retained: true }],
+          }),
+        [`DELETE /api/v1/nodes/node/images/${encodeURIComponent(id)}`]: () => {
+          deleted = true;
+          return new Response(null, { status: 204 });
+        },
+      },
+    });
+
+    expect(await screen.findByText("Retained for rollback")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: `Delete image ${id}` }));
+    const dialog = await screen.findByRole("dialog", { name: "Delete Local image?" });
+    expect(dialog).toHaveAccessibleDescription(/may make rollback to this image unavailable/);
+    expect(calls.some(({ method }) => method === "DELETE")).toBe(false);
+    await user.click(within(dialog).getByRole("button", { name: "Delete Local image" }));
+    expect(await screen.findByText("No Local images on this Node.")).toBeVisible();
+    const request = calls.find(({ method }) => method === "DELETE")?.request;
+    await expect(request?.json()).resolves.toEqual({ tags: [], allow_rollback_loss: true });
+  });
+
   it("confirms the displayed Node, ID and tags, then refreshes after stale and successful deletion", async () => {
     const id = `sha256:${"a".repeat(64)}`;
     let tags = ["worker:latest", "worker:stable"];

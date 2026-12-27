@@ -25,6 +25,7 @@ type DeployerDeps struct {
 	Apps                  AppRepository
 	Deployments           DeploymentRepository
 	RecordLocalImage      func(context.Context, domain.Deployment) error
+	RecoverGitImage       func(context.Context, BuildRequest, []string, func(string) error) error
 	Recovery              *RecoveryMode
 	VolumeCaptures        VolumeCaptureStore
 	VolumeSets            VolumeSetStore
@@ -151,26 +152,9 @@ func (d *Deployer) StartFromPush(ctx context.Context, appID, ref string) (domain
 func (d *Deployer) startDeployment(ctx context.Context, appID, ref string, noCache, push bool) (domain.Deployment, error) {
 	d.starting.RLock()
 	defer d.starting.RUnlock()
-	if err := d.checkAppVolumeOperation(ctx, appID); err != nil {
-		return domain.Deployment{}, err
-	}
-	app, err := d.deps.Apps.GetApp(ctx, appID)
+	app, err := d.deploymentApp(ctx, appID, push)
 	if err != nil {
 		return domain.Deployment{}, err
-	}
-	if app.PendingNodeID != "" {
-		return domain.Deployment{}, errNodeMovePending
-	}
-	if slices.Contains(app.FencedVolumeNodes, recoveryNodeID(app.NodeID)) {
-		return domain.Deployment{}, ErrVolumeSourceFenced
-	}
-	if push && app.VolumeStartRequired {
-		return domain.Deployment{}, ErrVolumeRestoreNeedsDeployment
-	}
-	if d.deps.Recovery != nil {
-		if _, err := d.deps.Recovery.CheckDeployment(ctx, app); err != nil {
-			return domain.Deployment{}, err
-		}
 	}
 	if app.BuildType == domain.BuildImage {
 		if noCache {
@@ -193,6 +177,32 @@ func (d *Deployer) startDeployment(ctx context.Context, appID, ref string, noCac
 		BuildType: app.BuildType, RepoURL: app.RepoURL,
 		DockerfilePath: app.DockerfilePath, DockerContext: app.DockerContext, BuildStage: app.BuildStage,
 	})
+}
+
+// deploymentApp checks whether this App may accept deployment work. Hold starting.
+func (d *Deployer) deploymentApp(ctx context.Context, appID string, push bool) (domain.App, error) {
+	if err := d.checkAppVolumeOperation(ctx, appID); err != nil {
+		return domain.App{}, err
+	}
+	app, err := d.deps.Apps.GetApp(ctx, appID)
+	if err != nil {
+		return domain.App{}, err
+	}
+	if app.PendingNodeID != "" {
+		return domain.App{}, errNodeMovePending
+	}
+	if slices.Contains(app.FencedVolumeNodes, recoveryNodeID(app.NodeID)) {
+		return domain.App{}, ErrVolumeSourceFenced
+	}
+	if push && app.VolumeStartRequired {
+		return domain.App{}, ErrVolumeRestoreNeedsDeployment
+	}
+	if d.deps.Recovery != nil {
+		if _, err := d.deps.Recovery.CheckDeployment(ctx, app); err != nil {
+			return domain.App{}, err
+		}
+	}
+	return app, nil
 }
 
 // enqueue records dep, with its Source and health policy, as a new queued
@@ -347,6 +357,13 @@ func (d *Deployer) Run(ctx context.Context, deploymentID string) error {
 }
 
 func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployment, logs io.Writer) error {
+	if dep.RollbackOf != "" {
+		var err error
+		app, err = d.deps.Apps.GetApp(ctx, dep.AppID)
+		if err != nil {
+			return err
+		}
+	}
 	configuredPort, err := configuredAppPort(app.Port, app.Env)
 	if err != nil {
 		return err
@@ -399,7 +416,7 @@ func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployme
 		dep.Port = previous.Port
 	} else if configuredPort != 0 {
 		dep.Port = configuredPort
-	} else if dep.Port, err = imagePort(ctx, rt, dep.Image); err != nil {
+	} else if dep.Port, err = imagePort(ctx, rt, deploymentStartImage(*dep)); err != nil {
 		return err
 	}
 	fmt.Fprintf(logs, "==> using port %d\n", dep.Port)
@@ -515,7 +532,7 @@ func (d *Deployer) start(ctx context.Context, rt Runtime, app domain.App, dep *d
 	}
 	ctr, err := rt.Start(ctx, ContainerSpec{
 		Name:    containerName(app.ID, dep.ID),
-		Image:   dep.Image,
+		Image:   deploymentStartImage(*dep),
 		Port:    dep.Port,
 		Env:     env,
 		Labels:  map[string]string{domain.AppLabel: app.ID, domain.DeploymentLabel: dep.ID},
@@ -529,6 +546,19 @@ func (d *Deployer) start(ctx context.Context, rt Runtime, app domain.App, dep *d
 		return fmt.Errorf("start container: %w", err)
 	}
 	dep.ContainerID, dep.Upstream = ctr.ID, ctr.Upstream
+	if dep.BuildType != domain.BuildImage {
+		imageID, err := rt.ContainerImageID(ctx, ctr.ID)
+		if err != nil {
+			return fmt.Errorf("read the started container's image ID: %w", err)
+		}
+		if !fullLocalImageID.MatchString(imageID) {
+			return fmt.Errorf("Docker did not return a full image ID for the started container")
+		}
+		if dep.RollbackOf != "" && imageID != dep.ImageID {
+			return fmt.Errorf("the started rollback container uses image %s, expected %s", imageID, dep.ImageID)
+		}
+		dep.ImageID = imageID
+	}
 	if d.deps.RecordLocalImage != nil {
 		if err := d.deps.RecordLocalImage(ctx, *dep); err != nil && ctx.Err() == nil {
 			d.deps.Log.Warn("record Local image ownership", "node", dep.NodeID, "deployment", dep.ID, "err", err)
@@ -641,16 +671,16 @@ func notCancellable(dep domain.Deployment) error {
 // errBuildLimit ends a Deployment's building stage that ran past BuildLimit.
 var errBuildLimit = errors.New("the build time limit passed")
 
-// building pulls dep's Image into rt, node's Docker, or fetches and
-// builds its repository, within BuildLimit: one that runs longer is
-// stopped and fails with the time-limit message. pulled says rt has the
-// image: it pulled it, from the Image's registry or the Build Node's,
-// having taken the turn on node first. BuildLimit doesn't count the time
-// the Deployment waits for its turns.
+// building prepares the image within BuildLimit. pulled says rt already has
+// it, whether pulled from a registry or recovered for a rollback. BuildLimit
+// doesn't count the time the Deployment waits for its turns.
 func (d *Deployer) building(ctx context.Context, app domain.App, dep *domain.Deployment, node domain.Node, rt Runtime, logs io.Writer, turns *DeploymentTurns) (pulled bool, err error) {
 	ctx, stop := turns.Limit(ctx, d.deps.BuildLimit, errBuildLimit)
 	defer stop()
-	if dep.BuildType != domain.BuildImage {
+	if dep.RollbackOf != "" {
+		err = d.restoreGitImage(ctx, dep, node, rt, logs, turns)
+		pulled = err == nil
+	} else if dep.BuildType != domain.BuildImage {
 		pulled, err = d.build(ctx, app, dep, node, rt, logs, turns)
 	} else if err = turns.AppNode(ctx, node); err == nil {
 		dep.Image = localImage(app.ID, dep.ID)
@@ -667,7 +697,11 @@ func (d *Deployer) building(ctx context.Context, app domain.App, dep *domain.Dep
 		}
 	}
 	if err != nil && context.Cause(ctx) == errBuildLimit {
-		err = fmt.Errorf("the build took longer than %s, its time limit", limitText(d.deps.BuildLimit))
+		work := "build"
+		if dep.RollbackOf != "" {
+			work = "rollback image retrieval"
+		}
+		err = fmt.Errorf("the %s took longer than %s, its time limit", work, limitText(d.deps.BuildLimit))
 	}
 	return pulled, err
 }
@@ -774,7 +808,8 @@ func (d *Deployer) build(ctx context.Context, app domain.App, dep *domain.Deploy
 	req := BuildRequest{
 		AppID: app.ID, Dir: dir, Image: dep.Image, Logs: logs, Env: app.Env, NoCache: dep.NoCache,
 		DockerfilePath: dep.DockerfilePath, DockerContext: dep.DockerContext, BuildStage: dep.BuildStage,
-		Node: node, Runtime: rt, turns: turns, pulled: func() { pulled = true },
+		Node: node, Runtime: rt, turns: turns,
+		pulled: func(ref string) { pulled, dep.RegistryImage = true, ref },
 	}
 	before = turns.Worked()
 	err = builder.Build(ctx, req)
@@ -997,6 +1032,10 @@ func (d *Deployer) Get(ctx context.Context, appID, deploymentID string) (domain.
 	if _, err := d.deps.Apps.GetApp(ctx, appID); err != nil {
 		return domain.Deployment{}, err
 	}
+	return d.appDeployment(ctx, appID, deploymentID)
+}
+
+func (d *Deployer) appDeployment(ctx context.Context, appID, deploymentID string) (domain.Deployment, error) {
 	dep, err := d.deps.Deployments.GetDeployment(ctx, deploymentID)
 	if err != nil {
 		return domain.Deployment{}, err
@@ -1009,32 +1048,16 @@ func (d *Deployer) Get(ctx context.Context, appID, deploymentID string) (domain.
 
 // Redeploy starts a new Deployment of the exact commit (for an Image, the
 // digest) an earlier Deployment of the App resolved, from the Source that
-// Deployment ran, whatever the App's Source is now. That is how an App
-// rolls back. The earlier Deployment is left as it is, so the history
-// shows the rollback. A Deployment that never got as far as resolving a
-// commit or digest can't be redeployed.
+// Deployment ran, whatever the App's Source is now. For Git this rebuilds
+// the commit; Rollback runs the exact built image without rebuilding it.
 func (d *Deployer) Redeploy(ctx context.Context, appID, deploymentID string) (domain.Deployment, error) {
 	d.starting.RLock()
 	defer d.starting.RUnlock()
-	if err := d.checkAppVolumeOperation(ctx, appID); err != nil {
-		return domain.Deployment{}, err
-	}
-	app, err := d.deps.Apps.GetApp(ctx, appID)
+	app, err := d.deploymentApp(ctx, appID, false)
 	if err != nil {
 		return domain.Deployment{}, err
 	}
-	if app.PendingNodeID != "" {
-		return domain.Deployment{}, errNodeMovePending
-	}
-	if slices.Contains(app.FencedVolumeNodes, recoveryNodeID(app.NodeID)) {
-		return domain.Deployment{}, ErrVolumeSourceFenced
-	}
-	if d.deps.Recovery != nil {
-		if _, err := d.deps.Recovery.CheckDeployment(ctx, app); err != nil {
-			return domain.Deployment{}, err
-		}
-	}
-	earlier, err := d.Get(ctx, appID, deploymentID)
+	earlier, err := d.appDeployment(ctx, appID, deploymentID)
 	if err != nil {
 		return domain.Deployment{}, err
 	}

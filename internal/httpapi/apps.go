@@ -232,10 +232,18 @@ func (h *handler) deploy(w http.ResponseWriter, r *http.Request) {
 	h.writeJSON(w, http.StatusAccepted, dep)
 }
 
-// redeploy queues a new Deployment of an earlier Deployment's commit: a
-// rollback. It takes no body.
+// redeploy queues a rebuild of an earlier Git commit or a pull of an earlier Image digest.
 func (h *handler) redeploy(w http.ResponseWriter, r *http.Request) {
 	dep, err := h.deps.Deployer.Redeploy(r.Context(), r.PathValue("id"), r.PathValue("deploymentID"))
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	h.writeJSON(w, http.StatusAccepted, dep)
+}
+
+func (h *handler) rollbackDeployment(w http.ResponseWriter, r *http.Request) {
+	dep, err := h.deps.Deployer.Rollback(r.Context(), r.PathValue("id"), r.PathValue("deploymentID"))
 	if err != nil {
 		h.writeError(w, err)
 		return

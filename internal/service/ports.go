@@ -484,6 +484,12 @@ type WebhookSender interface {
 type DeploymentRepository interface {
 	// SaveDeployment inserts or replaces a deployment by ID.
 	SaveDeployment(ctx context.Context, dep domain.Deployment) error
+	// RememberDeploymentImage records an image ID established from the original
+	// container only if the Deployment doesn't already have one.
+	RememberDeploymentImage(ctx context.Context, id, imageID string, at time.Time) error
+	// GitImageRegistryRefs lists distinct registry tags recorded by successful
+	// Git Deployments of this App for the exact image, newest first.
+	GitImageRegistryRefs(ctx context.Context, appID, imageID string) ([]string, error)
 	// SetDeploymentUpstream updates only the address, never lifecycle state.
 	SetDeploymentUpstream(ctx context.Context, id, upstream string) error
 	// CommitAppMove makes the destination live and assigned in the same write.
@@ -539,8 +545,8 @@ type BuildRequest struct {
 	// there, and the Deployment's on Node before it uses Node's Docker. The
 	// test build of a Node's setup has none.
 	turns *DeploymentTurns
-	// pulled, when set, is called once Node has the image, pulled there.
-	pulled func()
+	// pulled records the registry reference once Node has pulled the image.
+	pulled func(registryImage string)
 }
 
 type Builder interface {
@@ -639,8 +645,10 @@ type Runtime interface {
 	// ContainerStatus distinguishes a created container from one that exited.
 	// ErrNotFound means there is no container with this name or ID.
 	ContainerStatus(ctx context.Context, containerID string) (string, error)
-	// ContainerImageID returns the immutable image ID of the running container.
+	// ContainerImageID returns the immutable image ID of the recorded container.
 	ContainerImageID(ctx context.Context, containerID string) (string, error)
+	// ImageID resolves a local image's immutable ID, or ErrNotFound.
+	ImageID(ctx context.Context, ref string) (string, error)
 	// Upstream returns the host:port the container's port is published on
 	// now. It changes when Docker restarts the container.
 	Upstream(ctx context.Context, containerID string, port int) (string, error)

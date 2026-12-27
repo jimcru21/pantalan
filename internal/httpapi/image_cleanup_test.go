@@ -1,6 +1,7 @@
 package httpapi_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/pantalan/pantalan/internal/domain"
 	"github.com/pantalan/pantalan/internal/nodeinfo"
+	"github.com/pantalan/pantalan/internal/service"
 )
 
 const imageCleanupPath = "/api/v1/nodes/image-cleanup"
@@ -38,8 +40,10 @@ func (s *seam) setCleanup(enabled bool, credential option) {
 func (s *seam) legacyImage(node, imageID, source string) (nodeinfo.Image, nodeinfo.Container) {
 	s.t.Helper()
 	app := s.createPrivateApp("legacy-" + domain.NewID()[:8])
-	dep := domain.Deployment{ID: domain.NewID(), AppID: app, Ref: "main", BuildType: domain.BuildDockerfile,
-		Status: domain.DeploymentSuperseded, NodeID: node, ContainerID: domain.NewID(), CreatedAt: s.clock.Now()}
+	dep := domain.Deployment{
+		ID: domain.NewID(), AppID: app, Ref: "main", BuildType: domain.BuildDockerfile,
+		Status: domain.DeploymentSuperseded, NodeID: node, ContainerID: domain.NewID(), CreatedAt: s.clock.Now(),
+	}
 	dep.Image = "pantalan/" + app + ":" + dep.ID
 	var repoDigests []string
 	if source != "" {
@@ -323,17 +327,22 @@ func TestImageCleanupRecordsTheImageTheDeploymentActuallyStarted(t *testing.T) {
 	s := newSeam(t)
 	node := domain.FirstNodeID
 	cred := withToken(adminToken)
-	app := s.createPrivateApp("worker")
+	app := s.createAppWithHealth("worker", "/ready", 1, 0)
 	dep := s.deploy(app, "")
-	// Docker's container has the original image, but the original tag has
-	// already been reassigned by the time Pantalan records its evidence.
-	impostor := nodeinfo.Image{ID: "sha256:" + strings.Repeat("a", 64), RepoTags: []string{"pantalan/" + app + ":" + dep}}
-	s.docker.change(func(d *fakeDocker) {
-		d.images = []nodeinfo.Image{{ID: sharedImageID}, impostor}
-		d.summary.Containers = []nodeinfo.Container{{ID: "ctr-1", ImageID: sharedImageID, State: "running"}}
-	})
+	tag := "pantalan/" + app + ":" + dep
+	actual := s.runtime.digestOf(tag)
+	impostor := nodeinfo.Image{ID: "sha256:" + strings.Repeat("a", 64), RepoTags: []string{tag}}
+	// Reassign the tag once the container has already selected its image.
+	s.runtime.afterCreate = func(context.Context) error {
+		s.runtime.addImageID(tag, impostor.ID)
+		return nil
+	}
+	s.health.check = func(context.Context, service.HTTPProbe) error { return errors.New("not ready") }
 	s.runQueued()
-	s.docker.change(func(d *fakeDocker) { d.summary.Containers = nil })
+	if got := s.readDeployment(app, dep); got.Status != "failed" || got.ImageID != actual {
+		t.Fatalf("Deployment = %+v, want failed startup with the image it actually started", got)
+	}
+	s.docker.change(func(d *fakeDocker) { d.images = []nodeinfo.Image{{ID: actual}, impostor} })
 	s.setCleanup(true, cred)
 	s.cleanupTick(node)
 	s.clock.advance(7 * 24 * time.Hour)
@@ -354,13 +363,17 @@ func TestImageCleanupRestartsGraceAfterUseBetweenScans(t *testing.T) {
 	s.cleanupTick(node)
 
 	s.clock.advance(6 * 24 * time.Hour)
-	app := s.createPrivateApp("worker")
-	s.deploy(app, "")
-	s.docker.change(func(d *fakeDocker) {
-		d.summary.Containers = []nodeinfo.Container{{ID: "ctr-1", ImageID: image.ID, State: "running"}}
-	})
+	app := s.createAppWithHealth("worker", "/ready", 1, 0)
+	dep := s.deploy(app, "")
+	s.runtime.beforeStart = func(context.Context) error {
+		s.runtime.addImageID("pantalan/"+app+":"+dep, image.ID)
+		return nil
+	}
+	s.health.check = func(context.Context, service.HTTPProbe) error { return errors.New("not ready") }
 	s.runQueued()
-	s.docker.change(func(d *fakeDocker) { d.summary.Containers = nil })
+	if got := s.readDeployment(app, dep); got.Status != "failed" || got.ImageID != image.ID {
+		t.Fatalf("Deployment = %+v, want it to have used the image and failed readiness", got)
+	}
 
 	s.clock.advance(24 * time.Hour)
 	if got := s.cleanupTick(node); got.Removed != 0 || got.Status != domain.ImageCleanupCompleted {

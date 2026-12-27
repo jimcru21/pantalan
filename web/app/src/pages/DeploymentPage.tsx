@@ -2,9 +2,14 @@ import type { ReactNode } from "react";
 import { useParams } from "react-router";
 import { type Deployment, DeploymentFailed } from "@/api/generated/domain";
 import { isEarlier, isNotFound, useApp } from "@/api/apps";
-import { isCancellable, useDeployment } from "@/api/deployments";
+import { isCancellable, rollbackImageStatus, useDeployment } from "@/api/deployments";
 import { CancelButton } from "@/apps/CancelButton";
-import { DeploymentLog, PlainLogLink, ServingAfterFailure } from "@/apps/DeploymentLog";
+import {
+  DeploymentLog,
+  PlainLogLink,
+  RollbackTarget,
+  ServingAfterFailure,
+} from "@/apps/DeploymentLog";
 import { DeploymentStatus } from "@/apps/DeploymentStatus";
 import { RedeployButton } from "@/apps/RedeployButton";
 import { Facts, Panel } from "@/components/panel";
@@ -59,17 +64,26 @@ export function DeploymentPage() {
       <Panel
         title="Deployment"
         action={
-          isEarlier(deployment.data) ? (
-            <RedeployButton
-              appId={appId}
-              deploymentId={deploymentId}
-              revision={revisionLabel(deployment.data)}
-            />
-          ) : (
-            isCancellable(deployment.data) && (
+          <div className="flex flex-wrap gap-2">
+            {deployment.data.rollback_available && (
+              <RedeployButton
+                appId={appId}
+                deploymentId={deploymentId}
+                revision="Commit"
+                rollback
+              />
+            )}
+            {isEarlier(deployment.data) && (
+              <RedeployButton
+                appId={appId}
+                deploymentId={deploymentId}
+                revision={revisionLabel(deployment.data)}
+              />
+            )}
+            {isCancellable(deployment.data) && (
               <CancelButton appId={appId} deploymentId={deploymentId} />
-            )
-          )
+            )}
+          </div>
         }
       >
         <Facts facts={facts(deployment.data)} />
@@ -103,6 +117,10 @@ function facts(d: Deployment): [string, ReactNode][] {
     ["Started", d.started_at ? utc(d.started_at) : <NotYet />],
     ["Finished", d.finished_at ? utc(d.finished_at) : <NotYet />],
   ];
+  const imageStatus = rollbackImageStatus(d);
+  if (imageStatus) rows.push(["Rollback image", imageStatus]);
+  if (d.rollback_of)
+    rows.push(["Rollback of", <RollbackTarget appId={d.app_id} targetId={d.rollback_of} />]);
   const took = formatTook(d);
   if (took) rows.push(["Took", took]);
   if (d.error) rows.push(["Error", <span className="text-destructive">{d.error}</span>]);

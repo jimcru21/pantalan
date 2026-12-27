@@ -41,7 +41,7 @@ type Deployment struct {
 	FinishedAt  *time.Time       `json:"finished_at,omitempty"`
 
 	// The Source the Deployment runs, as its App had it when it was asked
-	// for, so a rollback runs the same Source whatever the App has since.
+	// for, so a redeploy uses the original Source even after an App edit.
 	// An Image Deployment's image reference is its Ref.
 	BuildType      BuildType `json:"build_type"`
 	RepoURL        string    `json:"repo_url,omitempty"`
@@ -56,6 +56,12 @@ type Deployment struct {
 	// NodeID is the App Node it runs on, "" until it starts running.
 	NodeID     string `json:"node_id,omitempty"`
 	MoveNodeID string `json:"-"`
+
+	ImageID           string `json:"image_id,omitempty"` // immutable Docker image ID
+	RegistryImage     string `json:"-"`                  // transport reference relative to the Build Node registry
+	RollbackOf        string `json:"rollback_of,omitempty"`
+	ImageRetained     bool   `json:"image_retained,omitempty"`     // covered by automatic cleanup protection
+	RollbackAvailable bool   `json:"rollback_available,omitempty"` // eligible to try; the artifact might be gone
 }
 
 // AppDeploymentFacts holds the newest attempt, live presence and run state from one snapshot.

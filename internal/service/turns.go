@@ -314,8 +314,7 @@ func (t *Turns) OfDeployment(logs io.Writer) *DeploymentTurns {
 }
 
 // AppNode takes the Deployment's turn on its App Node n, whose Docker it is
-// about to use, until Done; see share. A build on its destination may
-// already hold this turn.
+// about to use, until Done or until it needs the Build Node first; see share.
 func (d *DeploymentTurns) AppNode(ctx context.Context, n domain.Node) error {
 	if d.done != nil {
 		return nil
@@ -342,13 +341,16 @@ func (d *DeploymentTurns) stageLocal(ctx context.Context, name, image string) er
 	return nil
 }
 
-// Build takes the turn of the Deployment's build on the Build Node n, until
-// done; see share. ready runs first and gets the Build Node ready to build:
-// it may wait there for a turn of its own, so it counts as waiting too.
+// Build takes the Deployment's shared Build Node turn until done. It gives
+// back any App Node turn first so a pull always takes Build before AppNode.
+// ready, if set, may take its own turn to prepare the Build Node.
 func (d *DeploymentTurns) Build(ctx context.Context, n domain.Node, ready func() error) (done func(), err error) {
+	d.releaseAppNode()
 	defer d.wait()()
-	if err := ready(); err != nil {
-		return nil, err
+	if ready != nil {
+		if err := ready(); err != nil {
+			return nil, err
+		}
 	}
 	return d.turns.share(ctx, n.ID, "the Build Node", d.logs)
 }
@@ -358,8 +360,13 @@ func (d *DeploymentTurns) Done() {
 	if d.staged != nil {
 		d.staged()
 	}
+	d.releaseAppNode()
+}
+
+func (d *DeploymentTurns) releaseAppNode() {
 	if d.done != nil {
 		d.done()
+		d.done = nil
 	}
 }
 

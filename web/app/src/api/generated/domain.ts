@@ -711,7 +711,7 @@ export interface Deployment {
   finished_at?: string /* RFC 3339 */;
   /**
    * The Source the Deployment runs, as its App had it when it was asked
-   * for, so a rollback runs the same Source whatever the App has since.
+   * for, so a redeploy uses the original Source even after an App edit.
    * An Image Deployment's image reference is its Ref.
    */
   build_type: BuildType;
@@ -723,6 +723,10 @@ export interface Deployment {
    * NodeID is the App Node it runs on, "" until it starts running.
    */
   node_id?: string;
+  image_id?: string; // immutable Docker image ID
+  rollback_of?: string;
+  image_retained?: boolean; // covered by automatic cleanup protection
+  rollback_available?: boolean; // eligible to try; the artifact might be gone
 }
 /**
  * AppDeploymentFacts holds the newest attempt, live presence and run state from one snapshot.
@@ -1143,6 +1147,7 @@ export interface LocalImage {
   tags: string[];
   size_bytes: number /* int64 */;
   blocked_by?: LocalImageBlock;
+  image_retained?: boolean;
 }
 /**
  * LocalImageInventory is a successful read of the selected Node's Docker.

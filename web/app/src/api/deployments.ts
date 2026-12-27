@@ -1,7 +1,14 @@
 // Deploying an App, and one Deployment by its App and ID.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { request } from "@/api/client";
-import { type Deployment, DeploymentBuilding, DeploymentQueued } from "@/api/generated/domain";
+import {
+  BuildImage,
+  type Deployment,
+  DeploymentBuilding,
+  DeploymentLive,
+  DeploymentQueued,
+  DeploymentSuperseded,
+} from "@/api/generated/domain";
 import {
   appKeys,
   isInProgress,
@@ -38,26 +45,44 @@ export function useDeployment(appId: string, id: string) {
   });
 }
 
-/**
- * Deploys an App. `mutate({})` deploys the App's branch (its latest
- * commit); `mutate({ redeployOf: id })` deploys the exact commit an earlier
- * Deployment resolved instead, which is how an App rolls back (the earlier
- * Deployment stays as it was). Each call queues its own Deployment: two
- * quick clicks are two Deployments, run in turn by the server.
- */
+/** Queues a new Deployment, a redeploy of an earlier revision, or an exact-image rollback. */
 export function useDeploy(appId: string) {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: ({ redeployOf, noCache }: { redeployOf?: string; noCache?: boolean }) =>
+    mutationFn: ({
+      redeployOf,
+      rollbackOf,
+      noCache,
+    }: {
+      redeployOf?: string;
+      rollbackOf?: string;
+      noCache?: boolean;
+    }) =>
       request<Deployment>(
-        redeployOf ? appPaths.redeploy(appId, redeployOf) : appPaths.deployments(appId),
-        { method: "POST", json: !redeployOf && noCache ? { no_cache: true } : undefined },
+        rollbackOf
+          ? appPaths.rollback(appId, rollbackOf)
+          : redeployOf
+            ? appPaths.redeploy(appId, redeployOf)
+            : appPaths.deployments(appId),
+        {
+          method: "POST",
+          json: !redeployOf && !rollbackOf && noCache ? { no_cache: true } : undefined,
+        },
       ),
     onSuccess: (dep) => {
       client.setQueryData(appKeys.deployment(appId, dep.id), dep);
       refreshAppDeployments(client, appId, { deploymentId: dep.id });
     },
   });
+}
+
+export function rollbackImageStatus(d: Deployment) {
+  if (
+    d.build_type === BuildImage ||
+    (d.status !== DeploymentLive && d.status !== DeploymentSuperseded)
+  )
+    return;
+  return d.image_retained ? "Retained for rollback" : "Image availability not guaranteed";
 }
 
 /** True for a Deployment the Admin can still cancel: queued or building. */

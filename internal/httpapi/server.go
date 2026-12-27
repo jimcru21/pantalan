@@ -5,7 +5,6 @@
 package httpapi
 
 import (
-	"context"
 	"log/slog"
 	"net/http"
 	"sync"
@@ -24,10 +23,8 @@ type Deps struct {
 	Apps     *service.AppService
 	Projects *service.ProjectService
 	// Nodes are the servers Pantalan manages.
-	Nodes            *service.NodeService
-	LocalImages      func(context.Context, string) (domain.LocalImageInventory, error)
-	DeleteLocalImage func(context.Context, string, string, []string) error
-	ImageCleanup     *service.ImageCleanupService
+	Nodes        *service.NodeService
+	ImageCleanup *service.ImageCleanupService
 	// Security reads and changes each Node's Firewall and SSH settings.
 	Security *service.NodeSecurity
 	SSHBans  *service.SSHBans
@@ -200,6 +197,7 @@ func NewHandler(deps Deps) http.Handler {
 	api.HandleFunc("POST /api/v1/apps/{id}/deployments", h.deploy)
 	api.HandleFunc("GET /api/v1/apps/{id}/deployments/{deploymentID}", h.getDeployment)
 	api.HandleFunc("POST /api/v1/apps/{id}/deployments/{deploymentID}/redeploy", h.redeploy)
+	api.HandleFunc("POST /api/v1/apps/{id}/deployments/{deploymentID}/rollback", h.rollbackDeployment)
 	api.HandleFunc("POST /api/v1/apps/{id}/deployments/{deploymentID}/cancel", h.cancelDeployment)
 	api.HandleFunc("GET /api/v1/apps/{id}/deployments/{deploymentID}/log", h.deploymentLog)
 	api.HandleFunc("GET /api/v1/apps/{id}/deployments/{deploymentID}/log/stream", h.streamDeploymentLog)

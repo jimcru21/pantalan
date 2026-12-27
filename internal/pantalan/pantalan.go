@@ -424,6 +424,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		Apps:                    store,
 		Deployments:             store,
 		RecordLocalImage:        imageCleanup.RecordStarted,
+		RecoverGitImage:         nodes.GitImageRecovery(e.BuildNodeRegistry, r.BuildNodeRegistryRelay),
 		Source:                  e.Source,
 		GitHub:                  github,
 		Builders:                builders,
@@ -550,17 +551,11 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	catalog := service.NewCatalogService(store, e.CatalogReleases)
 	templateSetups := service.NewTemplateSetupService(store, catalog, r.Apps, databases, deployer, log)
 	deps := httpapi.Deps{
-		Recovery:     recovery,
-		Apps:         r.Apps,
-		Projects:     service.NewProjectService(store, store, store, appNodes, adminTools),
-		Nodes:        r.Nodes,
-		ImageCleanup: imageCleanup,
-		LocalImages: func(ctx context.Context, id string) (domain.LocalImageInventory, error) {
-			return nodes.LocalImages(ctx, appNodes, e.LinkedImages, id)
-		},
-		DeleteLocalImage: func(ctx context.Context, node, image string, tags []string) error {
-			return nodes.DeleteLocalImage(ctx, appNodes, e.LinkedImages, node, image, tags, nil)
-		},
+		Recovery:               recovery,
+		Apps:                   r.Apps,
+		Projects:               service.NewProjectService(store, store, store, appNodes, adminTools),
+		Nodes:                  r.Nodes,
+		ImageCleanup:           imageCleanup,
 		Security:               service.NewNodeSecurity(nodes, e.Firewall, e.SSHStatus, e.SSHProtection),
 		SSHBans:                sshBans,
 		NodeSetup:              nodeSetup,

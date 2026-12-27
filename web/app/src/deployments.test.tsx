@@ -855,6 +855,53 @@ describe("the Deployment Log dialog", () => {
     expect(dialog).not.toHaveAccessibleDescription();
   });
 
+  it("opens a rollback Deployment from a retained image without redeploying its commit", async () => {
+    const target = aDeployment({
+      id: "dep-old",
+      app_id: app.id,
+      status: "superseded",
+      image_retained: true,
+      rollback_available: true,
+    });
+    const { dialog, calls, user } = await openDialog([target, live], target.id);
+    expect(within(dialog).getByText("Retained for rollback")).toBeVisible();
+    expect(within(dialog).getByRole("button", { name: "Redeploy this commit" })).toBeVisible();
+
+    const label = "Roll back to this image";
+    expect(createAgent().snapshot()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          label,
+          confirm: "Deploys this image with the App's current configuration",
+        }),
+      ]),
+    );
+    within(dialog).getByRole("button", { name: label }).focus();
+    await user.keyboard("{Enter}");
+
+    const page = await screen.findByRole("heading", { name: "Deployment dep-1", level: 1 });
+    expect(page).toBeVisible();
+    expect(screen.getByRole("link", { name: target.id })).toHaveAttribute(
+      "href",
+      `/apps/app7/deployments/${target.id}`,
+    );
+    expect(calls.filter(({ method }) => method === "POST").map(({ path }) => path)).toEqual([
+      `${historyPath}/${target.id}/rollback`,
+    ]);
+  });
+
+  it("offers rollback for a verifiable image outside retention", async () => {
+    const target = aDeployment({
+      id: "dep-old",
+      app_id: app.id,
+      status: "superseded",
+      rollback_available: true,
+    });
+    const { dialog } = await openDialog([target, live], target.id);
+    expect(within(dialog).getByText("Image availability not guaranteed")).toBeVisible();
+    expect(within(dialog).getByRole("button", { name: "Roll back to this image" })).toBeVisible();
+  });
+
   it("offers no Redeploy for a failed Deployment that never resolved a commit", async () => {
     const { dialog } = await openDialog([live, { ...failed, commit: "" }], "dep-bad");
 

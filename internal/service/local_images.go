@@ -157,17 +157,17 @@ func (s *NodeService) localImages(ctx context.Context, docker ImageDocker, id st
 }
 
 var (
-	fullLocalImageID     = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
-	ErrLocalImageBusy    = fmt.Errorf("%w: the Node is busy; try again when its work finishes", domain.ErrConflict)
-	ErrLocalImageChanged = fmt.Errorf("%w: the Local image or its tags changed; reload the inventory and confirm again", domain.ErrConflict)
-	ErrLocalImageInUse   = fmt.Errorf("%w: the Local image is in use", domain.ErrConflict)
-	ErrLocalImageDocker  = errors.New("Docker image operation failed")
+	fullLocalImageID      = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+	ErrLocalImageBusy     = fmt.Errorf("%w: the Node is busy; try again when its work finishes", domain.ErrConflict)
+	ErrLocalImageChanged  = fmt.Errorf("%w: the Local image or its tags changed; reload the inventory and confirm again", domain.ErrConflict)
+	ErrLocalImageRetained = fmt.Errorf("%w: this Local image is retained for Git rollback; confirm the loss of rollback before deleting it", domain.ErrConflict)
+	ErrLocalImageInUse    = fmt.Errorf("%w: the Local image is in use", domain.ErrConflict)
+	ErrLocalImageDocker   = errors.New("Docker image operation failed")
 )
 
-// DeleteLocalImage rechecks the confirmation and usage on one engine while
-// holding its Node turn. An optional check revalidates the caller's policy
-// against the current image and Docker evidence before deletion; it must not acquire that turn.
-func (s *NodeService) DeleteLocalImage(ctx context.Context, appNodes *AppNodes, linked LinkedImageDocker, nodeID, imageID string, tags []string, check func(domain.LocalImage, DockerInventory) error) error {
+// deleteLocalImage holds the Node turn through revalidation, removal and
+// recording the removal, so another Deployment can't use the image between them.
+func (s *NodeService) deleteLocalImage(ctx context.Context, appNodes *AppNodes, linked LinkedImageDocker, nodeID, imageID string, tags []string, check func(domain.LocalImage, DockerInventory) error, removed func() error) error {
 	if !fullLocalImageID.MatchString(imageID) {
 		return domain.InvalidField("image", "enter the full image ID from the inventory")
 	}
@@ -213,6 +213,9 @@ func (s *NodeService) DeleteLocalImage(ctx context.Context, appNodes *AppNodes, 
 	}
 	if err := docker.RemoveLocalImage(ctx, imageID); err != nil {
 		return imageEngineError(n, err)
+	}
+	if removed != nil {
+		return removed()
 	}
 	return nil
 }

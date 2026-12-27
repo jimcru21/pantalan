@@ -69,6 +69,14 @@ func (r *Runtime) RemoveImage(ctx context.Context, image string) error {
 	return err
 }
 
+func (r *Runtime) ImageID(ctx context.Context, ref string) (string, error) {
+	out, err := execx.Output(r.command(ctx, "image", "inspect", "--format", "{{.Id}}", ref))
+	if err != nil && (strings.Contains(err.Error(), "No such image") || strings.Contains(err.Error(), "No such object")) {
+		return "", fmt.Errorf("%w: %v", domain.ErrNotFound, err)
+	}
+	return strings.TrimSpace(out), err
+}
+
 // LoadImage loads the images of archive as docker load does.
 func (r *Runtime) LoadImage(ctx context.Context, archive io.Reader) error {
 	cmd := r.command(ctx, "image", "load", "--quiet")
@@ -84,6 +92,9 @@ func (r *Runtime) Start(ctx context.Context, spec service.ContainerSpec) (servic
 		"run", "--detach",
 		"--name", spec.Name,
 		"--network", spec.Network,
+	}
+	if len(spec.Image) == len("sha256:")+64 && strings.HasPrefix(spec.Image, "sha256:") {
+		args = append(args, "--pull=never")
 	}
 	if spec.AutoRemove {
 		args = append(args, "--rm")
@@ -234,7 +245,18 @@ func (r *Runtime) ContainerGeneration(ctx context.Context, idOrName string) (str
 }
 
 func (r *Runtime) ContainerImageID(ctx context.Context, containerID string) (string, error) {
-	return r.inspectState(ctx, containerID, "{{.Image}}")
+	if len(containerID) != 64 { // also accepts a name for callers without a recorded ID
+		return r.inspectState(ctx, containerID, "{{.Image}}")
+	}
+	out, err := r.inspectState(ctx, containerID, "{{.Id}} {{.Image}}")
+	if err != nil {
+		return "", err
+	}
+	id, image, ok := strings.Cut(out, " ")
+	if !ok || id != containerID {
+		return "", fmt.Errorf("container %s: %w", containerID, domain.ErrNotFound)
+	}
+	return image, nil
 }
 
 func (r *Runtime) inspectState(ctx context.Context, containerID, format string) (string, error) {
