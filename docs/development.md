@@ -202,6 +202,12 @@ Admin made by `pantalan admin create`, and stops it at the end. Every test
 fails if the browser's console reports a CSP violation. CI runs them in
 the `smoke` job; they aren't part of `make check`.
 
+On pull requests and pushes to `main`, CI selects checks from the complete
+diff. Documentation-only changes skip the test jobs. Dashboard-only changes
+skip the installer matrix, and changes limited to Go unit tests skip browser
+and installer tests. Mixed changes run the combined checks; unrecognized
+paths or an unavailable diff run all checks, as do release tags.
+
 ```sh
 make smoke-docker   # make build, then the suite in Playwright's Docker image
 make smoke          # on this machine: make build, then npm run smoke in web/app
