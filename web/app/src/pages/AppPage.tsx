@@ -748,7 +748,9 @@ function History({ deployments }: { deployments: Deployment[] }) {
               <DeploymentStatus status={d.status} />
             </Td>
             <Td>
-              <DeploymentLink deployment={d} />
+              <span className="text-code">
+                <DeploymentLink deployment={d} />
+              </span>
               {d.rollback_of && (
                 <span className="block text-muted-foreground">
                   Rollback of <RollbackTarget appId={d.app_id} targetId={d.rollback_of} />

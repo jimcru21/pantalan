@@ -75,10 +75,8 @@ func (s *Store) ForgetUnusedLocalImage(ctx context.Context, node, id string) err
 
 func refreshGitImageRetention(ctx context.Context, tx *sql.Tx, appID string, at time.Time) error {
 	const keep = `WITH keep AS (
-		SELECT node_id, image_id FROM (
-			SELECT node_id, image_id, on_current_node FROM git_rollback_images WHERE app_id = ?1
-			ORDER BY live DESC, last_success DESC, image_id DESC LIMIT 5
-		) WHERE on_current_node
+		SELECT node_id, image_id FROM git_rollback_images WHERE app_id = ?1
+		ORDER BY live DESC, last_success DESC, image_id DESC LIMIT 5
 	) `
 	const evicted = `app_id = ?1 AND (node_id, image_id) NOT IN (SELECT node_id, image_id FROM keep)`
 	// The grace period starts on eviction, unless another App still retains the image.
@@ -139,10 +137,9 @@ func (s *Store) MarkLocalImageRemoved(ctx context.Context, node, id string) erro
 // RecordManagedLocalImage records observed use, and immutable tag provenance if tag is nonempty.
 func (s *Store) RecordManagedLocalImage(ctx context.Context, node, id, tag string) error {
 	return s.inTx(ctx, func(tx *sql.Tx) error {
-		if tag != "" {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO managed_local_images (node_id, image_id, tag) VALUES (?, ?, ?) ON CONFLICT DO NOTHING`, node, id, tag); err != nil {
-				return err
-			}
+		// An empty tag records exact image presence without claiming tag ownership.
+		if _, err := tx.ExecContext(ctx, `INSERT INTO managed_local_images (node_id, image_id, tag) VALUES (?, ?, ?) ON CONFLICT DO NOTHING`, node, id, tag); err != nil {
+			return err
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM removed_local_images WHERE node_id = ? AND image_id = ?`, node, id); err != nil {
 			return err
@@ -161,7 +158,7 @@ func (s *Store) LocalImageUnusedSince(ctx context.Context, node, id string, befo
 }
 
 func (s *Store) ManagedLocalImageTags(ctx context.Context, node, id string) ([]string, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT tag FROM managed_local_images WHERE node_id = ? AND image_id = ?`, node, id)
+	rows, err := s.db.QueryContext(ctx, `SELECT tag FROM managed_local_images WHERE node_id = ? AND image_id = ? AND tag != ''`, node, id)
 	if err != nil {
 		return nil, err
 	}

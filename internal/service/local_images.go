@@ -165,13 +165,8 @@ var (
 	ErrLocalImageDocker   = errors.New("Docker image operation failed")
 )
 
-// DeleteLocalImage rechecks the confirmation and usage on one engine while
-// holding its Node turn. An optional check revalidates the caller's policy
-// against the current image and Docker evidence before deletion; it must not acquire that turn.
-func (s *NodeService) DeleteLocalImage(ctx context.Context, appNodes *AppNodes, linked LinkedImageDocker, nodeID, imageID string, tags []string, check func(domain.LocalImage, DockerInventory) error) error {
-	return s.deleteLocalImage(ctx, appNodes, linked, nodeID, imageID, tags, check, nil)
-}
-
+// deleteLocalImage holds the Node turn through revalidation, removal and
+// recording the removal, so another Deployment can't use the image between them.
 func (s *NodeService) deleteLocalImage(ctx context.Context, appNodes *AppNodes, linked LinkedImageDocker, nodeID, imageID string, tags []string, check func(domain.LocalImage, DockerInventory) error, removed func() error) error {
 	if !fullLocalImageID.MatchString(imageID) {
 		return domain.InvalidField("image", "enter the full image ID from the inventory")

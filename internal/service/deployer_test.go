@@ -28,9 +28,9 @@ func TestGitRollbackVerifiesRegistryRecoveryBeforeCutover(t *testing.T) {
 			ctx := t.Context()
 			h := newHarness(t)
 			var original domain.Deployment
-			h.recoverGitImage = func(_ context.Context, req service.BuildRequest, ref string) error {
-				if ref != original.Image {
-					t.Fatalf("recovery reference = %q, want %q", ref, original.Image)
+			h.recoverGitImage = func(_ context.Context, req service.BuildRequest, refs []string, verify func(string) error) error {
+				if !slices.Equal(refs, []string{original.Image}) {
+					t.Fatalf("recovery references = %q, want only %q", refs, original.Image)
 				}
 				id := original.ImageID
 				switch tc.name {
@@ -40,7 +40,7 @@ func TestGitRollbackVerifiesRegistryRecoveryBeforeCutover(t *testing.T) {
 					return errors.New("manifest unknown")
 				}
 				h.runtime.images[req.Image] = id
-				return nil
+				return verify(refs[0])
 			}
 			h.wire()
 			app := h.createApp(t, "web")
@@ -191,7 +191,7 @@ type harness struct {
 	router          *fakeRouter
 	scheduler       *fakeScheduler
 	builder         service.Builder // fakeBuilder{} when nil
-	recoverGitImage func(context.Context, service.BuildRequest, string) error
+	recoverGitImage func(context.Context, service.BuildRequest, []string, func(string) error) error
 	serving         *service.Serving
 	certs           *service.CertificateService
 	dns             *service.DNSService

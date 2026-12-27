@@ -25,7 +25,7 @@ type DeployerDeps struct {
 	Apps                  AppRepository
 	Deployments           DeploymentRepository
 	RecordLocalImage      func(context.Context, domain.Deployment) error
-	RecoverGitImage       func(context.Context, BuildRequest, string) error
+	RecoverGitImage       func(context.Context, BuildRequest, []string, func(string) error) error
 	Recovery              *RecoveryMode
 	VolumeCaptures        VolumeCaptureStore
 	VolumeSets            VolumeSetStore

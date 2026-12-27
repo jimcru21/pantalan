@@ -484,6 +484,12 @@ type WebhookSender interface {
 type DeploymentRepository interface {
 	// SaveDeployment inserts or replaces a deployment by ID.
 	SaveDeployment(ctx context.Context, dep domain.Deployment) error
+	// RememberDeploymentImage records an image ID established from the original
+	// container only if the Deployment doesn't already have one.
+	RememberDeploymentImage(ctx context.Context, id, imageID string, at time.Time) error
+	// GitImageRegistryRefs lists distinct registry tags recorded by successful
+	// Git Deployments of this App for the exact image, newest first.
+	GitImageRegistryRefs(ctx context.Context, appID, imageID string) ([]string, error)
 	// SetDeploymentUpstream updates only the address, never lifecycle state.
 	SetDeploymentUpstream(ctx context.Context, id, upstream string) error
 	// CommitAppMove makes the destination live and assigned in the same write.

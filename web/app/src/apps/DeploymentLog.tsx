@@ -124,7 +124,7 @@ export function DeploymentLink({
             <Fact term="Started">{formatUTCDateTime(startedAt(d))} UTC</Fact>
             <Fact term="Took">{formatTook(d) ?? <NotYet />}</Fact>
             {d.rollback_of && (
-              <Fact term="Rollback of" mono>
+              <Fact term="Rollback of">
                 <RollbackTarget appId={d.app_id} targetId={d.rollback_of} />
               </Fact>
             )}

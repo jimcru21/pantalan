@@ -47,7 +47,7 @@ func TestGitImageRetentionRefreshesOnRollbackAndStartsGraceAtEviction(t *testing
 			BuildType: domain.BuildDockerfile, Status: status, ImageID: fmt.Sprintf("sha256:%064x", i+7),
 			CreatedAt: finished, FinishedAt: &finished}))
 	}
-	wantRetained := func(want []string) {
+	wantRetained := func(node string, want []string) {
 		t.Helper()
 		got, err := s.RetainedLocalImages(ctx, node)
 		must(err)
@@ -55,7 +55,7 @@ func TestGitImageRetentionRefreshesOnRollbackAndStartsGraceAtEviction(t *testing
 			t.Fatalf("retained images = %v, want %v", got, want)
 		}
 	}
-	wantRetained(ids[1:])
+	wantRetained(node, ids[1:])
 	for _, offset := range []time.Duration{-time.Nanosecond, 0} {
 		now := eviction.Add(grace + offset)
 		got, err := s.ObserveUnusedLocalImages(ctx, node, ids, now, now.Add(-grace))
@@ -85,7 +85,8 @@ func TestGitImageRetentionRefreshesOnRollbackAndStartsGraceAtEviction(t *testing
 	rollback.ImageID, rollback.RegistryImage = first.ImageID, "pantalan/web:1"
 	rollback.Status, rollback.FinishedAt = domain.DeploymentLive, &rolledAt
 	must(s.SaveDeployment(ctx, rollback))
-	wantRetained(append([]string{ids[0]}, ids[2:]...))
+	ranked := append([]string{ids[0]}, ids[2:]...)
+	wantRetained(node, ranked)
 	got, err := s.ObserveUnusedLocalImages(ctx, node, ids, rolledAt.Add(grace), rolledAt)
 	must(err)
 	if !slices.Equal(got, ids[1:2]) {
@@ -135,11 +136,152 @@ func TestGitImageRetentionRefreshesOnRollbackAndStartsGraceAtEviction(t *testing
 		}))
 	}
 	must(s.SetAppNode(ctx, app, other))
-	wantRetained(nil)
-	retained, err := s.RetainedLocalImages(ctx, other)
+	wantRetained(node, nil)
+	wantRetained(other, ranked)
+
+	checkHistory := func(id string, want bool) {
+		t.Helper()
+		d, err := s.GetDeployment(ctx, id)
+		must(err)
+		if d.ImageRetained != want || !d.RollbackAvailable {
+			t.Fatalf("history for %s on new Node: retained=%t, rollback available=%t; want retained=%t, rollback available=true",
+				id, d.ImageRetained, d.RollbackAvailable, want)
+		}
+	}
+	checkHistory("5", true)  // Same-App successful Deployment exists on the new Node.
+	checkHistory("3", false) // The image was observed only on the previous Node.
+	checkHistory("2", false) // An unranked image.
+
+	failedAt := rolledAt.Add(time.Hour)
+	for _, original := range []struct{ deployment, image string }{{"3", ids[2]}, {"2", ids[1]}} {
+		must(s.SaveDeployment(ctx, domain.Deployment{
+			ID: "failed-" + original.deployment, AppID: app, NodeID: other, BuildType: domain.BuildDockerfile,
+			ImageID: original.image, Status: domain.DeploymentFailed, RollbackOf: original.deployment,
+			CreatedAt: failedAt, FinishedAt: &failedAt,
+		}))
+		checkHistory(original.deployment, false)
+		must(s.RecordManagedLocalImage(ctx, other, original.image, ""))
+	}
+	wantRetained(other, ranked)
+	checkHistory("3", true)  // Exact image observed by ID during a failed rollback.
+	checkHistory("2", false) // A failed rollback cannot promote an unranked image.
+
+	protected, err := s.LocalImageRetained(ctx, other, ids[2])
 	must(err)
-	if len(retained) != 1 || !retained[ids[4]] {
-		t.Fatalf("retention on new Node = %v, want only %s, which is in the App's five newest and observed there", retained, ids[4])
+	if !protected {
+		t.Fatal("manual removal policy did not protect the verified ranked image")
+	}
+	eligible, err := s.ObserveUnusedLocalImages(ctx, other, ids[1:3], failedAt, failedAt)
+	must(err)
+	if !slices.Equal(eligible, ids[1:2]) {
+		t.Fatalf("eligible on new Node = %v, want only unranked image %s", eligible, ids[1])
+	}
+	must(s.MarkLocalImageRemoved(ctx, other, ids[2]))
+	checkHistory("3", false)
+}
+
+func TestRememberDeploymentImagePreservesLegacyHistory(t *testing.T) {
+	ctx := t.Context()
+	s, err := Open(ctx, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	const node = domain.FirstNodeID
+	at := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	must(s.CreateProject(ctx, domain.Project{ID: "p", Name: "Project", CreatedAt: at}))
+	must(s.CreateApp(ctx, domain.App{ID: "web", ProjectID: "p", NodeID: node, Name: "web", CreatedAt: at}))
+	for i := 1; i <= 5; i++ {
+		created := at.Add(time.Duration(i) * time.Hour)
+		must(s.SaveDeployment(ctx, domain.Deployment{ID: fmt.Sprint(i), AppID: "web", NodeID: node,
+			BuildType: domain.BuildRailpack, Status: domain.DeploymentSuperseded,
+			ImageID: fmt.Sprintf("sha256:%064x", i), CreatedAt: created}))
+	}
+	legacy := domain.Deployment{
+		ID: "legacy", AppID: "web", NodeID: node, ContainerID: "original-container", Commit: "original-commit",
+		BuildType: domain.BuildRailpack, Status: domain.DeploymentLive, CreatedAt: at.Add(6 * time.Hour),
+	}
+	must(s.SaveDeployment(ctx, legacy))
+	legacy.Status = domain.DeploymentSuperseded
+	must(s.SaveDeployment(ctx, legacy))
+
+	discovered := at.Add(48 * time.Hour)
+	imageID := fmt.Sprintf("sha256:%064x", 6)
+	must(s.RememberDeploymentImage(ctx, legacy.ID, imageID, discovered))
+	must(s.RememberDeploymentImage(ctx, legacy.ID, fmt.Sprintf("sha256:%064x", 7), discovered.Add(time.Hour)))
+	got, err := s.GetDeployment(ctx, legacy.ID)
+	must(err)
+	if got.ImageID != imageID || !got.ImageRetained || got.Status != legacy.Status ||
+		got.Commit != legacy.Commit || got.ContainerID != legacy.ContainerID {
+		t.Fatalf("remembered legacy Deployment = %+v", got)
+	}
+	must(s.SaveDeployment(ctx, legacy)) // A stale snapshot must not clear the discovered identity.
+	got, err = s.GetDeployment(ctx, legacy.ID)
+	must(err)
+	if got.ImageID != imageID {
+		t.Fatalf("legacy image after stale save = %q, want %q", got.ImageID, imageID)
+	}
+
+	evictedID := fmt.Sprintf("sha256:%064x", 1)
+	for _, cutoff := range []time.Time{discovered.Add(-time.Nanosecond), discovered} {
+		eligible, err := s.ObserveUnusedLocalImages(ctx, node, []string{evictedID}, discovered, cutoff)
+		must(err)
+		if (len(eligible) != 0) != cutoff.Equal(discovered) {
+			t.Fatalf("eligible at %v = %v, want %s eligible only from discovery", cutoff, eligible, evictedID)
+		}
+	}
+}
+
+func TestGitImageRegistryRefsReturnsNewestDistinctSuccessfulSameAppTags(t *testing.T) {
+	ctx := t.Context()
+	s, err := Open(ctx, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	const node = domain.FirstNodeID
+	at := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	must(s.CreateProject(ctx, domain.Project{ID: "p", Name: "Project", CreatedAt: at}))
+	for _, app := range []string{"web", "other"} {
+		must(s.CreateApp(ctx, domain.App{ID: app, ProjectID: "p", NodeID: node, Name: app, CreatedAt: at}))
+	}
+	imageID, otherID := fmt.Sprintf("sha256:%064x", 1), fmt.Sprintf("sha256:%064x", 2)
+	for i, row := range []struct {
+		app, image, ref string
+		build           domain.BuildType
+		status          domain.DeploymentStatus
+	}{
+		{"web", imageID, "registry/web:z-repeated", domain.BuildDockerfile, domain.DeploymentSuperseded},
+		{"web", imageID, "registry/web:a-older", domain.BuildDockerfile, domain.DeploymentSuperseded},
+		{"web", imageID, "registry/web:z-repeated", domain.BuildRailpack, domain.DeploymentLive},
+		{"web", imageID, "", domain.BuildRailpack, domain.DeploymentSuperseded},
+		{"web", imageID, "registry/web:failed", domain.BuildDockerfile, domain.DeploymentFailed},
+		{"web", otherID, "registry/web:other-image", domain.BuildDockerfile, domain.DeploymentSuperseded},
+		{"other", imageID, "registry/other:other-app", domain.BuildDockerfile, domain.DeploymentSuperseded},
+		{"web", imageID, "registry/web:non-git", domain.BuildImage, domain.DeploymentSuperseded},
+	} {
+		finished := at.Add(time.Duration(i+1) * time.Hour)
+		must(s.SaveDeployment(ctx, domain.Deployment{ID: fmt.Sprint(i), AppID: row.app, NodeID: node,
+			BuildType: row.build, Status: row.status, ImageID: row.image, RegistryImage: row.ref,
+			CreatedAt: at, FinishedAt: &finished}))
+	}
+	refs, err := s.GitImageRegistryRefs(ctx, "web", imageID)
+	must(err)
+	if want := []string{"registry/web:z-repeated", "registry/web:a-older"}; !slices.Equal(refs, want) {
+		t.Fatalf("registry refs = %v, want %v", refs, want)
 	}
 }
 

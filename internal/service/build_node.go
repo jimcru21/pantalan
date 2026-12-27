@@ -99,13 +99,11 @@ func (b whereBuilt) Build(ctx context.Context, req BuildRequest) error {
 }
 
 // GitImageRecovery pulls an already-built Git image through the same
-// App-scoped registry relay as a regular Build Node deployment.
-func (s *NodeService) GitImageRecovery(registry, relay string) func(context.Context, BuildRequest, string) error {
+// App-scoped registry relay as a regular Build Node deployment. It tries
+// recorded refs in order, until verify accepts a pull.
+func (s *NodeService) GitImageRecovery(registry, relay string) func(context.Context, BuildRequest, []string, func(string) error) error {
 	b := whereBuilt{nodes: s, registry: registry, relay: relay}
-	return func(ctx context.Context, req BuildRequest, image string) error {
-		if domain.ImageName(image) != imageRepository(req.AppID) {
-			return fmt.Errorf("no Build Node registry reference is known for this image")
-		}
+	return func(ctx context.Context, req BuildRequest, refs []string, verify func(string) error) error {
 		n, ok, err := s.buildNode(ctx)
 		if err != nil {
 			return err
@@ -116,7 +114,34 @@ func (s *NodeService) GitImageRecovery(registry, relay string) func(context.Cont
 		if err := s.awaitAgent(ctx, n.ID, "the Build Node "+n.Name, req.Logs); err != nil {
 			return fmt.Errorf("the Build Node %s can't be reached: %w", n.Name, err)
 		}
-		return b.pull(ctx, n, req, image)
+		done, err := req.turns.Build(ctx, n, nil)
+		if err != nil {
+			return err
+		}
+		defer done()
+		repository := imageRepository(req.AppID)
+		var lastErr error
+		for _, ref := range refs {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if domain.ImageName(ref) != repository {
+				continue
+			}
+			err := b.pull(ctx, n, req, ref)
+			if err == nil {
+				err = verify(ref)
+				if err == nil {
+					return nil
+				}
+			}
+			fmt.Fprintf(req.Logs, "==> registry recovery from %s failed: %v\n", ref, err)
+			lastErr = err
+		}
+		if lastErr == nil {
+			return fmt.Errorf("no Build Node registry reference is known for this image")
+		}
+		return lastErr
 	}
 }
 

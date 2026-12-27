@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 
 	"github.com/pantalan/pantalan/internal/domain"
 )
@@ -37,11 +38,17 @@ func (d *Deployer) Rollback(ctx context.Context, appID, deploymentID string) (do
 			return domain.Deployment{}, fmt.Errorf("reach the current App Node to verify the original container: %w", err)
 		}
 		id, err = rt.ContainerImageID(ctx, target.ContainerID)
-		if err != nil && !errors.Is(err, domain.ErrNotFound) {
+		if errors.Is(err, domain.ErrNotFound) {
+			return domain.Deployment{}, unknown
+		}
+		if err != nil {
 			return domain.Deployment{}, fmt.Errorf("verify the original container: %w", err)
 		}
 		if !fullLocalImageID.MatchString(id) {
 			return domain.Deployment{}, unknown
+		}
+		if err := d.deps.Deployments.RememberDeploymentImage(ctx, target.ID, id, d.now().UTC()); err != nil {
+			return domain.Deployment{}, fmt.Errorf("record the original container's image ID: %w", err)
 		}
 	}
 	registryImage := target.RegistryImage
@@ -83,24 +90,38 @@ func (d *Deployer) restoreGitImage(ctx context.Context, dep *domain.Deployment, 
 		return fmt.Errorf("inspect the rollback image on the current App Node: %w", err)
 	}
 	fmt.Fprintln(logs, "==> the exact image is missing on the current App Node")
-	if d.deps.RecoverGitImage == nil || dep.RegistryImage == "" {
+	if d.deps.RecoverGitImage == nil {
+		return fmt.Errorf("the rollback image is unavailable; choose another Deployment or explicitly redeploy the commit")
+	}
+	refs, err := d.deps.Deployments.GitImageRegistryRefs(ctx, dep.AppID, dep.ImageID)
+	if err != nil {
+		return fmt.Errorf("find registry references for the rollback image: %w", err)
+	}
+	if ref := dep.RegistryImage; ref != "" {
+		refs = slices.DeleteFunc(refs, func(candidate string) bool { return candidate == ref })
+		refs = slices.Insert(refs, 0, ref)
+	}
+	if len(refs) == 0 {
 		return fmt.Errorf("the rollback image is unavailable; choose another Deployment or explicitly redeploy the commit")
 	}
 	dep.Image = localImage(dep.AppID, dep.ID)
 	req := BuildRequest{AppID: dep.AppID, Image: dep.Image, Logs: logs, Node: node, Runtime: rt, turns: turns}
-	if err := d.deps.RecoverGitImage(ctx, req, dep.RegistryImage); err != nil {
+	if err := d.deps.RecoverGitImage(ctx, req, refs, func(ref string) error {
+		id, err := rt.ImageID(ctx, dep.Image)
+		if err == nil && id == dep.ImageID {
+			dep.RegistryImage = ref
+			fmt.Fprintln(logs, "==> verified the recovered image on the current App Node")
+			return nil
+		}
+		if rmErr := rt.RemoveImage(context.WithoutCancel(ctx), dep.Image); rmErr != nil && !errors.Is(rmErr, domain.ErrNotFound) {
+			fmt.Fprintf(logs, "==> could not remove the unverified rollback image tag: %v\n", rmErr)
+		}
+		if err != nil {
+			return fmt.Errorf("could not verify the recovered rollback image: %w", err)
+		}
+		return fmt.Errorf("the recovered rollback image does not match: expected %s, got %s", dep.ImageID, id)
+	}); err != nil {
 		return fmt.Errorf("the rollback image is unavailable: %w; choose another Deployment or explicitly redeploy the commit", err)
 	}
-	id, err = rt.ImageID(ctx, dep.Image)
-	if err == nil && id == dep.ImageID {
-		fmt.Fprintln(logs, "==> verified the recovered image on the current App Node")
-		return nil
-	}
-	if rmErr := rt.RemoveImage(context.WithoutCancel(ctx), dep.Image); rmErr != nil && !errors.Is(rmErr, domain.ErrNotFound) {
-		fmt.Fprintf(logs, "==> could not remove the unverified rollback image tag: %v\n", rmErr)
-	}
-	if err != nil {
-		return fmt.Errorf("could not verify the recovered rollback image: %w", err)
-	}
-	return fmt.Errorf("the recovered rollback image does not match: expected %s, got %s; choose another Deployment or explicitly redeploy the commit", dep.ImageID, id)
+	return nil
 }

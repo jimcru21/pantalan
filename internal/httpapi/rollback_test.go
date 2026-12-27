@@ -5,8 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/pantalan/pantalan/internal/domain"
 	"github.com/pantalan/pantalan/internal/nodeinfo"
@@ -105,6 +108,150 @@ func TestGitRollbackUsesOriginalImageWithUnavailableSource(t *testing.T) {
 				t.Errorf("rollback did not start one container with current Env Vars and port: %v", ids)
 			}
 		})
+	}
+}
+
+func TestGitRollbackRegistryRecoveryWaitsForBuildNodeRefresh(t *testing.T) {
+	s := newSeam(t)
+	build, _, agent := s.readyBuildNode("builder")
+	node, _, _ := s.readyAppNode("workloads")
+	s.onNode(node)
+	app := s.createPrivateApp("web")
+	earlier := s.deploy(app, "v1")
+	s.deploy(app, "v2")
+	s.runQueued()
+	rt := s.appNode(node)
+	original := s.readDeployment(app, earlier)
+	if err := rt.RemoveImage(t.Context(), original.Image); err != nil {
+		t.Fatal(err)
+	}
+	pulls := len(rt.pulls())
+	upgrade := agent.packages.hold()
+	release := sync.OnceFunc(func() { close(upgrade.release) })
+	defer release()
+	if got := s.do(http.MethodPost, "/api/v1/nodes/"+build+"/refresh", "", withToken(adminToken)); got.status != http.StatusAccepted {
+		t.Fatalf("Build Node refresh = %d %s", got.status, got.body)
+	}
+	upgrade.waitBegan(t)
+
+	rollback := decodeDeployment(t, "rollback", s.rollback(app, earlier, withToken(adminToken)), http.StatusAccepted)
+	done := s.runQueuedInBackground()
+	s.waitForDeploymentLog(app, rollback.ID, "==> waiting for work on the Build Node to finish")
+	if got := len(rt.pulls()); got != pulls {
+		t.Errorf("started a registry pull during the Build Node refresh")
+	}
+	release()
+	<-done
+	if got := s.readDeployment(app, rollback.ID); got.Status != "live" || got.ImageID != original.ImageID {
+		t.Fatalf("rollback did not recover after the refresh: %+v\n%s", got, s.plainLog(app, got.ID))
+	}
+}
+
+func TestGitRollbackRecoversIdenticalImageFromAnotherRegistryTag(t *testing.T) {
+	registry := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "/expired-") {
+			http.NotFound(w, r)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(registry.Close)
+	s := newSeam(t, withBuildNodeRegistry(registry.Listener.Addr().String()))
+	s.readyBuildNode("builder")
+	app := s.createPrivateApp("web")
+	availableID := s.deploy(app, "original")
+	s.deploy(app, "next")
+	s.runQueued()
+	available, err := s.store.GetDeployment(t.Context(), availableID)
+	if err != nil || available.Status != domain.DeploymentSuperseded || available.ImageID == "" {
+		t.Fatalf("available artifact = %+v, %v", available, err)
+	}
+	for i, id := range []string{"expired-target", "expired-newest"} {
+		same := available
+		same.ID = id
+		same.Image = "pantalan/" + app + ":" + id
+		same.RegistryImage = same.Image
+		finished := available.FinishedAt.Add(time.Duration(2*i-1) * time.Second)
+		same.FinishedAt = &finished
+		if err := s.store.SaveDeployment(t.Context(), same); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.runtime.RemoveImage(t.Context(), available.Image); err != nil {
+		t.Fatal(err)
+	}
+
+	rollback := decodeDeployment(t, "rollback", s.rollback(app, "expired-target", withToken(adminToken)), http.StatusAccepted)
+	s.runQueued()
+	if got := s.readDeployment(app, rollback.ID); got.Status != "live" || got.ImageID != available.ImageID {
+		t.Errorf("rollback did not recover the identical unexpired copy: %+v\n%s", got, s.plainLog(app, got.ID))
+	}
+	if pulls := s.runtime.pulls(); len(pulls) < 4 || !strings.HasSuffix(pulls[len(pulls)-1], "/"+available.RegistryImage) {
+		t.Errorf("did not recover using the other registry tag: %v", pulls)
+	}
+}
+
+func TestGitRollbackRemembersLegacyIdentityAfterItsContainerIsGone(t *testing.T) {
+	s := newSeam(t)
+	app := s.createPrivateApp("web")
+	original := s.deploy(app, "v1")
+	s.runQueued()
+	legacy, err := s.store.GetDeployment(t.Context(), original)
+	if err != nil || legacy.ImageID == "" {
+		t.Fatalf("original deployment = %+v, %v", legacy, err)
+	}
+	id := legacy.ImageID
+	legacy.ImageID = ""
+	if err := s.store.SaveDeployment(t.Context(), legacy); err != nil {
+		t.Fatal(err)
+	}
+
+	for range 2 {
+		rollback := decodeDeployment(t, "rollback", s.rollback(app, original, withToken(adminToken)), http.StatusAccepted)
+		s.runQueued()
+		if got := s.readDeployment(app, rollback.ID); got.Status != "live" || got.ImageID != id {
+			t.Fatalf("rollback of legacy deployment = %+v\n%s", got, s.plainLog(app, got.ID))
+		}
+		if got := s.readDeployment(app, original); got.ImageID != id {
+			t.Errorf("verified identity on the original deployment = %q, want %q", got.ImageID, id)
+		}
+	}
+}
+
+func TestGitRollbackDoesNotTransferImagesFromPreviousAppNode(t *testing.T) {
+	s := newSeam(t)
+	app := s.createPrivateApp("web")
+	old := s.deploy(app, "v1")
+	s.deploy(app, "v2")
+	s.runQueued()
+	original := s.readDeployment(app, old)
+	node, _, _ := s.readyAppNode("workloads")
+	if got := s.moveNode(app, node); got.status != http.StatusAccepted {
+		t.Fatalf("App Node move = %d %s", got.status, got.body)
+	}
+	s.runQueued()
+	path := "/api/v1/apps/" + app + "/deployments"
+	deployments := s.get(path, withToken(adminToken))
+	var moved string
+	for _, d := range decode[[]deployment](t, deployments) {
+		if d.Status == "live" {
+			moved = d.ID
+		}
+	}
+	if got := s.get("/api/v1/apps/"+app, withToken(adminToken)); moved == "" || field(t, got, "node_id") != node {
+		t.Fatalf("App did not go live on the new Node: %s", got.body)
+	}
+	if _, err := s.runtime.ImageID(t.Context(), original.ImageID); err != nil {
+		t.Fatalf("original image should still be present on the previous Node: %v", err)
+	}
+
+	rollback := decodeDeployment(t, "rollback", s.rollback(app, old, withToken(adminToken)), http.StatusAccepted)
+	s.runQueued()
+	if got := s.readDeployment(app, rollback.ID); got.Status != "failed" || !strings.Contains(got.Error, "the rollback image is unavailable") {
+		t.Errorf("rollback should not use the image from the previous Node: %+v", got)
+	}
+	if got := s.deploymentStatus(app, moved); got != "live" {
+		t.Errorf("the moved Deployment was replaced by the failed rollback: %s", got)
 	}
 }
 

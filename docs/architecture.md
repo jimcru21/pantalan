@@ -900,8 +900,10 @@ Apps reconnect by the same name.
   waits to waits behind it, logging `==> waiting for the App Node <name> to
   be brought up to date`. It waits while `building`, so a cancel ends the
   wait at once. A Deployment may wait for its turn on its App Node while its
-  build has one on the Build Node, never the other way round, and a
-  Node refresh runs on one Node at a time, so they can't deadlock.
+  build has one on the Build Node, never the other way round. A rollback
+  releases its App Node turn after a Local image miss and takes the
+  Build Node's turn before reacquiring the App Node's for recovery.
+  A Node refresh runs on one Node at a time, so they can't deadlock.
 - **Databases and a Node refresh.** Work on a Database on an added App Node
   takes its turn there until it ends, however it ends: a Backup;
   a restore, its "Before restore" Backup included; a start (create, Start,

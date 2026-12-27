@@ -711,7 +711,7 @@ export interface Deployment {
   finished_at?: string /* RFC 3339 */;
   /**
    * The Source the Deployment runs, as its App had it when it was asked
-   * for, so a rollback runs the same Source whatever the App has since.
+   * for, so a redeploy uses the original Source even after an App edit.
    * An Image Deployment's image reference is its Ref.
    */
   build_type: BuildType;

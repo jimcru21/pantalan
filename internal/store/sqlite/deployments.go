@@ -22,6 +22,12 @@ const deploymentReadColumns = deploymentColumns + `,
 		SELECT 1 FROM git_retained_images AS retained
 		WHERE retained.app_id = deployments.app_id AND retained.node_id = ` + deploymentAppNode + `
 			AND retained.image_id = deployments.image_id
+			AND (EXISTS (SELECT 1 FROM deployments AS observed
+				WHERE observed.app_id = retained.app_id AND observed.image_id = retained.image_id
+					AND observed.node_id = retained.node_id AND observed.status IN ('live', 'superseded')
+					AND observed.build_type IN ('dockerfile', 'railpack') AND observed.image_id != '')
+				OR EXISTS (SELECT 1 FROM managed_local_images AS managed
+					WHERE managed.node_id = retained.node_id AND managed.image_id = retained.image_id))
 			AND NOT EXISTS (SELECT 1 FROM removed_local_images AS removed
 				WHERE removed.node_id = retained.node_id AND removed.image_id = retained.image_id)
 	),
@@ -41,6 +47,40 @@ func (s *Store) SaveDeployment(ctx context.Context, dep domain.Deployment) error
 		}
 		return refreshGitImageRetention(ctx, tx, dep.AppID, deploymentSuccessTime(dep))
 	})
+}
+
+func (s *Store) RememberDeploymentImage(ctx context.Context, id, imageID string, at time.Time) error {
+	return s.inTx(ctx, func(tx *sql.Tx) error {
+		var appID string
+		err := tx.QueryRowContext(ctx, `UPDATE deployments SET image_id = ?
+			WHERE id = ? AND image_id = '' RETURNING app_id`, imageID, id).Scan(&appID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		return refreshGitImageRetention(ctx, tx, appID, at)
+	})
+}
+
+func (s *Store) GitImageRegistryRefs(ctx context.Context, appID, imageID string) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT registry_image FROM deployments
+		WHERE app_id = ? AND image_id = ? AND image_id != '' AND registry_image != '' AND `+deploymentSucceededGit+`
+		GROUP BY registry_image ORDER BY max(COALESCE(finished_at, created_at)) DESC, registry_image`, appID, imageID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var refs []string
+	for rows.Next() {
+		var ref string
+		if err := rows.Scan(&ref); err != nil {
+			return nil, err
+		}
+		refs = append(refs, ref)
+	}
+	return refs, rows.Err()
 }
 
 func deploymentSuccessTime(dep domain.Deployment) time.Time {
@@ -72,7 +112,8 @@ func saveDeployment(ctx context.Context, db interface {
 			build_stage = excluded.build_stage, container_id = excluded.container_id, upstream = excluded.upstream, port = excluded.port,
 			status = excluded.status, error = excluded.error, created_at = excluded.created_at,
 			started_at = excluded.started_at, finished_at = excluded.finished_at, node_id = excluded.node_id, no_cache = excluded.no_cache,
-			image_id = excluded.image_id, registry_image = excluded.registry_image, rollback_of = excluded.rollback_of`,
+			image_id = COALESCE(NULLIF(excluded.image_id, ''), deployments.image_id),
+			registry_image = excluded.registry_image, rollback_of = excluded.rollback_of`,
 		dep.ID, dep.AppID, dep.Ref, dep.Commit, dep.Image,
 		string(dep.BuildType), dep.RepoURL, dep.DockerfilePath, dep.DockerContext, dep.BuildStage, dep.ContainerID, dep.Upstream, dep.Port,
 		string(dep.Status), dep.Error, formatTime(dep.CreatedAt), startedAt, finishedAt, dep.NodeID, dep.MoveNodeID, dep.NoCache,
