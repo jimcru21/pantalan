@@ -21,6 +21,13 @@ type BackupDestinationRequest struct {
 	SecretKey string                `json:"secret_key"`
 }
 
+// BackupReadCredentials authorize reading an S3 Backup object.
+type BackupReadCredentials struct {
+	AccessKey    string `json:"access_key"`
+	SecretKey    string `json:"secret_key"`
+	SessionToken string `json:"session_token,omitempty"`
+}
+
 func (h *handler) backupDestination(w http.ResponseWriter, r *http.Request) {
 	d, err := h.deps.Databases.BackupDestination(r.Context())
 	h.writeBackupDestination(w, d, err)

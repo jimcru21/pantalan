@@ -131,7 +131,8 @@ type Database struct {
 	Error string `json:"error,omitempty"`
 	// RestoreError is why its last restore failed, with the last lines
 	// of output and the "Before restore" Backup to get back with.
-	RestoreError string `json:"restore_error,omitempty"`
+	RestoreError string               `json:"restore_error,omitempty"`
+	RestoreFence DatabaseRestoreFence `json:"-"`
 	// OutOfMemoryAt is when the kernel last killed something in its
 	// container for running out of memory, until the Admin dismisses it
 	// or changes the Size.

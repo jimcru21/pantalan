@@ -306,7 +306,7 @@ func TestAppVolumeRecoveryDrill(t *testing.T) {
 	}
 	remoteReq := httpapi.VolumeRestorePreviewRequest{
 		Object: &remoteBackup.Object, RecoveryKey: key.String(), InstallationID: kit.InstallationID, SigningFingerprint: kit.SigningFingerprint,
-		ReplacementNodeID: domain.FirstNodeID, ReadCredentials: &httpapi.VolumeRestoreReadCredentials{AccessKey: creds.AccessKeyID, SecretKey: creds.SecretAccessKey},
+		ReplacementNodeID: domain.FirstNodeID, ReadCredentials: &httpapi.BackupReadCredentials{AccessKey: creds.AccessKeyID, SecretKey: creds.SecretAccessKey},
 	}
 	preview(replacement, added, remoteReq, 400)
 	remoteReq.FencedSourceNodeID = sourceID

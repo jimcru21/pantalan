@@ -371,6 +371,10 @@ func (*fakeRuntime) OutOfMemoryKills(ctx context.Context, _ string, _ func(strin
 }
 func (*fakeRuntime) VolumeSize(context.Context, string) (int64, error) { return 0, nil }
 
+func (*fakeRuntime) ContainerImageID(context.Context, string) (string, error) {
+	return "", errors.New("fake runtime has no local image ID")
+}
+
 func (*fakeRuntime) ContainerStatus(context.Context, string) (string, error) {
 	return "", domain.ErrNotFound
 }

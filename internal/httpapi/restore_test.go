@@ -132,10 +132,10 @@ func TestAFailedBeforeRestoreBackupStopsTheRestore(t *testing.T) {
 
 func TestAFailedRestoreShowsItsLastLinesAndNamesTheBeforeRestoreBackup(t *testing.T) {
 	for _, tc := range []struct {
-		engine, version, dump, stderr, want string
+		engine, version, dump, stderr string
 	}{
-		{"postgresql", "17", "PGDMP the old data", "pg_restore: error: could not execute query: ERROR:  out of memory\n", "as it was"},
-		{"mariadb", "11.8", "CREATE TABLE t (v text);\n-- Dump completed on 2026-01-02\n", "ERROR 1114 (HY000) at line 40: The table 'kept' is full\n", "left as"},
+		{"postgresql", "17", "PGDMP the old data", "pg_restore: error: could not execute query: ERROR:  out of memory\n"},
+		{"mariadb", "11.8", "CREATE TABLE t (v text);\n-- Dump completed on 2026-01-02\n", "ERROR 1114 (HY000) at line 40: The table 'kept' is full\n"},
 	} {
 		t.Run(tc.engine, func(t *testing.T) {
 			s := newSeam(t)
@@ -150,7 +150,7 @@ func TestAFailedRestoreShowsItsLastLinesAndNamesTheBeforeRestoreBackup(t *testin
 			}
 			done := s.waitForRestore(id)
 			msg, _ := field(t, done, "restore_error").(string)
-			for _, want := range []string{strings.TrimSpace(tc.stderr), tc.want, "Before restore", "2026-01-02 03:04:05 UTC"} {
+			for _, want := range []string{strings.TrimSpace(tc.stderr), "Check the Database", "Before restore", "2026-01-02 03:04:05 UTC"} {
 				if !strings.Contains(msg, want) {
 					t.Errorf("restore error = %q, want it to say %q", msg, want)
 				}
@@ -237,6 +237,7 @@ func TestWhileARestoreRunsTheOtherActionsAreRefused(t *testing.T) {
 
 	for _, req := range []struct{ method, path, body string }{
 		{http.MethodPost, "/api/v1/databases/" + id + "/backups/" + old + "/restore", ""},
+		{http.MethodDelete, "/api/v1/databases/" + id + "/backups/" + old, ""},
 		{http.MethodPost, "/api/v1/databases/" + id + "/backups", ""},
 		{http.MethodPost, "/api/v1/databases/" + id + "/stop", ""},
 		{http.MethodPost, "/api/v1/databases/" + id + "/restart", ""},

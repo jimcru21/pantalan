@@ -176,7 +176,7 @@ type Edges struct {
 	BackupUpload              service.BackupUploader
 	VolumeBackupUpload        service.VersionedBackupUploader
 	SealVolumeBackup          service.SealVolumeBackup
-	VolumeRestoreDownload     service.VolumeRestoreDownload
+	BackupDownload            service.BackupObjectDownload
 	VolumeRestoreVerify       service.VolumeRestoreVerify
 	VolumeRestoreContainer    func(context.Context, string) (service.VolumeRestoreContainer, error)
 	VolumeRestoreSpace        func(context.Context) (service.VolumeRestoreSpace, error)
@@ -350,9 +350,9 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		}
 	}
 	usage.UseAppNodes(appNodes)
-	if e.VolumeRestoreDownload != nil && e.VolumeRestoreVerify != nil {
+	if e.BackupDownload != nil && e.VolumeRestoreVerify != nil {
 		r.VolumeRestore = service.NewVolumeRestorePreparer(service.VolumeRestoreDeps{
-			Store: store, Download: e.VolumeRestoreDownload, Verify: e.VolumeRestoreVerify,
+			Store: store, Download: e.BackupDownload, Verify: e.VolumeRestoreVerify,
 			Inspect: appNodes.InspectVolumeRestore, ReplacementNodes: appNodes, ScratchDir: e.DataDir,
 		})
 	}
@@ -400,7 +400,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 			return recovery.CheckBackup(ctx, id, kind)
 		}
 	}
-	databases := service.NewDatabaseService(service.DatabaseDeps{Databases: store, Apps: store, Runtime: runtime, AppNodes: appNodes, Private: private, AdminTools: adminTools, BackupDir: e.BackupDir, BackupDestinations: store, BackupUpload: e.BackupUpload, RecoveryBackup: recoveryBackup, Projects: store, Notifications: notificationSender, Nodes: nodes, Turns: turns, Log: log, Now: e.Now, After: e.After})
+	databases := service.NewDatabaseService(service.DatabaseDeps{Databases: store, Apps: store, Runtime: runtime, AppNodes: appNodes, Private: private, AdminTools: adminTools, BackupDir: e.BackupDir, BackupDestinations: store, BackupUpload: e.BackupUpload, BackupDownload: e.BackupDownload, RecoveryBackup: recoveryBackup, Projects: store, Notifications: notificationSender, Nodes: nodes, Turns: turns, Log: log, Now: e.Now, After: e.After})
 	if e.RecoveryMode {
 		recovery = service.NewRecoveryMode(store, appNodes, serving, databases)
 	}
@@ -491,6 +491,9 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	// missing) and DNS records, the Databases and session pruning; last the workers.
 	dashboardDomain := service.NewDashboardDomainService(store, store, certificates, e.Router)
 	nodeSetup := service.NewNodeSetupService(ctx, service.NodeSetupDeps{Nodes: nodes, Repo: store, SSH: e.SSH, Binary: e.Binary, PrepareNode: e.PrepareNode, DashboardKey: e.DashboardKey, TestBuild: e.BuildNodeBuilders[domain.BuildDockerfile], DataDir: e.DataDir, Notifications: notifications, Log: log, After: e.After})
+	if err := databases.RecoverRestoreFences(ctx); err != nil {
+		return nil, fmt.Errorf("startup recovery of Database restores: %w", err)
+	}
 	if recovery != nil {
 		if err := recovery.Refresh(ctx, domain.FirstNodeID); err != nil {
 			return nil, fmt.Errorf("open Recovery Mode: %w", err)

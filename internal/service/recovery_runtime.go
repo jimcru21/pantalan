@@ -28,6 +28,9 @@ func (r *RecoveryMode) AfterActivation(ctx context.Context, change func() error)
 func (s *DatabaseService) startRecoveryDatabase(ctx context.Context, db domain.Database) error {
 	s.runs.mu.Lock()
 	defer s.runs.mu.Unlock()
+	if err := s.refuseBusy(db.ID); err != nil {
+		return err
+	}
 	node, docker, err := s.deps.AppNodes.Docker(ctx, db.NodeID)
 	if err != nil {
 		return err
@@ -59,6 +62,11 @@ func (s *DatabaseService) startRecoveryDatabase(ctx context.Context, db domain.D
 }
 
 func (s *DatabaseService) adoptRecoveryDatabase(ctx context.Context, db domain.Database, id string) error {
+	s.runs.mu.Lock()
+	defer s.runs.mu.Unlock()
+	if err := s.refuseBusy(db.ID); err != nil {
+		return err
+	}
 	rt, err := s.runtimeOf(ctx, db)
 	if err != nil {
 		return err

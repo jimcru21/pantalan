@@ -1104,23 +1104,23 @@ coverage and the acceptance evidence for [#582](https://github.com/jimcru21/pant
 
 ### Recover Database contents
 
-**PostgreSQL and MariaDB:** Retrieve a separately kept, valid Backup
-from its own backup location. Local Backup files on the lost Node do
-not come back with Installation Backup history. A record for an S3
-upload is not a local file either. Use the [S3 retrieval and format
-checks](#database-backup-destination), then your engine's restore tools
-on a compatible, isolated target outside Pantalan's restore workflow.
-Validate the dump and recover the data to compatible Database storage
-before choosing **Start with restored data**. Preserve a verified copy
-of any populated target before any replacement; do not import over
-surviving data as part of checklist recovery. The ordinary Dashboard
-Database restore is blocked in Recovery Mode, and it cannot import an
-S3 object or a downloaded dump as a Backup on a fresh installation.
-Native PostgreSQL and MariaDB S3 restore, including validation and
-before-restore protection for populated targets, is tracked in
-[#583](https://github.com/jimcru21/pantalan/issues/583). Neither #582 nor
-#583 is required to recover resources with verified surviving data,
-independent restores, or no persistent data.
+**PostgreSQL and MariaDB:** Installation Backup history is not a copy of
+the Database contents. Local Backup files on a lost Node do not come back.
+On a fresh installation outside Recovery Mode, use
+[Restore a Database Backup from S3](#restore-a-database-backup-from-s3);
+you do not need the old Backup record or destination settings.
+
+During [installation recovery for #581](https://github.com/jimcru21/pantalan/issues/581),
+Dashboard Database restores remain blocked in Recovery Mode. Retrieve the
+separately kept dump and restore it with the engine's tools to compatible,
+isolated Database storage. Validate the data before choosing **Start with
+restored data**. Preserve a verified copy of any populated target before
+replacement; do not import over surviving data as part of checklist recovery.
+
+**Redis:** Pantalan does not take Redis Database Backups or restore Redis
+from S3. With **Persistence** on, recover compatible append-only files
+separately and verify them before adopting the Database. With **Persistence**
+off, there is no saved data to restore; a recreated Database starts empty.
 
 ### Review DNS, Certificates and completion
 
@@ -1261,10 +1261,11 @@ aws --profile backup-read --endpoint-url "$ENDPOINT" --region "$REGION" \
 Use the original endpoint and signing region shown on the Backup row, not
 the current settings if they changed. Older S3 Backups show only the bucket
 and object key; look up the original endpoint and region with your provider.
-PostgreSQL Backups are custom
-format (`.dump`, readable with `pg_restore --list`); MariaDB Backups are
-gzipped SQL (`.sql.gz`, check with `gzip -t`). The Dashboard cannot download
-or restore S3 Backups, including on a fresh Pantalan installation.
+PostgreSQL Backups are custom format (`.dump`, readable with
+`pg_restore --list`); MariaDB Backups are gzipped SQL (`.sql.gz`, check
+with `gzip -t`). Use the provider console or an S3 client to download an
+object for manual recovery; use the Dashboard workflow below to restore
+it to a Database managed by Pantalan.
 
 Set bucket lifecycle rules to expire old S3 objects and, where supported,
 abort incomplete multipart uploads. Configure encryption on the bucket if
@@ -1275,6 +1276,56 @@ In the API, use `GET`, `PUT`, or `DELETE /api/v1/backup-destination`.
 `PUT` takes `provider` (`upcloud`, `hetzner`, or `custom`), `endpoint`,
 `bucket`, `region`, `access_key`, and `secret_key`. Responses contain the
 destination metadata (or `null`), never the keys.
+
+### Restore a Database Backup from S3
+
+1. On a fresh Pantalan installation, create and start a PostgreSQL or
+   MariaDB Database. Use the source engine and version. For MariaDB, the
+   target's **Database name** must match the one in the dump, not just
+   the Dashboard display name. SQL objects that refer to separately
+   created roles, definers, or extensions may need those prerequisites
+   on the target; a Database Backup does not recreate users. PostgreSQL
+   objects are restored under the target Database user without the
+   source's ownership or grants.
+2. Get the exact HTTPS endpoint, signing region, bucket, and object key
+   from the original Backup row, your backup inventory, or the provider.
+   If you need a specific object version, also get its version ID.
+   Use one-operation credentials with `s3:GetObject` on that object
+   (`s3:GetObjectVersion` when selecting a version), plus any decrypt
+   permission your provider requires. You do not need the original
+   upload credentials or a saved Backup destination. Only restore
+   Pantalan-produced dumps you trust: restoring a dump executes SQL.
+3. Open the Database's **Backups** tab, choose **Restore from S3**, enter
+   the object details and read credentials, and confirm the target name.
+   Pantalan downloads the complete object to its Node and stages it
+   temporarily, so leave enough disk space there. It validates the dump
+   (MariaDB also needs temporary space on its App Node for a trial import)
+   and takes a **Before restore** Backup using the current destination
+   before replacing data. If that Backup fails, the replacement does
+   not start. If MariaDB fails during the final import, use the safety
+   Backup to recover the prior data.
+4. Wait for **Restoring** to clear and check for a restore error. Connect
+   to the target using its current connection details and query a known
+   table, for example `SELECT COUNT(*) FROM orders;`. Compare records
+   with what you expect from the Backup before reconnecting Apps.
+
+If Pantalan loses contact with the App Node during replacement, do not
+retry or delete the **Before restore** Backup. Pantalan blocks conflicting
+operations until it can confirm what happened. Reconnect the App Node.
+For MariaDB, a successful client exit after a disconnect does not prove
+the whole dump arrived.
+If the outcome still cannot be confirmed, pause Apps that write to the
+Database and restart its Docker container on that App Node. Once Pantalan
+confirms the old container process has ended, inspect the Database and
+restore the **Before restore** Backup if needed.
+
+If PostgreSQL reports that it replaced the data but could not remove the
+previous database, verify the restored data first. The warning names the
+old database to remove with PostgreSQL tools when you no longer need it.
+
+This workflow restores Database contents, not a Pantalan installation.
+See [Recover Database contents](#recover-database-contents) for the
+Recovery Mode procedure and the separate Redis recovery path.
 
 ## Secrets on the Node
 

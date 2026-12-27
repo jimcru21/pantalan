@@ -116,7 +116,7 @@ func TestPrepareVolumeRestoreRejectsUnsafeInput(t *testing.T) {
 		{"changed bucket", "one-operation S3 read credentials", func(f *restoreFixture) { f.request.Object.Bucket = "other" }},
 		{"changed region", "one-operation S3 read credentials", func(f *restoreFixture) { f.request.Object.Region = "other" }},
 		{"partial read credentials", "both S3 read keys", func(f *restoreFixture) {
-			f.request.ReadCredentials = &service.VolumeRestoreCredentials{AccessKey: "read-access"}
+			f.request.ReadCredentials = &service.BackupReadCredentials{AccessKey: "read-access"}
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -150,7 +150,7 @@ func TestPrepareVolumeRestoreCredentialsAndDowntime(t *testing.T) {
 		if changeDestination {
 			f.request.Object.Endpoint = "https://replacement.example.test"
 		}
-		f.request.ReadCredentials = &service.VolumeRestoreCredentials{AccessKey: "read-access", SecretKey: "read-secret", SessionToken: "read-session"}
+		f.request.ReadCredentials = &service.BackupReadCredentials{AccessKey: "read-access", SecretKey: "read-secret", SessionToken: "read-session"}
 		f.target.ContainerPresent, f.target.Running = true, true
 		f.target.Mounts = []service.Mount{{Volume: "pantalan-app-1-volume-volume-1", Path: "/data"}}
 		prepared, err := f.prepare()
@@ -330,7 +330,7 @@ type restoreFixture struct {
 	request    service.VolumeRestoreRequest
 	artifact   []byte
 	requested  domain.BackupObject
-	credential service.VolumeRestoreCredentials
+	credential service.BackupReadCredentials
 	scratch    string
 }
 
@@ -368,7 +368,7 @@ func (f *restoreFixture) BackupDestination(context.Context) (domain.BackupDestin
 	return f.saved, nil
 }
 
-func (f *restoreFixture) download(_ context.Context, object domain.BackupObject, cfg service.VolumeRestoreCredentials, out io.Writer) error {
+func (f *restoreFixture) download(_ context.Context, object domain.BackupObject, cfg service.BackupReadCredentials, out io.Writer) error {
 	f.requested, f.credential = object, cfg
 	_, err := out.Write(f.artifact)
 	return err

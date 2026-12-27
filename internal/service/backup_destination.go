@@ -6,6 +6,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/pantalan/pantalan/internal/domain"
 )
@@ -43,6 +44,28 @@ var (
 	backupBucketName = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$`)
 	backupRegionName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9-]{0,62}$`)
 )
+
+func normalizeBackupObject(object domain.BackupObject) (domain.BackupObject, error) {
+	endpoint, err := domain.BackupEndpoint(object.Endpoint)
+	if err != nil {
+		return domain.BackupObject{}, err
+	}
+	object.Endpoint = endpoint
+	if !backupBucketName.MatchString(object.Bucket) || !backupRegionName.MatchString(object.Region) {
+		return domain.BackupObject{}, domain.InvalidField("object", "Supply the exact S3 bucket and signing region.")
+	}
+	if object.Key == "" || len(object.Key) > 1024 || !utf8.ValidString(object.Key) || strings.ContainsRune(object.Key, 0) {
+		return domain.BackupObject{}, domain.InvalidField("key", "Supply the exact S3 object key.")
+	}
+	return object, nil
+}
+
+func (c BackupReadCredentials) validate() error {
+	if strings.TrimSpace(c.AccessKey) == "" || strings.TrimSpace(c.SecretKey) == "" {
+		return domain.InvalidField("read_credentials", "Supply both S3 read keys.")
+	}
+	return nil
+}
 
 func (s *DatabaseService) SaveBackupDestination(ctx context.Context, c domain.BackupDestinationConfig) (*domain.BackupDestination, error) {
 	d := &c.Destination

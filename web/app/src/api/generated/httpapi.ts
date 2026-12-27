@@ -139,6 +139,14 @@ export interface BackupDestinationRequest {
   access_key: string;
   secret_key: string;
 }
+/**
+ * BackupReadCredentials authorize reading an S3 Backup object.
+ */
+export interface BackupReadCredentials {
+  access_key: string;
+  secret_key: string;
+  session_token?: string;
+}
 
 //////////
 // source: bans.go
@@ -299,6 +307,10 @@ export interface BackupSchedule {
  */
 export interface DatabaseStorage {
   used: number /* int64 */;
+}
+export interface DatabaseS3RestoreRequest {
+  object: domain.BackupObject;
+  read_credentials: BackupReadCredentials;
 }
 
 //////////
@@ -1540,14 +1552,9 @@ export interface VolumeRestorePreviewRequest {
   installation_id: string;
   signing_fingerprint: string;
   recovery_key: string;
-  read_credentials?: VolumeRestoreReadCredentials;
+  read_credentials?: BackupReadCredentials;
   replacement_node_id?: string;
   fenced_source_node_id?: string;
-}
-export interface VolumeRestoreReadCredentials {
-  access_key: string;
-  secret_key: string;
-  session_token?: string;
 }
 export interface VolumeRestoreConfirmation {
   confirmation: string;

@@ -255,6 +255,25 @@ func (h *handler) restoreBackup(w http.ResponseWriter, r *http.Request) {
 	h.writeJSON(w, http.StatusAccepted, databaseOf(db))
 }
 
+type DatabaseS3RestoreRequest struct {
+	Object          domain.BackupObject   `json:"object"`
+	ReadCredentials BackupReadCredentials `json:"read_credentials"`
+}
+
+func (h *handler) restoreS3Backup(w http.ResponseWriter, r *http.Request) {
+	var input DatabaseS3RestoreRequest
+	if decodeJSON(w, r, &input) != nil {
+		h.writeError(w, domain.InvalidField("object", "Supply a valid Database S3 Restore request."))
+		return
+	}
+	db, err := h.deps.Databases.RestoreS3(r.Context(), r.PathValue("id"), input.Object, service.BackupReadCredentials(input.ReadCredentials))
+	if err != nil {
+		h.writeError(w, err)
+		return
+	}
+	h.writeJSON(w, http.StatusAccepted, databaseOf(db))
+}
+
 // databaseStats answers the running Database's memory and CPU, read as
 // the Node's containers tab reads them.
 func (h *handler) databaseStats(w http.ResponseWriter, r *http.Request) {

@@ -1,5 +1,7 @@
 import { useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import {
+  restoreDatabaseFromS3,
   useBackUpNow,
   useDatabaseBackups,
   useDeleteBackup,
@@ -14,6 +16,7 @@ import {
   DatabaseRestoring,
   DatabaseRunning,
   EngineMariaDB,
+  EnginePostgreSQL,
   MaxKeepBackups,
   type Backup,
 } from "@/api/generated/domain";
@@ -29,6 +32,8 @@ import { Loading, Spinner } from "@/components/spinner";
 import { databasePaths } from "@/api/paths";
 import { formatBytes, formatUTCDateTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { useRecovery } from "@/api/recovery";
+import { Link } from "react-router";
 
 const kinds: Record<string, string> = {
   scheduled: "Scheduled",
@@ -44,22 +49,32 @@ const kinds: Record<string, string> = {
 export function BackupsPanel({ db }: { db: Database }) {
   const backups = useDatabaseBackups(db.id);
   const backUp = useBackUpNow(db.id);
+  const recovery = useRecovery();
   const total = backups.data?.reduce((sum, b) => sum + b.size, 0) ?? 0;
   return (
     <Panel
       title="Backups"
       action={
-        <button
-          type="button"
-          className={buttonClass.small}
-          disabled={!!db.activity || backUp.isPending}
-          onClick={() => backUp.mutate()}
-        >
-          Back up now
-        </button>
+        <span className="flex flex-wrap gap-2">
+          <S3RestoreButton db={db} inRecovery={!!recovery.data?.recovery_mode} />
+          <button
+            type="button"
+            className={buttonClass.small}
+            disabled={!!db.activity || backUp.isPending}
+            onClick={() => backUp.mutate()}
+          >
+            Back up now
+          </button>
+        </span>
       }
     >
       <DailyBackups db={db} />
+      {recovery.data?.recovery_mode && (
+        <p className="m-0 border-t px-4 py-2.5 text-meta text-muted-foreground">
+          Dashboard S3 restore is unavailable during Recovery Mode. Follow the{" "}
+          <Link to="/recovery">Recovery checklist</Link> for external restore steps.
+        </p>
+      )}
       {backUp.error && <Alert>{backUp.error.message}</Alert>}
       <BackupsError error={backups.error} />
       {db.restore_error && <RestoreFailed db={db} />}
@@ -72,6 +87,156 @@ export function BackupsPanel({ db }: { db: Database }) {
         <span className="text-foreground">Total {formatBytes(total)}</span>
       </p>
     </Panel>
+  );
+}
+
+function S3RestoreButton({ db, inRecovery }: { db: Database; inRecovery: boolean }) {
+  const client = useQueryClient();
+  const endpoint = useRef<HTMLInputElement>(null);
+  const [typed, setTyped] = useState("");
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+  const matches = typed === db.name;
+
+  const submit = async (event: FormEvent<HTMLFormElement>, close: () => void) => {
+    event.preventDefault();
+    if (!matches || pending) return;
+    const formElement = event.currentTarget;
+    const form = new FormData(formElement);
+    setPending(true);
+    setError("");
+    try {
+      await restoreDatabaseFromS3(client, db.id, {
+        object: {
+          endpoint: String(form.get("endpoint")),
+          region: String(form.get("region")),
+          bucket: String(form.get("bucket")),
+          key: String(form.get("key")),
+          version_id: String(form.get("version_id") || "") || undefined,
+        },
+        read_credentials: {
+          access_key: String(form.get("access_key")),
+          secret_key: String(form.get("secret_key")),
+          session_token: String(form.get("session_token") || "") || undefined,
+        },
+      });
+      close();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "The restore request failed.");
+    } finally {
+      formElement
+        .querySelectorAll<HTMLInputElement>(
+          'input[name="access_key"], input[name="secret_key"], input[name="session_token"]',
+        )
+        .forEach((input) => (input.value = ""));
+      setPending(false);
+    }
+  };
+
+  return db.engine !== EnginePostgreSQL && db.engine !== EngineMariaDB ? null : (
+    <Dialog
+      label="Restore from S3"
+      openerClass={buttonClass.small}
+      openerDisabled={inRecovery || db.state !== DatabaseRunning || !!db.activity || pending}
+      width="lg"
+      described
+      initialFocus={endpoint}
+      onOpen={() => {
+        setTyped("");
+        setError("");
+      }}
+    >
+      {({ titleId, descriptionId, close }) => (
+        <form onSubmit={(event) => void submit(event, close)} className="grid gap-4 p-5">
+          <h2 id={titleId} className="m-0 text-base font-semibold">
+            Restore {db.name} from S3?
+          </h2>
+          <div id={descriptionId} className="grid gap-2 text-meta">
+            <p className="m-0">
+              This restores a trusted Pantalan-produced PostgreSQL or MariaDB Backup into{" "}
+              {db.database_name}, replacing its data. Use a compatible Database version and the
+              exact object location.
+            </p>
+            {db.engine === EngineMariaDB && (
+              <p className="m-0">
+                The Backup must have the same database name as this target:{" "}
+                <span className="font-mono text-code">{db.database_name}</span>.
+              </p>
+            )}
+            <p className="m-0">
+              A "Before restore" Backup is taken first; if it fails, nothing is restored. Linked
+              Apps may see errors while the restore runs.
+            </p>
+            {db.engine === EngineMariaDB && (
+              <p className="m-0 font-medium">
+                A MariaDB restore can't be rolled back if it fails partway; restore the "Before
+                restore" Backup to get back.
+              </p>
+            )}
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            {(
+              [
+                ["endpoint", "S3 endpoint"],
+                ["region", "Signing region"],
+                ["bucket", "Bucket"],
+                ["key", "Object key"],
+                ["version_id", "Version ID (optional)"],
+                ["access_key", "Read access key"],
+                ["secret_key", "Read secret key"],
+                ["session_token", "Session token (optional)"],
+              ] as const
+            ).map(([name, label]) => (
+              <Field key={name} label={label}>
+                {(c) => (
+                  <input
+                    {...c}
+                    ref={name === "endpoint" ? endpoint : undefined}
+                    name={name}
+                    required={!["version_id", "session_token"].includes(name)}
+                    type={
+                      name.includes("access") || name.includes("secret") || name.includes("token")
+                        ? "password"
+                        : "text"
+                    }
+                    autoComplete="off"
+                    className={inputClass}
+                  />
+                )}
+              </Field>
+            ))}
+          </div>
+          {error && <FormAlert>Couldn't restore from S3: {error}</FormAlert>}
+          <Field label={`Type ${db.name} to confirm`}>
+            {(c) => (
+              <input
+                {...c}
+                name="confirm"
+                value={typed}
+                onChange={(event) => setTyped(event.target.value)}
+                autoComplete="off"
+                autoCapitalize="none"
+                spellCheck={false}
+                className={`${inputClass} font-mono`}
+              />
+            )}
+          </Field>
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={close} className={buttonClass.secondary}>
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={!matches || pending}
+              className={buttonClass.dangerConfirm}
+            >
+              {pending && <Spinner />}
+              Restore from S3
+            </button>
+          </div>
+        </form>
+      )}
+    </Dialog>
   );
 }
 
@@ -88,7 +253,7 @@ export function RestoreFailed({ db }: { db: Database }) {
         <button
           type="button"
           className={buttonClass.small}
-          disabled={dismiss.isPending}
+          disabled={dismiss.isPending || db.activity === DatabaseRestoring}
           onClick={() => dismiss.mutate()}
         >
           Dismiss
@@ -342,10 +507,12 @@ function CopyableBackupValue({
 function DeleteBackupButton({ db, backup }: { db: Database; backup: Backup }) {
   const del = useDeleteBackup(db.id);
   const staged = !!backup.staging_path;
+  const restoring = db.activity === DatabaseRestoring;
   return (
     <Dialog
       label={staged ? "Discard file" : "Delete"}
       openerClass={buttonClass.dangerSmall}
+      openerDisabled={restoring}
       width="sm"
       described
       onOpen={() => del.reset()}
@@ -378,8 +545,11 @@ function DeleteBackupButton({ db, backup }: { db: Database; backup: Backup }) {
             </button>
             <button
               type="button"
-              disabled={del.isPending}
-              onClick={() => del.mutate(backup.id, { onSuccess: close })}
+              disabled={restoring || del.isPending}
+              onClick={() => {
+                if (restoring || del.isPending) return;
+                del.mutate(backup.id, { onSuccess: close });
+              }}
               className={buttonClass.dangerConfirm}
             >
               {del.isPending && <Spinner />}

@@ -77,7 +77,20 @@ type VolumeRestoreStore interface {
 	BackupDestination(context.Context) (domain.BackupDestinationConfig, error)
 }
 
-type VolumeRestoreDownload func(context.Context, domain.BackupObject, VolumeRestoreCredentials, io.Writer) error
+var (
+	ErrBackupObjectNotFound   = errors.New("S3 object not found")
+	ErrBackupObjectDenied     = errors.New("S3 denied read access")
+	ErrBackupObjectIncomplete = errors.New("incomplete S3 object")
+	ErrBackupDownloadSpace    = errors.New("not enough space to download the S3 object")
+)
+
+type BackupObjectDownload func(context.Context, domain.BackupObject, BackupReadCredentials, io.Writer) error
+
+type BackupReadCredentials struct {
+	AccessKey    string `json:"-"`
+	SecretKey    string `json:"-"`
+	SessionToken string `json:"-"`
+}
 
 type VolumeRestoreVerify func(context.Context, io.ReaderAt, int64, domain.InstallationBackupTrust) (VolumeRestoreArtifact, error)
 
@@ -116,7 +129,7 @@ type VolumeRestoreInspect func(ctx context.Context, nodeID, containerID string) 
 
 type VolumeRestoreDeps struct {
 	Store            VolumeRestoreStore
-	Download         VolumeRestoreDownload
+	Download         BackupObjectDownload
 	Verify           VolumeRestoreVerify
 	Inspect          VolumeRestoreInspect
 	ReplacementNodes *AppNodes
@@ -402,6 +415,8 @@ type DatabaseRepository interface {
 	// failed, or "" for none. It returns domain.ErrNotFound when there is
 	// no such Database.
 	SetDatabaseRestoreError(ctx context.Context, id, reason string) error
+	BeginDatabaseRestore(ctx context.Context, id string, fence domain.DatabaseRestoreFence, reason string) error
+	FinishDatabaseRestore(ctx context.Context, id, operation, reason string) error
 	// SetDatabaseOutOfMemory records when the Database was last killed
 	// for running out of memory, or nil for its notice cleared. It
 	// returns domain.ErrNotFound when there is no such Database.
@@ -546,6 +561,8 @@ type PinnedContainers interface {
 type ContainerSpec struct {
 	Name  string
 	Image string
+	// AutoRemove discards a one-shot container and its anonymous volumes on exit.
+	AutoRemove bool
 	// Port is published on the Node's loopback for the proxy; 0 publishes
 	// nothing.
 	Port   int
@@ -623,6 +640,8 @@ type Runtime interface {
 	// ContainerStatus distinguishes a created container from one that exited.
 	// ErrNotFound means there is no container with this name or ID.
 	ContainerStatus(ctx context.Context, containerID string) (string, error)
+	// ContainerImageID returns the immutable image ID of the running container.
+	ContainerImageID(ctx context.Context, containerID string) (string, error)
 	// Upstream returns the host:port the container's port is published on
 	// now. It changes when Docker restarts the container.
 	Upstream(ctx context.Context, containerID string, port int) (string, error)
@@ -665,6 +684,9 @@ type Runtime interface {
 	// its exit code and what it wrote to stderr. err is for docker not
 	// running at all, or stdin or stdout failing.
 	ExecStream(ctx context.Context, containerID string, cmd []string, stdin io.Reader, stdout io.Writer) (exitCode int, stderr string, err error)
+	// ContainerGeneration identifies a container and its last engine start.
+	// It returns domain.ErrNotFound only if the container does not exist.
+	ContainerGeneration(ctx context.Context, idOrName string) (id, startedAt string, err error)
 	// Logs returns the last tail lines the container (given its ID or its
 	// name) wrote to stdout and stderr.
 	Logs(ctx context.Context, containerID string, tail int) (string, error)

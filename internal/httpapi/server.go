@@ -237,6 +237,7 @@ func NewHandler(deps Deps) http.Handler {
 	api.HandleFunc("GET /api/v1/databases/{id}/backups/{backupID}/download", h.downloadBackup)
 	api.HandleFunc("DELETE /api/v1/databases/{id}/backups/{backupID}", h.deleteBackup)
 	api.HandleFunc("POST /api/v1/databases/{id}/backups/{backupID}/restore", h.restoreBackup)
+	api.HandleFunc("POST /api/v1/databases/{id}/backups/restore-s3", h.restoreS3Backup)
 	api.HandleFunc("GET /api/v1/github-connections", h.listGitHubConnections)
 	api.HandleFunc("POST /api/v1/github-connections", h.connectGitHub)
 	api.HandleFunc("POST /api/v1/github-connections/manifests", h.gitHubManifest)

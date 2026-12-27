@@ -11,20 +11,14 @@ import (
 
 // VolumeRestorePreviewRequest selects history or exact S3 coordinates, never both.
 type VolumeRestorePreviewRequest struct {
-	BackupID           string                        `json:"backup_id,omitempty"`
-	Object             *domain.BackupObject          `json:"object,omitempty"`
-	InstallationID     string                        `json:"installation_id"`
-	SigningFingerprint string                        `json:"signing_fingerprint"`
-	RecoveryKey        string                        `json:"recovery_key"`
-	ReadCredentials    *VolumeRestoreReadCredentials `json:"read_credentials,omitempty"`
-	ReplacementNodeID  string                        `json:"replacement_node_id,omitempty"`
-	FencedSourceNodeID string                        `json:"fenced_source_node_id,omitempty"`
-}
-
-type VolumeRestoreReadCredentials struct {
-	AccessKey    string `json:"access_key"`
-	SecretKey    string `json:"secret_key"`
-	SessionToken string `json:"session_token,omitempty"`
+	BackupID           string                 `json:"backup_id,omitempty"`
+	Object             *domain.BackupObject   `json:"object,omitempty"`
+	InstallationID     string                 `json:"installation_id"`
+	SigningFingerprint string                 `json:"signing_fingerprint"`
+	RecoveryKey        string                 `json:"recovery_key"`
+	ReadCredentials    *BackupReadCredentials `json:"read_credentials,omitempty"`
+	ReplacementNodeID  string                 `json:"replacement_node_id,omitempty"`
+	FencedSourceNodeID string                 `json:"fenced_source_node_id,omitempty"`
 }
 
 type VolumeRestoreConfirmation struct {
@@ -79,7 +73,7 @@ func (h *handler) prepareVolumeRestore(w http.ResponseWriter, r *http.Request) {
 		ReplacementNodeID: input.ReplacementNodeID, FencedSourceNodeID: input.FencedSourceNodeID,
 	}
 	if creds := input.ReadCredentials; creds != nil {
-		req.ReadCredentials = &service.VolumeRestoreCredentials{AccessKey: creds.AccessKey, SecretKey: creds.SecretKey, SessionToken: creds.SessionToken}
+		req.ReadCredentials = (*service.BackupReadCredentials)(creds)
 	}
 	if input.Object != nil {
 		req.Object = *input.Object

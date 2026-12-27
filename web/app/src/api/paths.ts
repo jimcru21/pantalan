@@ -192,6 +192,8 @@ export const databasePaths = {
   /** POST to restore one Backup into its Database. */
   restore: (id: string, backupId: string) =>
     `${database(id)}/backups/${encodeURIComponent(backupId)}/restore`,
+  /** POST to restore a Database from an exact S3 object. */
+  restoreS3: (id: string) => `${database(id)}/backups/restore-s3`,
   /** GET one Backup's file, as stored. */
   backupDownload: (id: string, backupId: string) =>
     `${database(id)}/backups/${encodeURIComponent(backupId)}/download`,
