@@ -345,7 +345,7 @@ test.describe("the Deployment Log", () => {
       `==> building on the App Node ${buildNodeName} (cached build layers: allowed)`,
     );
     await expect(log).toContainText("building the smoke App", { timeout: 150_000 });
-    const waiting = /waiting for .* to become healthy/;
+    const waiting = "==> HTTP health check: path /,";
     await expect(log).toContainText(waiting);
 
     await test.step("opens and reopens a quiet retained Deployment Log at the latest line", async () => {
