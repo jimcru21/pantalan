@@ -394,6 +394,14 @@ func TestTemplateSetupRecoversInterruptedCheckpointsWithOriginalResources(t *tes
 
 // Both historical checkpoints predate migrations 0069 and later.
 const dropPostCheckpointSchema = `
+		DROP TABLE removed_local_images;
+		DROP TABLE git_retained_images;
+		DROP VIEW git_rollback_images;
+		DROP INDEX successful_git_images_by_app;
+		DROP INDEX managed_local_images_by_tag;
+		ALTER TABLE deployments DROP COLUMN rollback_of;
+		ALTER TABLE deployments DROP COLUMN registry_image;
+		ALTER TABLE deployments DROP COLUMN image_id;
 		ALTER TABLE deployments DROP COLUMN http_health_grace_seconds;
 		ALTER TABLE deployments DROP COLUMN http_health_timeout_seconds;
 		ALTER TABLE deployments DROP COLUMN http_health_path;
