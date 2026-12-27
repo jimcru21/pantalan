@@ -24,7 +24,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     outputs:
-      class: ${{ steps.diff.outputs.class }}
+      suites: ${{ steps.diff.outputs.suites }}
     steps:
       - id: checkout
         if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
@@ -68,52 +68,64 @@ jobs:
             bash .github/scripts/classify-changes.sh < "$paths"
           }
 
-          class=full
+          full='["api","build","dashboard","go","installer","shell","smoke"]'
+          suites=$full
           if [[ "$CHECKOUT" == success ]]; then
-            class=$(classify) || class=full
+            suites=$(classify) || suites=$full
           fi
-          echo "class=$class" >> "$GITHUB_OUTPUT"
+          echo "suites=$suites" >> "$GITHUB_OUTPUT"
 
   check:
     name: make check and cross-build
     needs: changes
-    if: needs.changes.outputs.class != 'docs'
+    if: >
+      contains(fromJSON(needs.changes.outputs.suites || '[]'), 'go') ||
+      contains(fromJSON(needs.changes.outputs.suites || '[]'), 'dashboard') ||
+      contains(fromJSON(needs.changes.outputs.suites || '[]'), 'api')
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    env:
+      SUITES: ${{ needs.changes.outputs.suites }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+      - if: contains(fromJSON(env.SUITES), 'go') || contains(fromJSON(env.SUITES), 'api')
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - if: contains(fromJSON(env.SUITES), 'dashboard') || contains(fromJSON(env.SUITES), 'build')
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: web/app/.nvmrc
           cache: npm
           cache-dependency-path: web/app/package-lock.json
 
-      # From the lockfile, with install scripts off: no package runs code
-      # at install. make check would do this too; doing it first keeps the
-      # install's output apart.
-      - name: npm ci --ignore-scripts
-        working-directory: web/app
-        run: npm ci --ignore-scripts
+      - name: Install Dashboard dependencies
+        if: contains(fromJSON(env.SUITES), 'dashboard') || contains(fromJSON(env.SUITES), 'build')
+        run: make web-deps
 
-      - name: make check
-        run: make check
+      - name: Check Go
+        if: contains(fromJSON(env.SUITES), 'go')
+        run: make vet test gofmt-check
+
+      - name: Check Dashboard
+        if: contains(fromJSON(env.SUITES), 'dashboard')
+        run: make web-check
 
       - name: Generated API types are up to date
+        if: contains(fromJSON(env.SUITES), 'api')
         run: make types-check
 
-      # make check already ran tsc. Bundle into web/dist for both binaries.
-      - name: Bundle the checked Dashboard
+      - name: Bundle the Dashboard for both binaries
+        if: contains(fromJSON(env.SUITES), 'build')
         working-directory: web/app
         run: ./node_modules/.bin/vite build
 
       - name: Cross-build linux/amd64 and linux/arm64
+        if: contains(fromJSON(env.SUITES), 'build')
         env:
           CGO_ENABLED: "0"
           GOOS: linux
@@ -129,7 +141,7 @@ jobs:
   smoke:
     name: smoke tests on the built binary
     needs: changes
-    if: needs.changes.outputs.class != 'docs'
+    if: contains(fromJSON(needs.changes.outputs.suites || '[]'), 'smoke')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -174,7 +186,7 @@ jobs:
   shellcheck:
     name: ShellCheck
     needs: changes
-    if: needs.changes.outputs.class != 'docs'
+    if: contains(fromJSON(needs.changes.outputs.suites || '[]'), 'shell')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -196,7 +208,7 @@ jobs:
   installer-fixtures:
     name: prepare installer fixtures
     needs: changes
-    if: needs.changes.outputs.class == 'full'
+    if: contains(fromJSON(needs.changes.outputs.suites || '[]'), 'installer')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     outputs:
@@ -231,7 +243,7 @@ jobs:
   installer:
     name: installer (${{ matrix.distro }}, ${{ matrix.arch }})
     needs: [changes, installer-fixtures]
-    if: needs.changes.outputs.class == 'full'
+    if: contains(fromJSON(needs.changes.outputs.suites || '[]'), 'installer')
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 20
     strategy:
@@ -288,19 +300,19 @@ jobs:
       - name: Require a successful matrix or an intentional skip
         env:
           DETECTOR_RESULT: ${{ needs.changes.result }}
-          CLASS: ${{ needs.changes.outputs.class }}
+          INSTALLER_REQUIRED: ${{ contains(fromJSON(needs.changes.outputs.suites || '[]'), 'installer') }}
           FIXTURE_RESULT: ${{ needs.installer-fixtures.result }}
           INSTALLER_RESULT: ${{ needs.installer.result }}
         run: |
-          case "$DETECTOR_RESULT/$CLASS/$FIXTURE_RESULT/$INSTALLER_RESULT" in
-            success/full/success/success|success/docs/skipped/skipped|success/dashboard/skipped/skipped) exit 0 ;;
-            *) echo "Unexpected installer results: changes=$DETECTOR_RESULT class=$CLASS fixtures=$FIXTURE_RESULT matrix=$INSTALLER_RESULT" >&2; exit 1 ;;
+          case "$DETECTOR_RESULT/$INSTALLER_REQUIRED/$FIXTURE_RESULT/$INSTALLER_RESULT" in
+            success/true/success/success|success/false/skipped/skipped) exit 0 ;;
+            *) echo "Unexpected installer results: changes=$DETECTOR_RESULT required=$INSTALLER_REQUIRED fixtures=$FIXTURE_RESULT matrix=$INSTALLER_RESULT" >&2; exit 1 ;;
           esac
 
       # The matrix result can report success when GitHub cancels an unassigned
       # leg. Check each leg's conclusion, including legs not rerun this attempt.
       - name: Require eight successful installer jobs
-        if: needs.changes.outputs.class == 'full'
+        if: contains(fromJSON(needs.changes.outputs.suites || '[]'), 'installer')
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
