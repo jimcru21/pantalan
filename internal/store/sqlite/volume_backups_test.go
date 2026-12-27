@@ -38,7 +38,8 @@ func TestVolumeBackupMigrationPreservesTheExistingCaptureCheckpoint(t *testing.T
 		old.Close()
 		t.Fatal(err)
 	}
-	if err := old.CreateApp(ctx, domain.App{ID: "app", ProjectID: "p", NodeID: domain.FirstNodeID, Name: "App", CreatedAt: at}); err != nil {
+	if _, err := old.db.ExecContext(ctx, `INSERT INTO apps (id, project_id, name, internal_name, repo_url, branch, build_type, port, created_at)
+		VALUES ('app', 'p', 'App', 'app', '', '', 'dockerfile', 8080, ?)`, formatTime(at)); err != nil {
 		old.Close()
 		t.Fatal(err)
 	}
