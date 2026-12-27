@@ -392,8 +392,12 @@ func TestTemplateSetupRecoversInterruptedCheckpointsWithOriginalResources(t *tes
 	}
 }
 
-// Both historical checkpoints predate the backup and recovery schema (0069–0076).
+// Both historical checkpoints predate the backup and recovery schema (0069–0077).
 const dropPostCheckpointBackupSchema = `
+		ALTER TABLE databases DROP COLUMN restore_before;
+		ALTER TABLE databases DROP COLUMN restore_generation;
+		ALTER TABLE databases DROP COLUMN restore_container;
+		ALTER TABLE databases DROP COLUMN restore_operation;
 		DROP TRIGGER volume_backup_receipt_update;
 		DROP TRIGGER volume_backup_receipt_insert;
 		DROP TRIGGER volume_backup_slot_outcome;
