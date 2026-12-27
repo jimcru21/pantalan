@@ -189,6 +189,15 @@ _Avoid_: Connection string, DSN, database connection
 One attempt to put a specific revision of an App live, a commit or the digest of an **Image**: queued, then building, starting and live, or ending failed, cancelled or superseded. One still building an hour after it started building fails. The Admin can cancel one while it is queued or building; the App's live Deployment, if any, goes on serving. Rolling back is a new Deployment of an earlier Deployment's revision.
 _Avoid_: Release, build, rollout
 
+**Deployment health check**:
+The check on the assigned **App Node** that decides whether a **Deployment** is ready to go live. An **App** with a serving **Domain** (on or off) or a **Readiness path** must answer HTTP; otherwise its container must stay running through a short settling period.
+
+**Readiness path**:
+An HTTP path the **App** must answer directly with a successful response before a **Deployment** can go live. Setting one opts the **App** into HTTP checks even without a serving **Domain**.
+
+**Startup grace period**:
+Extra time at the start of an HTTP **Deployment health check** before the readiness timeout starts counting. The **Deployment** can go live during this period as soon as the check passes.
+
 **Deployment Log**:
 A Deployment's own output, from fetching the commit or pulling the **Image** until it is live or has failed.
 _Avoid_: Build log
