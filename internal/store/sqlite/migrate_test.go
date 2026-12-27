@@ -438,6 +438,40 @@ func TestAFreshInstallAndAnUpgradeBothHaveTheNodePantalanIsInstalledOnAsTheOneAp
 	}
 }
 
+func TestUpgradePreservesQueuedTemplateReadiness(t *testing.T) {
+	ctx, dir := t.Context(), t.TempDir()
+	old, err := open(ctx, dir, releasedMigrations(t, 77))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, stmt := range []string{
+		`INSERT INTO projects (id, name, created_at) VALUES ('p1', 'shop', '2026-01-01T00:00:00.000000000Z')`,
+		`INSERT INTO apps (id, project_id, name, internal_name, repo_url, branch, build_type, port, created_at, http_health_path)
+			VALUES ('app1', 'p1', 'web', 'web', 'https://example.test/web.git', 'main', 'dockerfile', 8080, '2026-01-01T00:00:00.000000000Z', '/template-ready')`,
+		`INSERT INTO deployments (id, app_id, ref, status, created_at)
+			VALUES ('queued', 'app1', 'main', 'queued', '2026-01-01T00:00:00.000000000Z')`,
+	} {
+		if _, err := old.db.ExecContext(ctx, stmt); err != nil {
+			t.Fatalf("plant old state: %v", err)
+		}
+	}
+	if err := old.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(ctx, dir)
+	if err != nil {
+		t.Fatalf("upgrade: %v", err)
+	}
+	defer s.Close()
+	want := domain.HTTPHealthCheck{Path: "/template-ready"}
+	if app, err := s.GetApp(ctx, "app1"); err != nil || app.HealthCheck() != want {
+		t.Fatalf("App health policy = %+v, %v; want %+v", app.HealthCheck(), err, want)
+	}
+	if dep, err := s.GetDeployment(ctx, "queued"); err != nil || dep.HTTPHealthCheck != want {
+		t.Fatalf("queued Deployment health policy = %+v, %v; want %+v", dep.HTTPHealthCheck, err, want)
+	}
+}
+
 func TestUpgradeKeepsWorkloadAssignmentsSeparateFromLivePlacement(t *testing.T) {
 	ctx, dir := t.Context(), t.TempDir()
 	old, err := open(ctx, dir, releasedMigrations(t, 51))

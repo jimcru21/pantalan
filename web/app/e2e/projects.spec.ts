@@ -87,6 +87,62 @@ test("creates a Project, then an App in it", async ({ page, admin, api }) => {
   }
 });
 
+test("configures and resets an App health check without deploying", async ({
+  page,
+  admin,
+  api,
+}) => {
+  const name = `health-${randomBytes(4).toString("hex")}`;
+  const project = await api.post("/api/v1/projects", { data: { name } });
+  expect(project.status(), await project.text()).toBe(201);
+  const { id: projectId } = (await project.json()) as Project;
+
+  await page.goto(`/projects/${projectId}`);
+  await page.getByLabel("Username").fill(admin.username);
+  await page.getByLabel("Password").fill(admin.password);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.getByRole("button", { name: "Add" }).click();
+  await page.getByRole("button", { name: "GitHub repository" }).click();
+  const dialog = page.getByRole("dialog", { name: "New App" });
+  await dialog.getByRole("tab", { name: "Git URL" }).click();
+  await dialog.getByLabel("Name", { exact: true }).fill("web");
+  await dialog.getByLabel("Repository").fill("https://example.test/acme/web.git");
+  await expect(dialog.getByLabel("Readiness path")).toBeHidden();
+  await dialog.getByText("Health check", { exact: true }).click();
+  await expect(dialog.getByText(/timing settings are saved but inactive/i)).toBeVisible();
+  await expect(dialog.getByLabel("Timeout (seconds)")).toHaveAttribute("placeholder", "60");
+  await dialog.getByLabel("Readiness path").fill("/ready");
+  await dialog.getByLabel("Timeout (seconds)").fill("25");
+  await dialog.getByLabel("Startup grace period (seconds)").fill("10");
+  await dialog.getByRole("button", { name: "Create App" }).click();
+
+  await expect(page.getByRole("heading", { level: 1, name: "web", exact: true })).toBeVisible();
+  await expect(page).toHaveURL(/\/apps\/[^/]+$/);
+  const appId = new URL(page.url()).pathname.split("/").pop()!;
+  await page
+    .getByRole("navigation", { name: "App" })
+    .getByRole("link", { name: "Settings" })
+    .click();
+  const settings = page.getByRole("region", { name: "Health check" });
+  await settings.getByText("Configure health check", { exact: true }).click();
+  await expect(settings.getByLabel("Readiness path")).toHaveValue("/ready");
+  await expect(settings.getByLabel("Timeout (seconds)")).toHaveValue("25");
+  await expect(settings.getByLabel("Startup grace period (seconds)")).toHaveValue("10");
+  await settings.getByLabel("Readiness path").clear();
+  await settings.getByLabel("Timeout (seconds)").clear();
+  await settings.getByLabel("Startup grace period (seconds)").clear();
+  await settings.getByRole("button", { name: "Save Health check" }).click();
+  await expect(settings.getByRole("status")).toContainText("Saved");
+
+  const response = await api.get(`/api/v1/apps/${appId}`);
+  expect(response.status(), await response.text()).toBe(200);
+  const app = (await response.json()) as App;
+  expect(app.http_health_path ?? "").toBe("");
+  expect(app.http_health_timeout_seconds ?? 60).toBe(60);
+  expect(app.http_health_grace_seconds ?? 0).toBe(0);
+  expect(await (await api.get(`/api/v1/apps/${appId}/deployments`)).json()).toEqual([]);
+});
+
 test("saves and disables an App's public rate limit without deploying", async ({
   page,
   admin,

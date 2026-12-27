@@ -27,6 +27,21 @@ const deployErrors: [RegExp, Explained][] = [
     { says: "Couldn't tell which port the App listens on: set its port.", edit: "Set the port" },
   ],
   [
+    /upgrade the Node agent before deploying/,
+    { says: "Upgrade this App Node's agent before deploying with custom health settings." },
+  ],
+  [
+    /the replacement container (restarted|stopped) during startup/,
+    { says: "The replacement stopped or restarted before it was ready." },
+  ],
+  [
+    /^readiness check on port/,
+    {
+      says: "The readiness path didn't return a direct 2xx response before the deadline.",
+      edit: "Change the health check",
+    },
+  ],
+  [
     /not healthy after|health check on port/,
     {
       says: "The App started but didn't answer on its port: check the port it listens on.",

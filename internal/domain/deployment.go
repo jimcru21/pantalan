@@ -50,6 +50,9 @@ type Deployment struct {
 	BuildStage     string    `json:"build_stage,omitempty"`
 	NoCache        bool      `json:"-"` // bypass cached build layers on this attempt only
 
+	// The App's HTTP policy when this Deployment was queued.
+	HTTPHealthCheck HTTPHealthCheck `json:"-"`
+
 	// NodeID is the App Node it runs on, "" until it starts running.
 	NodeID     string `json:"node_id,omitempty"`
 	MoveNodeID string `json:"-"`

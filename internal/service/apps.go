@@ -87,6 +87,30 @@ func (s *AppService) createPreparedApp(ctx context.Context, app domain.App) (dom
 	return app, nil
 }
 
+// HTTPHealthCheckUpdate replaces only the supplied App health settings.
+type HTTPHealthCheckUpdate struct {
+	Path           *string
+	TimeoutSeconds *int
+	GraceSeconds   *int
+}
+
+func (h HTTPHealthCheckUpdate) Apply(app *domain.App) error {
+	if h.Path != nil {
+		// Template paths are not subject to the limit on Admin overrides.
+		if len(*h.Path) > 1024 && *h.Path != app.HTTPHealthPath {
+			return domain.InvalidField("http_health_path", "http_health_path must be at most 1024 characters")
+		}
+		app.HTTPHealthPath = *h.Path
+	}
+	if h.TimeoutSeconds != nil {
+		app.HTTPHealthTimeoutSeconds = *h.TimeoutSeconds
+	}
+	if h.GraceSeconds != nil {
+		app.HTTPHealthGraceSeconds = *h.GraceSeconds
+	}
+	return nil
+}
+
 // Update replaces the settings of the App with ID id (name, Source,
 // build type, port, Dockerfile settings, registry login; the same
 // defaults as Create apply; a blank registry password keeps the saved
@@ -94,8 +118,8 @@ func (s *AppService) createPreparedApp(ctx context.Context, app domain.App) (dom
 // creation time, env vars and Domains stay as they are, and no
 // Deployment starts. The Project and the Internal name change at once
 // (see Deployer.Reconnect). RateLimit is only replaced when setRateLimit
-// is true.
-func (s *AppService) Update(ctx context.Context, id string, settings domain.App, setRateLimit bool, ipBans *bool) (domain.App, error) {
+// is true. Individual health settings are only replaced when supplied.
+func (s *AppService) Update(ctx context.Context, id string, settings domain.App, setRateLimit bool, ipBans *bool, health HTTPHealthCheckUpdate) (domain.App, error) {
 	s.settings.Lock()
 	defer s.settings.Unlock()
 
@@ -114,6 +138,12 @@ func (s *AppService) Update(ctx context.Context, id string, settings domain.App,
 	}
 	if !setRateLimit {
 		settings.RateLimit = before.RateLimit
+	}
+	settings.HTTPHealthPath = before.HTTPHealthPath
+	settings.HTTPHealthTimeoutSeconds = before.HTTPHealthTimeoutSeconds
+	settings.HTTPHealthGraceSeconds = before.HTTPHealthGraceSeconds
+	if err := health.Apply(&settings); err != nil {
+		return domain.App{}, err
 	}
 	settings.IPBans = before.IPBans && settings.RateLimit != nil
 	if ipBans != nil {
@@ -210,8 +240,10 @@ func (s *AppService) prepareDomain(ctx context.Context, hostname, redirectTo str
 	if authority == "" {
 		authority = domain.AuthorityLetsEncrypt
 	}
-	d := domain.Domain{Hostname: strings.ToLower(hostname), RedirectTo: strings.ToLower(redirectTo), Enabled: true, CertificateAuthority: authority,
-		ManualDNSRecord: replaceDNS != nil && !*replaceDNS, CreatedAt: s.now().UTC()}
+	d := domain.Domain{
+		Hostname: strings.ToLower(hostname), RedirectTo: strings.ToLower(redirectTo), Enabled: true, CertificateAuthority: authority,
+		ManualDNSRecord: replaceDNS != nil && !*replaceDNS, CreatedAt: s.now().UTC(),
+	}
 	if err := domain.ValidateHostname(d.Hostname); err != nil {
 		return domain.Domain{}, err
 	}

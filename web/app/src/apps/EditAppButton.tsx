@@ -40,6 +40,7 @@ function RecoveryForm({ app, failure, close }: { app: App; failure: string; clos
       <AppForm
         bare
         movable
+        hasServingDomain={app.domains.some((d) => !d.redirect_to)}
         initial={valuesOf(app)}
         submitLabel="Save and deploy"
         onCancel={close}

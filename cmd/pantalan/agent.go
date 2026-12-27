@@ -65,6 +65,7 @@ func agentCmd(ctx context.Context, inv invocation) int {
 		node.RestoreSpace = docker.VolumeRestoreSpaceAt
 		a.ProjectStream = nodeinfo.DialProject(docker)
 		runtime := dockerruntime.On(a.DockerSocket)
+		a.Health = health.NewHTTP(runtime.CheckStartup)
 		a.VolumeCapturer = dockerruntime.NewVolumeCapturer(runtime, nodelink.DataDir)
 		a.VolumeSets = dockerruntime.NewVolumeSets(runtime).ReceiveVolumeSet
 		if err := a.ServePrivateRelays(ctx, nodelink.RelaySocketDir); err != nil {
@@ -103,7 +104,7 @@ func serveDomains(ctx context.Context, a *nodelink.Agent, cloudflareRangesURL st
 	router := proxy.New(a.Log, a.HasCertificate)
 	router.PersistAppBans(nodelink.DataDir + "/app-bans")
 	authorities := letsencrypt.New(nodelink.DataDir, a)
-	a.Proxy, a.Certificates, a.Health = router, authorities, health.NewHTTP()
+	a.Proxy, a.Certificates = router, authorities
 	go router.RunCloudflareRefresh(ctx, cloudflareRangesURL)
 	for _, s := range []struct {
 		addr string

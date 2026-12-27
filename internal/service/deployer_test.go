@@ -401,8 +401,8 @@ func (r *fakeRuntime) running(name string) bool {
 
 type fakeHealth struct{ unhealthy map[string]bool }
 
-func (h *fakeHealth) Wait(_ context.Context, upstream string) error {
-	if h.unhealthy[upstream] {
+func (h *fakeHealth) Wait(_ context.Context, probe service.HTTPProbe) error {
+	if h.unhealthy[probe.Upstream+probe.Policy.Path] {
 		return errors.New("connection refused")
 	}
 	return nil

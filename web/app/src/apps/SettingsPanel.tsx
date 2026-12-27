@@ -4,14 +4,17 @@ import { ApiError } from "@/api/client";
 import { BuildImage } from "@/api/generated/domain";
 import type { App } from "@/api/generated/httpapi";
 import {
+  focusAppField,
   groupFields,
+  HealthDisclosure,
+  healthError,
   portError,
   settingsWith,
   valuesOf,
   type GroupProps,
   type Values,
 } from "@/apps/AppFields";
-import { buttonClass, errorsFor, focusFieldOf, FormAlert } from "@/components/form";
+import { buttonClass, errorsFor, FormAlert } from "@/components/form";
 import { Spinner } from "@/components/spinner";
 import { useHasSettingsDraft, useSettingsDraft } from "@/settings/SettingsDraftGuard";
 import { SettingsSection } from "@/settings/SettingsSection";
@@ -35,6 +38,7 @@ export function SettingsPanel({
   error,
   saved,
   note,
+  disclosure,
   form,
   onSubmit,
   children,
@@ -50,6 +54,7 @@ export function SettingsPanel({
   error?: string;
   saved?: ReactNode;
   note?: ReactNode;
+  disclosure?: string;
   form: RefObject<HTMLFormElement | null>;
   onSubmit: () => void;
   children: ReactNode;
@@ -57,55 +62,58 @@ export function SettingsPanel({
   useSettingsDraft(id, dirty);
 
   const noteId = note ? `${id}-note` : undefined;
+  const editor = (
+    <form
+      ref={form}
+      aria-label={title}
+      aria-describedby={noteId}
+      tabIndex={-1}
+      noValidate
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (!offline && !pending && !busy && !saveBlocked) onSubmit();
+      }}
+    >
+      <fieldset
+        disabled={offline || pending}
+        className="grid min-w-0 grid-cols-1 gap-4 p-4 [overflow-wrap:anywhere]"
+      >
+        {error && <FormAlert>{error}</FormAlert>}
+        {children}
+      </fieldset>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t px-4 py-3">
+        {saveBlocked && <p className="m-0 basis-full text-meta">{saveBlocked}</p>}
+        <button
+          type="submit"
+          disabled={offline || pending || busy || !!saveBlocked}
+          className={buttonClass.primary}
+        >
+          {pending && <Spinner />}
+          Save {title}
+        </button>
+        {dirty && (
+          <button
+            type="button"
+            disabled={pending}
+            className={buttonClass.secondary}
+            aria-label={`Discard changes to ${title}`}
+            onClick={() => {
+              form.current?.focus();
+              onDiscard();
+            }}
+          >
+            Discard changes
+          </button>
+        )}
+        <p role="status" className="m-0 text-meta text-muted-foreground">
+          {pending ? "Saving…" : saved}
+        </p>
+      </div>
+    </form>
+  );
   return (
     <SettingsSection id={id} title={title} description={noteId && <div id={noteId}>{note}</div>}>
-      <form
-        ref={form}
-        aria-label={title}
-        aria-describedby={noteId}
-        tabIndex={-1}
-        noValidate
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (!offline && !pending && !busy && !saveBlocked) onSubmit();
-        }}
-      >
-        <fieldset
-          disabled={offline || pending}
-          className="grid min-w-0 grid-cols-1 gap-4 p-4 [overflow-wrap:anywhere]"
-        >
-          {error && <FormAlert>{error}</FormAlert>}
-          {children}
-        </fieldset>
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t px-4 py-3">
-          {saveBlocked && <p className="m-0 basis-full text-meta">{saveBlocked}</p>}
-          <button
-            type="submit"
-            disabled={offline || pending || busy || !!saveBlocked}
-            className={buttonClass.primary}
-          >
-            {pending && <Spinner />}
-            Save {title}
-          </button>
-          {dirty && (
-            <button
-              type="button"
-              disabled={pending}
-              className={buttonClass.secondary}
-              aria-label={`Discard changes to ${title}`}
-              onClick={() => {
-                form.current?.focus();
-                onDiscard();
-              }}
-            >
-              Discard changes
-            </button>
-          )}
-          <p role="status" className="m-0 text-meta text-muted-foreground">
-            {pending ? "Saving…" : saved}
-          </p>
-        </div>
-      </form>
+      {disclosure ? <HealthDisclosure label={disclosure}>{editor}</HealthDisclosure> : editor}
     </SettingsSection>
   );
 }
@@ -150,14 +158,14 @@ export function GroupPanel({
   const { byField, other } = errorsFor(invalid ?? update.error, groupFields[group]);
 
   // Focus the refused field after the failed request has unlocked its controls.
-  useEffect(() => focusFieldOf(form.current, update.error), [update.error]);
+  useEffect(() => focusAppField(form.current, update.error), [update.error]);
 
   function submit() {
     const invalidPort = group === "port" && portError(values.port);
     const settings = settingsWith(app, group, values);
     const invalidLimit =
       group === "limits" && groupFields.limits.find((field) => Number.isNaN(settings[field]));
-    let refused = null;
+    let refused = group === "health-check" ? healthError(values, saved.http_health_path) : null;
     if (invalidPort) {
       refused = new ApiError(400, invalidPort, undefined, "port");
     } else if (invalidLimit) {
@@ -170,7 +178,7 @@ export function GroupPanel({
       );
     }
     setInvalid(refused);
-    if (refused) return focusFieldOf(form.current, refused);
+    if (refused) return focusAppField(form.current, refused);
     update.mutate(settings, { onSuccess: () => setEdited(null) });
   }
 
@@ -178,6 +186,7 @@ export function GroupPanel({
     <SettingsPanel
       {...panel}
       id={group}
+      disclosure={group === "health-check" ? "Configure health check" : undefined}
       note={note}
       form={form}
       onSubmit={submit}

@@ -198,6 +198,22 @@ func (r *Runtime) Running(ctx context.Context, containerID string) (bool, error)
 	return out == "true", err
 }
 
+// CheckStartup rejects a replacement that exited or restarted before cutover.
+func (r *Runtime) CheckStartup(ctx context.Context, containerID string) error {
+	out, err := r.inspectState(ctx, containerID, "{{.State.Status}} {{.RestartCount}}")
+	if err != nil {
+		return err
+	}
+	status, restarts, _ := strings.Cut(out, " ")
+	if status == "restarting" || restarts != "0" {
+		return errors.New("the replacement container restarted during startup")
+	}
+	if status != "running" {
+		return fmt.Errorf("the replacement container stopped during startup (%s)", status)
+	}
+	return nil
+}
+
 func (r *Runtime) ContainerStatus(ctx context.Context, containerID string) (string, error) {
 	return r.inspectState(ctx, containerID, "{{.State.Status}}")
 }

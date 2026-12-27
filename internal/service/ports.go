@@ -349,9 +349,8 @@ type NodeLink interface {
 	WithdrawAppDomains(ctx context.Context, appID string) error
 	// TakeTraffic takes what the App Node's proxy counted (TrafficCounter).
 	TakeTraffic(ctx context.Context) (map[string]Traffic, error)
-	// WaitHealthy waits, on the App Node, until upstream answers HTTP, as
-	// HealthChecker.Wait does.
-	WaitHealthy(ctx context.Context, upstream string) error
+	// WaitHealthy runs the replacement's HTTP check on the App Node.
+	WaitHealthy(ctx context.Context, probe HTTPProbe) error
 	// Certificates are the App Node's own (ADR 0006): requested, held and
 	// forgotten there, so their private keys never cross the link; for
 	// Cloudflare Origin CA, only the CSR made there and the Certificate
@@ -727,10 +726,16 @@ type ContainerLogs interface {
 	FollowLogs(ctx context.Context, containerID string, start LogStart, send func(LogLine) error) error
 }
 
+type HTTPProbe struct {
+	Upstream    string                 `json:"upstream"`
+	ContainerID string                 `json:"container_id"`
+	Policy      domain.HTTPHealthCheck `json:"policy"`
+}
+
 type HealthChecker interface {
-	// Wait blocks until the container is serving. Upstream is host:port,
-	// optionally with a declared HTTP readiness path.
-	Wait(ctx context.Context, upstream string) error
+	// Wait checks the replacement directly until it answers HTTP, stops, or
+	// exhausts the grace period plus the readiness timeout.
+	Wait(ctx context.Context, probe HTTPProbe) error
 }
 
 type Router interface {

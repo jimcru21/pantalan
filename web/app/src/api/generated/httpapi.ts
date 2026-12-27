@@ -44,6 +44,9 @@ export interface AppSettings {
    */
   rate_limit?: Partial<domain.AppRateLimit> | null;
   ip_bans?: boolean;
+  http_health_path?: string;
+  http_health_timeout_seconds?: number;
+  http_health_grace_seconds?: number;
 }
 /**
  * CreateAppRequest is the body of POST /api/v1/apps: the settings, and
@@ -66,6 +69,9 @@ export interface CreateAppRequest {
   env?: { [key: string]: string};
   rate_limit?: Partial<domain.AppRateLimit> | null;
   ip_bans?: boolean;
+  http_health_path?: string;
+  http_health_timeout_seconds?: number;
+  http_health_grace_seconds?: number;
 }
 
 //////////

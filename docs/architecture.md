@@ -82,7 +82,8 @@ hour, while it lasts.
    settings; an Image's reference is the ref), so the run and any later
    rollback use that Source whatever the App has since. `Redeploy` (a
    rollback) records a new Deployment of the earlier one's commit or
-   digest, replaying the earlier Deployment's Source.
+   digest, replaying the earlier Deployment's Source. Every new Deployment,
+   including a rollback, takes the App's health settings at queue time.
 2. **building**: for an Image, pull it: `Runtime.Pull` gives every
    docker command a throwaway `--config` directory, removed afterwards,
    so the Node's own Docker config is never read or written. With a
@@ -152,11 +153,19 @@ hour, while it lasts.
    set it, and each of the App's Volumes that isn't removed mounted (see
    below). Startup recovery looks the container up on the recorded port.
    Deleting the Project removes the network.
-4. Health-check the new container: an App with a declared readiness path
-   must answer HTTP with 2xx at that path. Otherwise, check HTTP when it
-   has a serving Domain, on or off; with none, wait 5 s and ask the Runtime
-   whether it is still running. These checks reach the container directly.
-   On failure, remove it. The old one keeps serving.
+4. Health-check the replacement directly on its App Node. An explicit
+   readiness path requires a direct HTTP GET returning 2xx without
+   redirects. With no path, a serving Domain (on or off, checked after
+   the build) uses the ordinary HTTP probe: follow redirects and accept a
+   final status below 500. With neither, wait 5 s and check the container
+   is still running; HTTP timing settings do not apply. An HTTP check
+   tries immediately and retries at a one-second cadence. It can succeed
+   during the startup grace period (default 0 s); it has until grace plus
+   timeout (default 60 s), with each request limited to 5 s and the
+   remaining budget. An observed container exit or restart fails the
+   check, even during grace. A replacement gets the App's Internal name
+   only after passing. On failure, remove it; the previous Deployment
+   keeps serving.
 5. **live**: route each of the App's serving Domains that's on, as they are now, to the new container (and each redirect that's on to its target),
    which leaves no route to the previous one, then mark the previous
    deployment **superseded** and remove its container. Last, delete the

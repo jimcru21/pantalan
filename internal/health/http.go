@@ -3,63 +3,103 @@ package health
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
-	"strings"
 	"time"
+
+	"github.com/pantalan/pantalan/internal/service"
+)
+
+const (
+	interval     = time.Second
+	requestLimit = 5 * time.Second
 )
 
 type HTTP struct {
-	Path     string
-	Timeout  time.Duration // total time to wait for the app to come up
-	Interval time.Duration
-	Client   *http.Client
+	Client       *http.Client
+	checkStartup func(context.Context, string) error
 }
 
-func NewHTTP() HTTP {
-	return HTTP{
-		Path:     "/",
-		Timeout:  60 * time.Second,
-		Interval: time.Second,
-		Client:   &http.Client{Timeout: 5 * time.Second},
-	}
+func NewHTTP(checkStartup func(context.Context, string) error) HTTP {
+	return HTTP{Client: &http.Client{}, checkStartup: checkStartup}
 }
 
-// Wait polls the container directly. A declared readiness path must return
-// 2xx without redirects; the default probe only checks that it answers.
-func (h HTTP) Wait(ctx context.Context, upstream string) error {
-	ctx, cancel := context.WithTimeout(ctx, h.Timeout)
+func (h HTTP) Wait(ctx context.Context, check service.HTTPProbe) error {
+	budget := check.Policy.Grace() + check.Policy.Timeout()
+	deadline := time.Now().Add(budget)
+	ctx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
-	ticker := time.NewTicker(h.Interval)
-	defer ticker.Stop()
+	ctx, fail := context.WithCancelCause(ctx)
+	defer fail(nil)
 
-	host, path, readiness := strings.Cut(upstream, "/")
+	if check.ContainerID != "" {
+		if err := h.checkStartup(ctx, check.ContainerID); err != nil {
+			return err
+		}
+		// Check Docker even while a request is stalled. A restart can leave
+		// the replacement listening again by the time the request returns.
+		go func() {
+			ticker := time.NewTicker(interval)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+					if err := h.checkStartup(ctx, check.ContainerID); err != nil {
+						fail(err)
+						return
+					}
+				}
+			}
+		}()
+	}
+
+	path := check.Policy.Path
+	strict := path != ""
 	client := h.Client
-	if readiness {
-		path = "/" + path
+	if strict {
 		direct := *client
 		direct.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 		client = &direct
 	} else {
-		path = h.Path
+		path = "/"
 	}
-	url := "http://" + host + path
+	target := "http://" + check.Upstream + path
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
 	var lastErr error
-	for {
-		lastErr = probe(ctx, client, url, readiness)
+	for ctx.Err() == nil && time.Now().Before(deadline) {
+		lastErr = probe(ctx, client, target, strict)
 		if lastErr == nil {
-			return nil
+			if check.ContainerID != "" {
+				if err := h.checkStartup(ctx, check.ContainerID); err != nil && ctx.Err() == nil {
+					return err
+				}
+			}
+			if ctx.Err() == nil && time.Now().Before(deadline) {
+				return nil
+			}
+			break
 		}
 		select {
 		case <-ctx.Done():
-			return fmt.Errorf("%s not healthy after %s: %w", upstream, h.Timeout, lastErr)
 		case <-ticker.C:
 		}
 	}
+	cause := context.Cause(ctx)
+	if cause != nil && cause != context.DeadlineExceeded {
+		return cause
+	}
+	if lastErr == nil {
+		lastErr = context.DeadlineExceeded
+	}
+	return fmt.Errorf("not healthy after %s: %w", budget, lastErr)
 }
 
-func probe(ctx context.Context, client *http.Client, url string, readiness bool) error {
+func probe(ctx context.Context, client *http.Client, url string, strict bool) error {
+	ctx, cancel := context.WithTimeout(ctx, requestLimit)
+	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return err
@@ -68,9 +108,9 @@ func probe(ctx context.Context, client *http.Client, url string, readiness bool)
 	if err != nil {
 		return err
 	}
-	closeErr := resp.Body.Close()
-	if resp.StatusCode >= 500 || readiness && (resp.StatusCode < 200 || resp.StatusCode >= 300) {
-		return errors.Join(fmt.Errorf("status %d", resp.StatusCode), closeErr)
+	resp.Body.Close()
+	if resp.StatusCode >= 500 || strict && (resp.StatusCode < 200 || resp.StatusCode >= 300) {
+		return fmt.Errorf("status %d", resp.StatusCode)
 	}
 	return nil
 }

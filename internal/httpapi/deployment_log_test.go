@@ -80,7 +80,7 @@ func TestAFinishedDeploymentsLogStreamsInFullThenDone(t *testing.T) {
 	whole := s.plainLog(app, dep)
 	assertPhaseTimings(t, whole, "fetch", "build", "start")
 	inOrder(t, whole, "==> fetching", "==> the fetch took", "==> building", "step 2/2: COPY . .\n",
-		"==> the build took", "==> waiting for", "==> the start took", "==> live at web.example.test\n")
+		"==> the build took", "==> HTTP health check: path /,", "==> the start took", "==> live at web.example.test\n")
 	if !strings.HasSuffix(whole, "==> live at web.example.test\n") {
 		t.Fatalf("plain-text log = %q, want the build's output through go-live", whole)
 	}

@@ -14,6 +14,24 @@ describe("explainDeployError", () => {
     );
   });
 
+  it("does not prescribe a port change for readiness, startup or Node agent failures", () => {
+    expect(
+      explainDeployError("readiness check on port 8080: not healthy after 30s: status 404")?.edit,
+    ).toBe("Change the health check");
+    expect(
+      explainDeployError(
+        "health check on port 8080: the replacement container restarted during startup",
+      ),
+    ).toEqual({ says: "The replacement stopped or restarted before it was ready." });
+    expect(
+      explainDeployError(
+        "readiness check on port 8080: this App Node's agent does not support custom health checks; upgrade the Node agent before deploying",
+      ),
+    ).toEqual({
+      says: "Upgrade this App Node's agent before deploying with custom health settings.",
+    });
+  });
+
   it("leaves unknown errors and none alone", () => {
     expect(explainDeployError("disk on fire")).toBeUndefined();
     expect(explainDeployError(undefined)).toBeUndefined();

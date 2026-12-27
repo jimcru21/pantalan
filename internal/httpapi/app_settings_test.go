@@ -2,7 +2,11 @@ package httpapi_test
 
 import (
 	"net/http"
+	"slices"
+	"strings"
 	"testing"
+
+	"github.com/pantalan/pantalan/internal/domain"
 )
 
 // The create form and the edit form send an App's settings; these are the
@@ -38,6 +42,109 @@ func TestTheAdminCreatesAnAppFromTheDashboard(t *testing.T) {
 	if read := s.get("/api/v1/apps/"+id, withSession(session)); read.status != http.StatusOK || field(t, read, "name") != "shop" {
 		t.Errorf("GET the created App = %d %q, want 200 with it", read.status, read.body)
 	}
+}
+
+func TestAppHealthCheckSettings(t *testing.T) {
+	s := newSeam(t)
+	token := withToken(adminToken)
+	body := func(name, extra string) string {
+		return `{"project_id":"` + s.project() + `","name":` + asJSON(t, name) + `,"repo_url":"https://example.test/shop.git"` + extra + `}`
+	}
+	const (
+		pathField    = "http_health_path"
+		timeoutField = "http_health_timeout_seconds"
+		graceField   = "http_health_grace_seconds"
+	)
+	assertPolicy := func(r response, status int, path, timeout, grace any) {
+		t.Helper()
+		if r.status != status || field(t, r, pathField) != path || field(t, r, timeoutField) != timeout || field(t, r, graceField) != grace {
+			t.Fatalf("health settings response = %d %s, want %d with path %v, timeout %v, grace %v", r.status, r.body, status, path, timeout, grace)
+		}
+	}
+	longest := "/" + strings.Repeat("a", 1023)
+	created := s.do(http.MethodPost, "/api/v1/apps", body("shop", `,"http_health_path":`+asJSON(t, longest)+`,"http_health_timeout_seconds":600,"http_health_grace_seconds":300`), token)
+	assertPolicy(created, http.StatusCreated, longest, 600.0, 300.0)
+	url := "/api/v1/apps/" + field(t, created, "id").(string)
+	put := func(extra string) response { return s.do(http.MethodPut, url, body("shop", extra), token) }
+	assertPolicy(s.get(url, token), http.StatusOK, longest, 600.0, 300.0)
+	assertPolicy(put(`,"http_health_timeout_seconds":1`), http.StatusOK, longest, 1.0, 300.0)
+	assertPolicy(put(`,"http_health_path":"/"`), http.StatusOK, "/", 1.0, 300.0)
+	assertPolicy(put(""), http.StatusOK, "/", 1.0, 300.0)
+
+	for key, badValues := range map[string][]string{
+		pathField: {
+			`"https://example.test/ready"`, `"//ready"`, `"ready"`, `"/ready?x=1"`, `"/ready#x"`,
+			`"/not ready"`, `"/%20"`, `"/café"`, `null`, asJSON(t, longest+"a"),
+		},
+		timeoutField: {"0", "-1", "601", "1.5", "null"},
+		graceField:   {"-1", "301", "0.5", "null"},
+	} {
+		for _, bad := range badValues {
+			extra := `,"` + key + `":` + bad
+			for _, r := range []response{
+				s.do(http.MethodPost, "/api/v1/apps", body("invalid", extra), token),
+				put(extra),
+			} {
+				if r.status != http.StatusBadRequest || field(t, r, "field") != key {
+					t.Fatalf("%s = %s: response %d %s, want 400 with field %q", key, bad, r.status, r.body, key)
+				}
+			}
+			assertPolicy(s.get(url, token), http.StatusOK, "/", 1.0, 300.0)
+		}
+	}
+
+	for _, r := range []response{
+		put(`,"http_health_path":"","http_health_timeout_seconds":60,"http_health_grace_seconds":0`),
+		s.get(url, token),
+	} {
+		if r.status != http.StatusOK {
+			t.Fatalf("reset health settings = %d %s", r.status, r.body)
+		}
+		policy := decode[domain.App](t, r).HealthCheck()
+		if policy.Path != "" || policy.GraceSeconds != 0 || (policy.TimeoutSeconds != 0 && policy.TimeoutSeconds != 60) {
+			t.Fatalf("reset health settings = %+v, want the defaults", policy)
+		}
+	}
+	if got := s.scheduler.take(); len(got) != 0 {
+		t.Fatalf("saving health settings queued a Deployment: %v", got)
+	}
+}
+
+func TestQueuedDeploymentKeepsHealthPolicyAcrossRestartAndRollbackUsesCurrentSettings(t *testing.T) {
+	s := newSeam(t)
+	token := withToken(adminToken)
+	base := `{"project_id":"` + s.project() + `","name":"shop","repo_url":"https://example.test/shop.git"`
+	created := s.do(http.MethodPost, "/api/v1/apps", base+`,"http_health_path":"/queued","http_health_timeout_seconds":90,"http_health_grace_seconds":30}`, token)
+	if created.status != http.StatusCreated {
+		t.Fatalf("create App = %d %s", created.status, created.body)
+	}
+	app := field(t, created, "id").(string)
+	queued := s.deploy(app, "")
+	updated := s.do(http.MethodPut, "/api/v1/apps/"+app, base+`,"http_health_path":"/current","http_health_timeout_seconds":25,"http_health_grace_seconds":5}`, token)
+	if updated.status != http.StatusOK {
+		t.Fatalf("update health settings = %d %s", updated.status, updated.body)
+	}
+	s.scheduler.take()
+	s.restartWithReopenedStore()
+	assertPolicy := func(id string, status domain.DeploymentStatus, want domain.HTTPHealthCheck) {
+		t.Helper()
+		dep, err := s.store.GetDeployment(t.Context(), id)
+		if err != nil || dep.Status != status || dep.HTTPHealthCheck != want {
+			t.Fatalf("Deployment %s: status=%q, health=%+v, err=%v; want %q and %+v", id, dep.Status, dep.HTTPHealthCheck, err, status, want)
+		}
+	}
+	queuedPolicy := domain.HTTPHealthCheck{Path: "/queued", TimeoutSeconds: 90, GraceSeconds: 30}
+	assertPolicy(queued, domain.DeploymentQueued, queuedPolicy)
+	s.runQueued()
+	assertPolicy(queued, domain.DeploymentLive, queuedPolicy)
+	if got := s.health.calls(); !slices.Equal(got, []string{s.upstreamOf(app, queued) + "/queued"}) {
+		t.Fatalf("restored Deployment probed %v, want the queued path", got)
+	}
+
+	current := domain.HTTPHealthCheck{Path: "/current", TimeoutSeconds: 25, GraceSeconds: 5}
+	rollback := decodeDeployment(t, "redeploy", s.redeploy(app, queued, token), http.StatusAccepted)
+	assertPolicy(rollback.ID, domain.DeploymentQueued, current)
+	assertPolicy(s.deploy(app, ""), domain.DeploymentQueued, current)
 }
 
 func TestAppRateLimitSettings(t *testing.T) {

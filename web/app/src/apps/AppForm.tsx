@@ -1,11 +1,17 @@
 import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Link } from "react-router";
+import type { ApiError } from "@/api/client";
 import { BuildImage } from "@/api/generated/domain";
 import type { AppSettings } from "@/api/generated/httpapi";
 import {
   BuildTypeField,
   DockerfileFields,
+  focusAppField,
   groupFields,
+  HealthDisclosure,
+  healthError,
+  HealthFields,
+  healthSettingsOf,
   NameField,
   portError,
   PortField,
@@ -15,20 +21,13 @@ import {
   type GroupProps,
   type Values,
 } from "@/apps/AppFields";
-import {
-  buttonClass,
-  errorsFor,
-  Field,
-  focusFieldOf,
-  FormAlert,
-  inputClass,
-} from "@/components/form";
+import { buttonClass, errorsFor, Field, FormAlert, inputClass } from "@/components/form";
 import { Spinner } from "@/components/spinner";
 import { SelectedNodeCapacity } from "@/components/selected-node-capacity";
 
 /** The settings the form edits: all but the Limits. */
 const { general, source, build, port } = groupFields;
-const fields = [...general, ...source, ...build, ...port];
+const fields = [...general, ...source, ...build, ...port, ...groupFields["health-check"]];
 
 /**
  * The create and edit form for an App's settings: its groups put together.
@@ -47,6 +46,7 @@ export function AppForm({
   bare = false,
   note,
   movable = false,
+  hasServingDomain = false,
   placement,
   onSubmit,
   error,
@@ -59,6 +59,7 @@ export function AppForm({
   bare?: boolean;
   note?: ReactNode;
   movable?: boolean;
+  hasServingDomain?: boolean;
   placement?: {
     options: { id: string; name: string }[];
     value: string;
@@ -71,9 +72,10 @@ export function AppForm({
 }) {
   const [values, setValues] = useState(initial);
   const [invalidPort, setInvalidPort] = useState<string>();
+  const [invalidHealth, setInvalidHealth] = useState<ApiError | null>(null);
   const form = useRef<HTMLFormElement>(null);
   // Without the dropdown, an error about project_id shows above the form.
-  const { byField, other } = errorsFor(error, [
+  const { byField, other } = errorsFor(invalidHealth ?? error, [
     ...(movable ? fields : fields.filter((f) => f !== "project_id")),
     ...(placement ? (["node_id"] as const) : []),
   ]);
@@ -82,6 +84,7 @@ export function AppForm({
     values,
     onChange: (change) => {
       if (change.port !== undefined) setInvalidPort(undefined);
+      if (invalidHealth?.field && invalidHealth.field in change) setInvalidHealth(null);
       setValues((v) => ({ ...v, ...change }));
     },
     errors: { ...byField, port: invalidPort ?? byField.port },
@@ -96,7 +99,14 @@ export function AppForm({
       form.current?.querySelector<HTMLInputElement>('input[name="port"]')?.focus();
       return;
     }
-    onSubmit(settingsOf(values)).catch((err: unknown) => focusFieldOf(form.current, err));
+    const refused = healthError(values, initial.http_health_path);
+    setInvalidHealth(refused);
+    if (refused) return focusAppField(form.current, refused);
+    const settings = settingsOf(values);
+    if (groupFields["health-check"].some((field) => values[field] !== initial[field])) {
+      Object.assign(settings, healthSettingsOf(values));
+    }
+    onSubmit(settings).catch((err: unknown) => focusAppField(form.current, err));
   }
 
   return (
@@ -139,6 +149,13 @@ export function AppForm({
       {values.build_type !== BuildImage && <BuildTypeField {...group} />}
       <PortField {...group} />
       <DockerfileFields {...group} />
+      <div className="rounded-md border">
+        <HealthDisclosure label="Health check">
+          <div className="px-4 pb-4">
+            <HealthFields {...group} hasServingDomain={hasServingDomain} />
+          </div>
+        </HealthDisclosure>
+      </div>
       {/* Last: moving is rare, and the Source is what an edit is usually for. */}
       {movable && <ProjectField {...group} />}
       {note && <p className="m-0 text-meta text-muted-foreground">{note}</p>}

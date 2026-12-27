@@ -189,13 +189,13 @@ func (d *Deployer) startDeployment(ctx context.Context, appID, ref string, noCac
 		ref = app.Branch
 	}
 	return d.enqueue(ctx, domain.Deployment{
-		AppID: app.ID, Ref: ref, NoCache: noCache,
+		AppID: app.ID, Ref: ref, NoCache: noCache, HTTPHealthCheck: app.HealthCheck(),
 		BuildType: app.BuildType, RepoURL: app.RepoURL,
 		DockerfilePath: app.DockerfilePath, DockerContext: app.DockerContext, BuildStage: app.BuildStage,
 	})
 }
 
-// enqueue records dep, given its App, ref and Source, as a new queued
+// enqueue records dep, with its Source and health policy, as a new queued
 // Deployment and hands it to the scheduler.
 func (d *Deployer) enqueue(ctx context.Context, dep domain.Deployment) (domain.Deployment, error) {
 	var err error
@@ -220,32 +220,32 @@ func (d *Deployer) prepareDeployment(id string, dep domain.Deployment) (domain.D
 	return dep, nil
 }
 
-func (d *Deployer) checkTemplateApp(ctx context.Context, plan TemplateSetupAppPlan) error {
+func (d *Deployer) checkTemplateApp(ctx context.Context, plan TemplateSetupAppPlan) (domain.App, error) {
 	accepted := plan.App
 	app, err := d.deps.Apps.GetApp(ctx, accepted.ID)
 	if errors.Is(err, domain.ErrNotFound) {
-		return domain.ConflictingField("name", fmt.Sprintf("%s was deleted. Abandon this Setup and start a fresh review.", accepted.Name))
+		return domain.App{}, domain.ConflictingField("name", fmt.Sprintf("%s was deleted. Abandon this Setup and start a fresh review.", accepted.Name))
 	}
 	if err != nil {
-		return err
+		return domain.App{}, err
 	}
 	if app.VolumeStartRequired || slices.Contains(app.FencedVolumeNodes, recoveryNodeID(app.NodeID)) {
-		return ErrVolumeRestoreNeedsDeployment
+		return domain.App{}, ErrVolumeRestoreNeedsDeployment
 	}
 	if app.PendingNodeID != "" || app.ProjectID != accepted.ProjectID || app.NodeID != accepted.NodeID {
-		return domain.ConflictingField("node_id", fmt.Sprintf("%s's placement has changed. Restore it before resuming.", accepted.Name))
+		return domain.App{}, domain.ConflictingField("node_id", fmt.Sprintf("%s's placement has changed. Restore it before resuming.", accepted.Name))
 	}
 	for _, volume := range plan.Volumes {
 		if v, ok := domain.FindVolume(app.Volumes, volume.ID); !ok || v.Removed || v.Path != volume.Path {
-			return domain.ConflictingField("path", fmt.Sprintf("The Setup's Volume at %s on %s is missing or changed. Restore it before resuming.", volume.Path, accepted.Name))
+			return domain.App{}, domain.ConflictingField("path", fmt.Sprintf("The Setup's Volume at %s on %s is missing or changed. Restore it before resuming.", volume.Path, accepted.Name))
 		}
 	}
 	for _, planned := range plan.Domains {
 		if _, ok := domain.FindDomain(app.Domains, planned.Hostname); !ok {
-			return domain.ConflictingField("hostname", fmt.Sprintf("%s was removed from %s. Restore it before resuming.", planned.Hostname, accepted.Name))
+			return domain.App{}, domain.ConflictingField("hostname", fmt.Sprintf("%s was removed from %s. Restore it before resuming.", planned.Hostname, accepted.Name))
 		}
 	}
-	return nil
+	return app, nil
 }
 
 // startTemplateDeployment reserves queue capacity before storing the row, so a
@@ -257,11 +257,12 @@ func (d *Deployer) startTemplateDeployment(ctx context.Context, plan TemplateSet
 	if err := d.checkAppVolumeOperation(ctx, plan.App.ID); err != nil {
 		return err
 	}
-	if err := d.checkTemplateApp(ctx, plan); err != nil {
+	app, err := d.checkTemplateApp(ctx, plan)
+	if err != nil {
 		return err
 	}
 	dep, err := d.prepareDeployment(plan.DeploymentID, domain.Deployment{
-		AppID: plan.App.ID, Ref: plan.App.Image, BuildType: plan.App.BuildType,
+		AppID: plan.App.ID, Ref: plan.App.Image, BuildType: plan.App.BuildType, HTTPHealthCheck: app.HealthCheck(),
 	})
 	if err != nil {
 		return err
@@ -417,11 +418,16 @@ func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployme
 		}
 	}
 	before := turns.Worked()
-	err = d.start(ctx, rt, app, dep, logs)
+	err = d.start(ctx, rt, app, dep, hasPrevious, logs)
 	logPhaseTime(logs, "start", turns.Worked()-before)
 	if err != nil {
 		if dep.ContainerID != "" {
 			d.removeContainer(ctx, rt, dep.ContainerID)
+			if hasPrevious {
+				fmt.Fprintln(logs, "==> the previous Deployment remains live")
+			} else {
+				fmt.Fprintln(logs, "==> there is no previous live Deployment")
+			}
 		}
 		return err
 	}
@@ -489,7 +495,7 @@ func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployme
 }
 
 // start creates the container and waits until it is ready for cutover.
-func (d *Deployer) start(ctx context.Context, rt Runtime, app domain.App, dep *domain.Deployment, logs io.Writer) error {
+func (d *Deployer) start(ctx context.Context, rt Runtime, app domain.App, dep *domain.Deployment, replacing bool, logs io.Writer) error {
 	network, err := d.ensureNetwork(ctx, rt, app.ProjectID)
 	if err != nil {
 		return err
@@ -500,9 +506,11 @@ func (d *Deployer) start(ctx context.Context, rt Runtime, app domain.App, dep *d
 	// Every container is told its port, unless the App's env vars say.
 	env := map[string]string{"PORT": strconv.Itoa(dep.Port)}
 	maps.Copy(env, app.Env)
-	alias := domain.InternalName(app.Name)
-	if dep.MoveNodeID != "" {
-		// The destination's relay still owns the Internal name until cutover.
+	internalName := domain.InternalName(app.Name)
+	alias := internalName
+	if replacing || dep.MoveNodeID != "" {
+		// Keep the live container or the destination's relay the only
+		// owner of the Internal name until the replacement is healthy.
 		alias = containerName(app.ID, dep.ID)
 	}
 	ctr, err := rt.Start(ctx, ContainerSpec{
@@ -526,7 +534,20 @@ func (d *Deployer) start(ctx context.Context, rt Runtime, app domain.App, dep *d
 			d.deps.Log.Warn("record Local image ownership", "node", dep.NodeID, "deployment", dep.ID, "err", err)
 		}
 	}
-	return d.healthy(ctx, rt, app.ID, *dep, logs)
+	if err := d.healthy(ctx, rt, app.ID, *dep, logs); err != nil {
+		return err
+	}
+	if replacing && dep.MoveNodeID == "" {
+		if err := rt.SetNetworkAlias(ctx, network, dep.ContainerID, internalName); err != nil {
+			return fmt.Errorf("publish the replacement's Internal name: %w", err)
+		}
+		// Reconnecting the Project bridge can change Docker's published port.
+		dep.Upstream, err = rt.Upstream(ctx, dep.ContainerID, dep.Port)
+		if err != nil {
+			return fmt.Errorf("read the replacement's published port: %w", err)
+		}
+	}
+	return nil
 }
 
 // takeUp reads dep again after waiting for its App and only takes queued work.
@@ -684,20 +705,28 @@ func (d *Deployer) healthy(ctx context.Context, rt Runtime, appID string, dep do
 	if err != nil {
 		return fmt.Errorf("read the app's domains: %w", err)
 	}
-	if app.HTTPHealthPath != "" || slices.ContainsFunc(app.Domains, domain.Domain.Serves) {
-		target := dep.Upstream + app.HTTPHealthPath
-		fmt.Fprintf(logs, "==> waiting for %s to become healthy\n", target)
+	policy := dep.HTTPHealthCheck
+	if policy.Path != "" || slices.ContainsFunc(app.Domains, domain.Domain.Serves) {
+		path := policy.Path
+		if path == "" {
+			path = "/"
+		}
+		fmt.Fprintf(logs, "==> HTTP health check: path %s, timeout %s, startup grace period %s\n", path, policy.Timeout(), policy.Grace())
+		started := d.now()
 		node, err := d.deps.AppNodes.Reach(dep.NodeID)
 		if err == nil {
-			err = node.WaitHealthy(ctx, target)
+			err = node.WaitHealthy(ctx, HTTPProbe{Upstream: dep.Upstream, ContainerID: dep.ContainerID, Policy: policy})
 		}
+		logPhaseTime(logs, "HTTP health check", d.now().Sub(started))
 		if err != nil {
+			if policy.Path != "" {
+				return fmt.Errorf("readiness check on port %d: %w", dep.Port, err)
+			}
 			return fmt.Errorf("health check on port %d: %w", dep.Port, err)
 		}
 		return nil
-	} else {
-		fmt.Fprintln(logs, "==> skipping the HTTP health check: the App has no serving Domain")
 	}
+	fmt.Fprintln(logs, "==> skipping the HTTP health check: the App has no serving Domain or readiness path")
 	fmt.Fprintf(logs, "==> waiting %s for the container to keep running\n", settlePeriod)
 	select {
 	case <-d.deps.After(settlePeriod):
@@ -1009,12 +1038,12 @@ func (d *Deployer) Redeploy(ctx context.Context, appID, deploymentID string) (do
 	if err != nil {
 		return domain.Deployment{}, err
 	}
-	return d.again(ctx, earlier, "")
+	return d.again(ctx, earlier, "", app.HealthCheck())
 }
 
 // again queues a new Deployment of the commit (or digest) earlier
-// resolved, from earlier's Source.
-func (d *Deployer) again(ctx context.Context, earlier domain.Deployment, moveNode string) (domain.Deployment, error) {
+// resolved, from earlier's Source, using the current App health policy.
+func (d *Deployer) again(ctx context.Context, earlier domain.Deployment, moveNode string, health domain.HTTPHealthCheck) (domain.Deployment, error) {
 	revision, ref := "commit", earlier.Commit
 	if earlier.BuildType == domain.BuildImage {
 		revision, ref = "digest", pinned(earlier.Ref, earlier.Commit)
@@ -1024,7 +1053,7 @@ func (d *Deployer) again(ctx context.Context, earlier domain.Deployment, moveNod
 			domain.ErrConflict, earlier.ID, revision)
 	}
 	return d.enqueue(ctx, domain.Deployment{
-		AppID: earlier.AppID, Ref: ref, MoveNodeID: moveNode,
+		AppID: earlier.AppID, Ref: ref, MoveNodeID: moveNode, HTTPHealthCheck: health,
 		BuildType: earlier.BuildType, RepoURL: earlier.RepoURL,
 		DockerfilePath: earlier.DockerfilePath, DockerContext: earlier.DockerContext, BuildStage: earlier.BuildStage,
 	})

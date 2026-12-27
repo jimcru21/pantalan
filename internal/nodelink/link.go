@@ -63,6 +63,7 @@ const (
 	// it (PUT) and discard it (DELETE), for Cloudflare Origin CA.
 	domainsPath     = "/domains"
 	healthPath      = "/health"
+	healthProbePath = "/health/probe"
 	certificatePath = "/certificate"
 	signedPath      = "/signed-certificate"
 	// trafficPath is where Pantalan takes the Traffic an App Node's proxy
@@ -484,9 +485,21 @@ func (l *Link) TakeTraffic(ctx context.Context) (map[string]service.Traffic, err
 	return t, nil
 }
 
-// WaitHealthy waits, on the App Node, until upstream answers HTTP.
-func (l *Link) WaitHealthy(ctx context.Context, upstream string) error {
-	_, err := l.call(ctx, http.MethodPost, healthPath, url.Values{"upstream": {upstream}}, nil, http.StatusNoContent)
+// WaitHealthy runs the replacement's HTTP check on the App Node.
+func (l *Link) WaitHealthy(ctx context.Context, probe service.HTTPProbe) error {
+	body, err := json.Marshal(probe)
+	if err != nil {
+		return err
+	}
+	_, err = l.call(ctx, http.MethodPost, healthProbePath, nil, bytes.NewReader(body), http.StatusNoContent)
+	var refused refusal
+	if !errors.As(err, &refused) || refused.status != http.StatusNotFound {
+		return err
+	}
+	if probe.Policy.Path != "" || probe.Policy.GraceSeconds != 0 || probe.Policy.Timeout() != 60*time.Second {
+		return errors.New("this App Node's agent does not support custom health checks; upgrade the Node agent before deploying")
+	}
+	_, err = l.call(ctx, http.MethodPost, healthPath, url.Values{"upstream": {probe.Upstream}}, nil, http.StatusNoContent)
 	return err
 }
 

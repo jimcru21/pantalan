@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -146,13 +147,35 @@ func (a *Agent) takeTraffic(w http.ResponseWriter, _ *http.Request) {
 	json.NewEncoder(w).Encode(a.Proxy.TakeTraffic())
 }
 
-// checkHealth waits until the upstream in the query answers HTTP on the
-// Node: it is on the Node's loopback, which Pantalan can't reach.
+// checkHealth accepts checks from Pantalan releases that send only an upstream.
 func (a *Agent) checkHealth(w http.ResponseWriter, r *http.Request) {
-	if !a.servesDomains(w) {
+	upstream, path, strict := strings.Cut(r.URL.Query().Get("upstream"), "/")
+	probe := service.HTTPProbe{Upstream: upstream}
+	if strict {
+		probe.Policy.Path = "/" + path
+	}
+	a.waitHealthy(w, r, probe)
+}
+
+func (a *Agent) checkHealthProbe(w http.ResponseWriter, r *http.Request) {
+	var probe service.HTTPProbe
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, callLimit)).Decode(&probe); err != nil || probe.Upstream == "" || probe.ContainerID == "" {
+		http.Error(w, "invalid HTTP health check", http.StatusBadRequest)
 		return
 	}
-	if err := a.Health.Wait(r.Context(), r.URL.Query().Get("upstream")); err != nil {
+	if err := probe.Policy.Validate(); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	a.waitHealthy(w, r, probe)
+}
+
+func (a *Agent) waitHealthy(w http.ResponseWriter, r *http.Request, probe service.HTTPProbe) {
+	if a.Health == nil {
+		http.Error(w, "this Node is not an App Node", http.StatusServiceUnavailable)
+		return
+	}
+	if err := a.Health.Wait(r.Context(), probe); err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
 	}

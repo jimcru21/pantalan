@@ -8,6 +8,31 @@ import (
 	"testing"
 )
 
+func TestCheckStartupDetectsExitAndAutomaticRestarts(t *testing.T) {
+	r := New()
+	r.bin = filepath.Join(t.TempDir(), "docker")
+	for _, tc := range []struct {
+		wants   string
+		inspect string
+	}{
+		{"", "running 0"},
+		{"stopped during startup", "exited 0"},
+		{"restarted during startup", "restarting 0"},
+		{"restarted during startup", "running 1"},
+	} {
+		t.Run(tc.inspect, func(t *testing.T) {
+			script := "#!/bin/sh\n[ \"$*\" = 'container inspect --format {{.State.Status}} {{.RestartCount}} replacement' ] || exit 1\nprintf '%s\\n' '" + tc.inspect + "'\n"
+			if err := os.WriteFile(r.bin, []byte(script), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			err := r.CheckStartup(t.Context(), "replacement")
+			if tc.wants == "" && err != nil || tc.wants != "" && (err == nil || !strings.Contains(err.Error(), tc.wants)) {
+				t.Fatalf("CheckStartup = %v, want %q", err, tc.wants)
+			}
+		})
+	}
+}
+
 func TestARuntimeOnASocketSendsEveryCommandToTheDockerThere(t *testing.T) {
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "docker")
