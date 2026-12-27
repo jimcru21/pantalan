@@ -30,6 +30,9 @@ _Avoid_: Daemon, worker, build agent
 A Docker image stored on one **Node**, not a reference to an **Image** in a registry. Pantalan treats it as unused only when it can verify that no container on that Node, running or stopped, references it and no active **Deployment** needs that copy.
 _Avoid_: Image (for a copy on a Node), build cache
 
+**Retained Local image**:
+A **Local image** on an **App**'s current **App Node** that Pantalan protects from automatic cleanup for **Deployment rollback**. Several successful **Deployments** can share the same retained copy.
+
 **Release**:
 A published version of Pantalan, named like v1.2.3, that it is installed or **Upgraded** to. Every **Node agent** runs the Release Pantalan runs.
 _Avoid_: Version (alone), build, tag
@@ -186,8 +189,15 @@ The URL, password included, that an **App** puts in its env vars to reach a **Da
 _Avoid_: Connection string, DSN, database connection
 
 **Deployment**:
-One attempt to put a specific revision of an App live, a commit or the digest of an **Image**: queued, then building, starting and live, or ending failed, cancelled or superseded. One still building an hour after it started building fails. The Admin can cancel one while it is queued or building; the App's live Deployment, if any, goes on serving. Rolling back is a new Deployment of an earlier Deployment's revision.
+One attempt to put a specific revision of an App live, a commit or the digest of an **Image**: queued, then building, starting and live, or ending failed, cancelled or superseded. One still building an hour after it started building fails. The Admin can cancel one while it is queued or building; the App's live Deployment, if any, goes on serving.
 _Avoid_: Release, build, rollout
+
+**Deployment rollback**:
+A new **Deployment** that runs the exact image of an earlier successful **Deployment** with the **App**'s current configuration. It does not restore **Volume** or **Database** contents.
+
+**Git redeploy**:
+A new **Deployment** that fetches and rebuilds an earlier **Deployment**'s commit from its original **Source**. The resulting image can differ from the one built before.
+_Avoid_: Deployment rollback
 
 **Deployment health check**:
 The check on the assigned **App Node** that decides whether a **Deployment** is ready to go live. An **App** with a serving **Domain** (on or off) or a **Readiness path** must answer HTTP; otherwise its container must stay running through a short settling period.
