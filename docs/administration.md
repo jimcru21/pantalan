@@ -128,6 +128,38 @@ Dashboard asks first. The panel lists the GitHub Connections still sending
 pushes to a hostname that is no longer the Dashboard Domain: move each with
 **Send pushes here**.
 
+## App deployment health checks
+
+Open **Health check** when creating or editing an App. The same optional
+fields are accepted by `POST /api/v1/apps` and `PUT /api/v1/apps/{id}`:
+
+| Field | Default | Accepted values |
+| --- | --- | --- |
+| `http_health_path` | `""` | Empty, or up to 1,024 characters starting with a single `/` and using only ASCII letters, digits, or `. _ ~ / -`. |
+| `http_health_timeout_seconds` | `60` | Whole seconds from 1 to 600. |
+| `http_health_grace_seconds` | `0` | Whole seconds from 0 to 300. |
+
+App reads may omit default values. On update, each omitted field keeps its
+saved value, including any readiness path supplied by a Template. Send the
+default explicitly to reset a field. Saving doesn't start a Deployment or
+change a live or waiting Deployment. New Deployments, including rollbacks,
+use the settings saved when they are queued.
+
+A nonempty path, including `/`, must return a direct `2xx` to an HTTP GET
+on the App Node starting the replacement. Pantalan doesn't follow redirects
+for that check.
+With no path, an App with a serving Domain (even one that's off) uses the
+ordinary HTTP check, which follows redirects and accepts a final status below
+`500`. With neither, Pantalan only checks that the container stays running for
+five seconds. The HTTP timing settings have no effect in that case.
+
+HTTP probing starts immediately. The grace period adds to the timeout, but
+a healthy response ends the check without waiting for either to expire.
+Pantalan checks once a second and limits each request to five seconds or
+the remaining time, whichever is shorter. If Pantalan observes the replacement
+exit or restart, the check fails even during grace. A failed replacement
+doesn't displace the previous live Deployment.
+
 ## Public App rate limits
 
 Rate limiting is off by default. In the Dashboard, open the App's

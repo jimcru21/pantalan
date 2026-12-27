@@ -75,6 +75,19 @@ func TestTemplateSetupDomainCorrectionAndInternalReadiness(t *testing.T) {
 	if got := s.get(appPath+"/env", session); got.status != http.StatusOK || !strings.Contains(got.body, "ORIGIN=https://"+hostname) {
 		t.Fatalf("derived origin: %d %s", got.status, got.body)
 	}
+	before := s.get(appPath, session)
+	settings := map[string]any{
+		"project_id": project, "name": field(t, before, "name"), "build_type": "image",
+		"image": field(t, before, "image"), "port": field(t, before, "port"),
+		"http_health_timeout_seconds": 75,
+	}
+	if got := s.do(http.MethodPut, appPath, asJSON(t, settings), session); got.status != http.StatusOK || field(t, got, "http_health_path") != "/health/ready" {
+		t.Fatalf("updating timing lost the Template path: %d %s", got.status, got.body)
+	}
+	settings["http_health_path"] = "/new"
+	if got := s.do(http.MethodPut, appPath, asJSON(t, settings), session); got.status != http.StatusOK || field(t, got, "http_health_path") != "/new" {
+		t.Fatalf("editing the Template path: %d %s", got.status, got.body)
+	}
 	s.runQueued()
 	if got := s.deploymentStatus(appID, depID); got != "live" {
 		t.Fatalf("Deployment = %q, want live", got)

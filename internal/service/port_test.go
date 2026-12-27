@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/pantalan/pantalan/internal/domain"
+	"github.com/pantalan/pantalan/internal/service"
 )
 
 // createAppOn creates an App listening on port (0: detect) with env vars.
@@ -16,7 +17,7 @@ func (h *harness) createAppOn(t *testing.T, name string, port int, env map[strin
 	app := h.createApp(t, name)
 	app, err := h.apps.Update(context.Background(), app.ID, domain.App{
 		ProjectID: app.ProjectID, Name: app.Name, RepoURL: app.RepoURL, Port: port,
-	}, false, nil)
+	}, false, nil, service.HTTPHealthCheckUpdate{})
 	if err != nil {
 		t.Fatalf("set port: %v", err)
 	}

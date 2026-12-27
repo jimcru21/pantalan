@@ -67,6 +67,8 @@ export interface App {
   registry_username: string;
   port: number /* int */; // port the app listens on inside its container; 0 detects it
   http_health_path?: string; // empty uses the ordinary health policy
+  http_health_timeout_seconds?: number /* int */; // defaults to 60
+  http_health_grace_seconds?: number /* int */; // defaults to 0
   /**
    * The Dockerfile build's settings, all optional: the Dockerfile's path
    * ("" is "Dockerfile"), the build context ("" is the Dockerfile's

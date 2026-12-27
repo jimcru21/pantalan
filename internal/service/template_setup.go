@@ -462,7 +462,7 @@ func (s *TemplateSetupService) apply(ctx context.Context, r TemplateSetupRecord)
 				// A paused Setup may have lost a provisioned resource before
 				// admission. Check the siblings before queueing anything.
 				for _, sibling := range r.Plan.Apps[1:] {
-					if err := s.deployer.checkTemplateApp(ctx, sibling); err != nil {
+					if _, err := s.deployer.checkTemplateApp(ctx, sibling); err != nil {
 						return s.block(ctx, r, err, fmt.Sprintf("Check the resources for %s before resuming.", sibling.App.Name))
 					}
 				}

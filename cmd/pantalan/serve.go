@@ -226,7 +226,7 @@ func serve(ctx context.Context, log *slog.Logger, cfg config.Config, store *sqli
 		AdminSocket: func(tools *service.AdminToolService) error {
 			return nodelink.ServePrivateSocket(ctx, mariaDBRelayDir, tools.DialDatabase)
 		},
-		Health:          health.NewHTTP(),
+		Health:          health.NewHTTP(runtime.CheckStartup),
 		Router:          router,
 		Certificates:    authorities,
 		GitHub:          github.New(),

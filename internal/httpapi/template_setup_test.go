@@ -392,8 +392,13 @@ func TestTemplateSetupRecoversInterruptedCheckpointsWithOriginalResources(t *tes
 	}
 }
 
-// Both historical checkpoints predate the backup and recovery schema (0069–0077).
-const dropPostCheckpointBackupSchema = `
+// Both historical checkpoints predate migrations 0069 and later.
+const dropPostCheckpointSchema = `
+		ALTER TABLE deployments DROP COLUMN http_health_grace_seconds;
+		ALTER TABLE deployments DROP COLUMN http_health_timeout_seconds;
+		ALTER TABLE deployments DROP COLUMN http_health_path;
+		ALTER TABLE apps DROP COLUMN http_health_grace_seconds;
+		ALTER TABLE apps DROP COLUMN http_health_timeout_seconds;
 		ALTER TABLE databases DROP COLUMN restore_before;
 		ALTER TABLE databases DROP COLUMN restore_generation;
 		ALTER TABLE databases DROP COLUMN restore_container;
@@ -459,7 +464,7 @@ func TestTemplateSetupUpgradeAfterQueueAdmissionButBeforeDeploymentWrite(t *test
 		'$.Volume', json_extract(plan, '$.Apps[0].Volumes[0]'),
 		'$.DeploymentID', json_extract(plan, '$.Apps[0].DeploymentID')), '$.Apps') AS BLOB);
 		ALTER TABLE databases DROP COLUMN first_start_pending;
-		ALTER TABLE template_setups DROP COLUMN database_blocker;`+dropPostCheckpointBackupSchema+`
+		ALTER TABLE template_setups DROP COLUMN database_blocker;`+dropPostCheckpointSchema+`
 		PRAGMA user_version = 64`)
 	closeErr := db.Close()
 	if err != nil || closeErr != nil {
@@ -505,7 +510,7 @@ func TestTemplateSetupUpgradeScrubsTheOldAppCheckpointWithoutRecreatingIt(t *tes
 	}
 	_, err = db.ExecContext(t.Context(), `UPDATE template_setups SET step = 0,
 		plan = CAST(json_set(CAST(plan AS TEXT), '$.Apps[0].DomainEnv', json_object('CREDENTIAL', ?)) AS BLOB)
-		WHERE id = ?;`+dropPostCheckpointBackupSchema+`
+		WHERE id = ?;`+dropPostCheckpointSchema+`
 		PRAGMA user_version = 67`, secret, setupID)
 	closeErr := db.Close()
 	if err != nil || closeErr != nil {

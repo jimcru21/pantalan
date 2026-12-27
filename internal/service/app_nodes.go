@@ -42,9 +42,8 @@ type AppNode interface {
 	// TakeImage has its Docker hold image, built into the first Node's,
 	// saying so in logs, where the App Node is called name.
 	TakeImage(ctx context.Context, name, image string, logs io.Writer) error
-	// WaitHealthy waits until upstream, on its loopback, answers HTTP
-	// (HealthChecker).
-	WaitHealthy(ctx context.Context, upstream string) error
+	// WaitHealthy runs the replacement's HTTP check on its loopback.
+	WaitHealthy(ctx context.Context, probe HTTPProbe) error
 	// DialLoopback opens a connection to upstream, on its loopback, which
 	// lasts until it is closed; ctx only dials it.
 	DialLoopback(ctx context.Context, upstream string) (net.Conn, error)
@@ -267,8 +266,8 @@ func (n localNode) Docker() (NodeDocker, error) { return n.docker, nil }
 // TakeImage does nothing: the image is there already.
 func (n localNode) TakeImage(context.Context, string, string, io.Writer) error { return nil }
 
-func (n localNode) WaitHealthy(ctx context.Context, upstream string) error {
-	return n.health.Wait(ctx, upstream)
+func (n localNode) WaitHealthy(ctx context.Context, probe HTTPProbe) error {
+	return n.health.Wait(ctx, probe)
 }
 
 func (n localNode) DialLoopback(ctx context.Context, upstream string) (net.Conn, error) {
@@ -381,12 +380,12 @@ func (n linkNode) TakeImage(ctx context.Context, name, image string, logs io.Wri
 	return nil
 }
 
-func (n linkNode) WaitHealthy(ctx context.Context, upstream string) error {
+func (n linkNode) WaitHealthy(ctx context.Context, probe HTTPProbe) error {
 	link, err := n.link()
 	if err != nil {
 		return err
 	}
-	return link.WaitHealthy(ctx, upstream)
+	return link.WaitHealthy(ctx, probe)
 }
 
 func (n linkNode) StreamProject(ctx context.Context, project, container string, port int) (io.ReadWriteCloser, error) {

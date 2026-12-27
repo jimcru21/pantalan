@@ -1,10 +1,18 @@
 package httpapi_test
 
 import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/pantalan/pantalan/internal/domain"
+	"github.com/pantalan/pantalan/internal/health"
 )
 
 // A Deployment of an App with a serving Domain goes live once its
@@ -43,7 +51,7 @@ func (s *seam) runQueuedThroughSettle() {
 func TestADeploymentOfAnAppWithNoDomainGoesLiveWithoutTheHealthCheckOnceItsContainerKeepsRunning(t *testing.T) {
 	s := newSeam(t)
 	s.timedSettle = true
-	app := s.createPrivateApp("worker")
+	app := s.createAppWithHealth("worker", "", 25, 30)
 	dep := s.deploy(app, "")
 
 	done := s.runQueuedInBackground()
@@ -90,6 +98,104 @@ func TestADeploymentWhoseContainerExitsDuringTheSettlePeriodFailsAndThePreviousS
 	}
 	if got := s.runtime.containersOf(app); len(got) != 1 {
 		t.Errorf("containers of the App = %v, want only the previous one", got)
+	}
+}
+
+func (s *seam) createAppWithHealth(name, path string, timeout, grace int) string {
+	s.t.Helper()
+	body := fmt.Sprintf(`{"project_id":%q,"node_id":%q,"name":%q,"repo_url":"https://example.test/acme/%s.git","port":8080,"http_health_path":%q,"http_health_timeout_seconds":%d,"http_health_grace_seconds":%d}`,
+		s.project(), s.assignedAppNode(), name, name, path, timeout, grace)
+	got := s.do(http.MethodPost, "/api/v1/apps", body, withToken(adminToken))
+	if got.status != http.StatusCreated {
+		s.t.Fatalf("create App = %d %q, want 201", got.status, got.body)
+	}
+	return field(s.t, got, "id").(string)
+}
+
+func TestDeploymentReadinessKeepsPreviousTrafficOnLocalAndAddedAppNodes(t *testing.T) {
+	for _, name := range []string{"local", "remote"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := newSeam(t)
+			var agent *fakeNodeAgent
+			node := domain.FirstNodeID
+			checker, runtime := s.health, s.runtime
+			if name == "remote" {
+				node, _, agent = s.readyAppNode("node-b")
+				s.onNode(node)
+				checker, runtime = agent.health, s.appNode(node)
+			}
+			checker.mu.Lock()
+			checker.check = health.NewHTTP(func(ctx context.Context, id string) error {
+				running, err := runtime.Running(ctx, id)
+				if err == nil && !running {
+					return fmt.Errorf("container %s is not running on %s", id, node)
+				}
+				return err
+			}).Wait
+			checker.mu.Unlock()
+
+			var replacementProbes atomic.Int32
+			liveBackend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/ready" {
+					w.WriteHeader(http.StatusNoContent)
+					return
+				}
+				fmt.Fprint(w, "previous Deployment")
+			}))
+			defer liveBackend.Close()
+			badBackend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/ready" {
+					replacementProbes.Add(1)
+					http.Error(w, "private response body", http.StatusServiceUnavailable)
+				} else {
+					fmt.Fprint(w, "unready replacement")
+				}
+			}))
+			defer badBackend.Close()
+
+			runtime.listenAt(liveBackend.Listener.Addr().String())
+			app := s.createAppWithHealth("web", "/ready", 1, 0)
+			live := s.deploy(app, "")
+			s.runQueued() // /ready opts in while there is no serving Domain
+			if got := s.deploymentStatus(app, live); got != "live" {
+				t.Fatalf("private App: status = %s; log %s", got, s.plainLog(app, live))
+			}
+
+			const host = "web.example.test"
+			s.mustAddDomain(app, host)
+			if agent != nil {
+				agent.waitServes(host, http.StatusOK)
+			}
+			runtime.listenAt(badBackend.Listener.Addr().String())
+			replacement := s.deploy(app, "")
+			s.runQueued()
+			if got := s.deploymentStatus(app, replacement); got != "failed" {
+				t.Errorf("replacement status = %s, want failed", got)
+			}
+			if got := s.deploymentStatus(app, live); got != "live" {
+				t.Errorf("previous status = %s, want live", got)
+			}
+			if replacementProbes.Load() == 0 {
+				t.Error("the replacement's readiness endpoint was never probed")
+			}
+			if agent != nil {
+				if got := agent.request(host); got.status != http.StatusOK || got.body != "previous Deployment" {
+					t.Errorf("added App Node routed %d %q, not the previous Deployment", got.status, got.body)
+				}
+				if got := s.health.calls(); len(got) != 0 {
+					t.Errorf("first Node also probed the remote App: %v", got)
+				}
+			} else if target := s.router.table()[host]; target != liveBackend.Listener.Addr().String() {
+				t.Errorf("local route = %s, not the previous Deployment", target)
+			}
+
+			log := s.plainLog(app, replacement)
+			inOrder(t, log, "path /ready, timeout 1s, startup grace period 0s", "the HTTP health check took", "the previous Deployment remains live", "status 503")
+			if strings.Contains(log, "private response body") || strings.Count(log, "status 503") != 1 {
+				t.Errorf("Deployment Log leaked the response body or repeated the error: %s", log)
+			}
+		})
 	}
 }
 
@@ -146,7 +252,7 @@ func TestADeploymentOfAnAppWithADomainRunsTheHealthCheck(t *testing.T) {
 	if got := s.health.calls(); !slices.Equal(got, []string{up}) {
 		t.Errorf("health checks = %v, want one on %s", got, up)
 	}
-	if log := s.plainLog(app, dep); !strings.Contains(log, "waiting for "+up+" to become healthy") {
+	if log := s.plainLog(app, dep); !strings.Contains(log, "HTTP health check: path /, timeout 1m0s, startup grace period 0s") {
 		t.Errorf("Deployment Log %q does not name the health check", log)
 	}
 	if got := s.deploymentStatus(app, dep); got != "live" {

@@ -58,10 +58,12 @@ type App struct {
 	// The registry login an Image App pulls with, both or neither: ""
 	// pulls anonymously. The password is never written as JSON, so no
 	// response hands it out.
-	RegistryUsername string `json:"registry_username"`
-	RegistryPassword string `json:"-"`
-	Port             int    `json:"port"`                       // port the app listens on inside its container; 0 detects it
-	HTTPHealthPath   string `json:"http_health_path,omitempty"` // empty uses the ordinary health policy
+	RegistryUsername         string `json:"registry_username"`
+	RegistryPassword         string `json:"-"`
+	Port                     int    `json:"port"`                                  // port the app listens on inside its container; 0 detects it
+	HTTPHealthPath           string `json:"http_health_path,omitempty"`            // empty uses the ordinary health policy
+	HTTPHealthTimeoutSeconds int    `json:"http_health_timeout_seconds,omitempty"` // defaults to 60
+	HTTPHealthGraceSeconds   int    `json:"http_health_grace_seconds,omitempty"`   // defaults to 0
 	// The Dockerfile build's settings, all optional: the Dockerfile's path
 	// ("" is "Dockerfile"), the build context ("" is the Dockerfile's
 	// folder, "." the repo root), both relative to the checkout, and the
@@ -370,6 +372,9 @@ func (a App) Validate() error {
 	case a.RateLimit != nil && a.RateLimit.Burst <= 0:
 		return InvalidField("rate_limit", "burst must be a positive integer")
 	}
+	if err := a.HealthCheck().Validate(); err != nil {
+		return err
+	}
 	if err := ValidateEnv(a.Env); err != nil {
 		return err
 	}
@@ -379,6 +384,11 @@ func (a App) Validate() error {
 	default:
 		return InvalidField("build_type", fmt.Sprintf("unknown build_type %q", a.BuildType))
 	}
+}
+
+// HealthCheck returns the App policy to snapshot on a new Deployment.
+func (a App) HealthCheck() HTTPHealthCheck {
+	return HTTPHealthCheck{Path: a.HTTPHealthPath, TimeoutSeconds: a.HTTPHealthTimeoutSeconds, GraceSeconds: a.HTTPHealthGraceSeconds}
 }
 
 // CheckLimits refuses Limits a Node with cpus CPUs and memory bytes of

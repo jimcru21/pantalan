@@ -1,11 +1,17 @@
 import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Link } from "react-router";
+import type { ApiError } from "@/api/client";
 import { BuildImage } from "@/api/generated/domain";
 import type { AppSettings } from "@/api/generated/httpapi";
 import {
   BuildTypeField,
   DockerfileFields,
+  focusAppField,
   groupFields,
+  HealthDisclosure,
+  healthError,
+  HealthFields,
+  healthSettingsOf,
   NameField,
   portError,
   PortField,
@@ -15,14 +21,7 @@ import {
   type GroupProps,
   type Values,
 } from "@/apps/AppFields";
-import {
-  buttonClass,
-  errorsFor,
-  Field,
-  focusFieldOf,
-  FormAlert,
-  inputClass,
-} from "@/components/form";
+import { buttonClass, errorsFor, Field, FormAlert, inputClass } from "@/components/form";
 import { Spinner } from "@/components/spinner";
 import { SelectedNodeCapacity } from "@/components/selected-node-capacity";
 
@@ -71,17 +70,19 @@ export function AppForm({
 }) {
   const [values, setValues] = useState(initial);
   const [invalidPort, setInvalidPort] = useState<string>();
+  const [invalidHealth, setInvalidHealth] = useState<ApiError | null>(null);
   const form = useRef<HTMLFormElement>(null);
   // Without the dropdown, an error about project_id shows above the form.
-  const { byField, other } = errorsFor(error, [
+  const { byField, other } = errorsFor(invalidHealth ?? error, [
     ...(movable ? fields : fields.filter((f) => f !== "project_id")),
-    ...(placement ? (["node_id"] as const) : []),
+    ...(placement ? (["node_id", ...groupFields["health-check"]] as const) : []),
   ]);
   const needsNode = placement && !placement.options.some((node) => node.id === placement.value);
   const group: GroupProps = {
     values,
     onChange: (change) => {
       if (change.port !== undefined) setInvalidPort(undefined);
+      if (invalidHealth?.field && invalidHealth.field in change) setInvalidHealth(null);
       setValues((v) => ({ ...v, ...change }));
     },
     errors: { ...byField, port: invalidPort ?? byField.port },
@@ -96,7 +97,14 @@ export function AppForm({
       form.current?.querySelector<HTMLInputElement>('input[name="port"]')?.focus();
       return;
     }
-    onSubmit(settingsOf(values)).catch((err: unknown) => focusFieldOf(form.current, err));
+    const refused = placement ? healthError(values) : null;
+    setInvalidHealth(refused);
+    if (refused) return focusAppField(form.current, refused);
+    const settings = settingsOf(values);
+    if (placement && groupFields["health-check"].some((field) => values[field] !== "")) {
+      Object.assign(settings, healthSettingsOf(values));
+    }
+    onSubmit(settings).catch((err: unknown) => focusAppField(form.current, err));
   }
 
   return (
@@ -139,6 +147,15 @@ export function AppForm({
       {values.build_type !== BuildImage && <BuildTypeField {...group} />}
       <PortField {...group} />
       <DockerfileFields {...group} />
+      {placement && (
+        <div className="rounded-md border">
+          <HealthDisclosure label="Health check">
+            <div className="px-4 pb-4">
+              <HealthFields {...group} hasServingDomain={false} />
+            </div>
+          </HealthDisclosure>
+        </div>
+      )}
       {/* Last: moving is rare, and the Source is what an edit is usually for. */}
       {movable && <ProjectField {...group} />}
       {note && <p className="m-0 text-meta text-muted-foreground">{note}</p>}

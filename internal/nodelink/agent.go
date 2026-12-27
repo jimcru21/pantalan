@@ -307,6 +307,7 @@ func (a *Agent) handler() http.Handler {
 	mux.HandleFunc("DELETE "+domainsPath, a.withdrawAppDomains)
 	mux.HandleFunc("POST "+appBansPath, a.syncAppBans)
 	mux.HandleFunc("POST "+healthPath, a.checkHealth)
+	mux.HandleFunc("POST "+healthProbePath, a.checkHealthProbe)
 	mux.HandleFunc("POST "+certificatePath, a.obtain)
 	mux.HandleFunc("GET "+certificatePath, a.held)
 	mux.HandleFunc("DELETE "+certificatePath, a.forget)

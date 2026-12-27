@@ -1,15 +1,18 @@
 // The App's settings as form values, and the groups of fields that edit
 // them: put together in the App form, and one per panel in the App's
 // Settings tab.
-import { useRef, useState, type ComponentProps } from "react";
+import { ChevronRight } from "lucide-react";
+import { useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { Link } from "react-router";
+import { ApiError } from "@/api/client";
 import { BuildDockerfile, BuildImage, BuildRailpack, type App } from "@/api/generated/domain";
 import type { AppSettings } from "@/api/generated/httpapi";
 import { githubRepoOf, useGitHubConnections } from "@/api/github";
 import { useProjects } from "@/api/projects";
 import { GitHubSource } from "@/apps/GitHubSource";
-import { Field, inputClass, type FieldControl } from "@/components/form";
+import { Field, focusFieldOf, focusRing, inputClass, type FieldControl } from "@/components/form";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { cn } from "@/lib/utils";
 
 /**
  * The settings each group of the form edits, by their API names. The
@@ -20,6 +23,7 @@ export const groupFields = {
   source: ["repo_url", "branch", "image", "registry_username", "registry_password"],
   build: ["build_type", "dockerfile_path", "docker_context", "build_stage"],
   port: ["port"],
+  "health-check": ["http_health_path", "http_health_timeout_seconds", "http_health_grace_seconds"],
   // Not on the App form: edited only in the Settings tab's Limits panel.
   limits: ["cpu_limit", "memory_limit_mb"],
 } as const;
@@ -40,6 +44,9 @@ export const newApp: Values = {
   dockerfile_path: "",
   docker_context: "",
   build_stage: "",
+  http_health_path: "",
+  http_health_timeout_seconds: "",
+  http_health_grace_seconds: "",
   cpu_limit: "",
   memory_limit_mb: "",
 };
@@ -60,6 +67,9 @@ export function valuesOf(app: App): Values {
     dockerfile_path: app.dockerfile_path,
     docker_context: app.docker_context,
     build_stage: app.build_stage,
+    http_health_path: app.http_health_path ?? "",
+    http_health_timeout_seconds: secondsDraft(app.http_health_timeout_seconds, 60),
+    http_health_grace_seconds: secondsDraft(app.http_health_grace_seconds, 0),
     cpu_limit: app.cpu_limit === null ? "" : String(app.cpu_limit),
     memory_limit_mb: app.memory_limit_mb === null ? "" : String(app.memory_limit_mb),
   };
@@ -79,7 +89,9 @@ export function settingsWith(
   const next = { ...saved, ...Object.fromEntries(groupFields[group].map((f) => [f, values[f]])) };
   if (group === "source" && (values.build_type === BuildImage || saved.build_type === BuildImage))
     next.build_type = values.build_type;
-  return settingsOf(next);
+  return group === "health-check"
+    ? { ...settingsOf(next), ...healthSettingsOf(next) }
+    : settingsOf(next);
 }
 
 /** What each group's fields take: the values, a change to some of them, and errors by field. */
@@ -332,6 +344,127 @@ export function PortField(p: GroupProps) {
       >
         {text(p, "port", { inputMode: "numeric", placeholder: "Detect automatically" })}
       </Field>
+    </div>
+  );
+}
+
+const healthTimings = [
+  {
+    name: "http_health_timeout_seconds",
+    label: "Timeout (seconds)",
+    min: 1,
+    max: 600,
+    defaultValue: 60,
+    hint: "1–600 seconds to keep checking after the grace period.",
+  },
+  {
+    name: "http_health_grace_seconds",
+    label: "Startup grace period (seconds)",
+    min: 0,
+    max: 300,
+    defaultValue: 0,
+    hint: "0–300 seconds of grace. Checks start right away and can succeed during grace.",
+  },
+] as const;
+
+function secondsDraft(value: number | undefined, defaultValue: number) {
+  return value === undefined || value === defaultValue ? "" : String(value);
+}
+
+export function healthSettingsOf(values: Values) {
+  return {
+    http_health_path: values.http_health_path,
+    http_health_timeout_seconds: Number(values.http_health_timeout_seconds || 60),
+    http_health_grace_seconds: Number(values.http_health_grace_seconds || 0),
+  };
+}
+
+export function healthError(values: Values) {
+  const path = values.http_health_path;
+  if (
+    path &&
+    (path.length > 1024 ||
+      !path.startsWith("/") ||
+      path.startsWith("//") ||
+      /[^a-zA-Z0-9._~/-]/.test(path))
+  ) {
+    return new ApiError(
+      400,
+      "Enter a path up to 1,024 characters starting with one /, using only letters A–Z, digits, or . _ ~ / -. Leave it empty to use the ordinary check.",
+      undefined,
+      "http_health_path",
+    );
+  }
+  for (const { name, min, max } of healthTimings) {
+    const value = values[name];
+    if (value && (/[^0-9]/.test(value) || Number(value) < min || Number(value) > max)) {
+      return new ApiError(
+        400,
+        `Enter a whole number from ${min} to ${max}, or leave it empty to use the default.`,
+        undefined,
+        name,
+      );
+    }
+  }
+  return null;
+}
+
+export function focusAppField(form: HTMLFormElement | null, error: unknown) {
+  if (error instanceof ApiError && error.field) {
+    const control = form?.elements.namedItem(error.field);
+    if (control instanceof HTMLElement) {
+      const disclosure = control.closest("details");
+      if (disclosure) disclosure.open = true;
+    }
+  }
+  focusFieldOf(form, error);
+}
+
+export function HealthDisclosure({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <details className="group">
+      <summary
+        className={cn(
+          focusRing,
+          "flex cursor-pointer list-none items-center gap-2 rounded-sm px-4 py-3 font-medium hover:bg-secondary focus-visible:-outline-offset-2 [&::-webkit-details-marker]:hidden",
+        )}
+      >
+        <ChevronRight
+          aria-hidden
+          className="size-3.5 shrink-0 text-muted-foreground group-open:rotate-90"
+        />
+        {label}
+      </summary>
+      {children}
+    </details>
+  );
+}
+
+export function HealthFields(p: GroupProps & { hasServingDomain: boolean }) {
+  const inactive = !p.values.http_health_path && !p.hasServingDomain;
+  return (
+    <div className="grid gap-4">
+      <Field
+        label="Readiness path"
+        error={p.errors.http_health_path}
+        hint="A path such as /ready or / requires an HTTP 2xx response without redirects. Leave it empty to use the ordinary check."
+      >
+        {text(p, "http_health_path", { placeholder: "No custom path" })}
+      </Field>
+      {!p.values.http_health_path && (
+        <p className="m-0 text-meta text-muted-foreground">
+          {inactive
+            ? "With no readiness path or serving Domain, the App must stay running for five seconds instead of passing an HTTP check. Timing settings are saved but inactive. Redirects don't count as serving Domains."
+            : "A serving Domain enables HTTP checks even when switched off. Redirects don't count as serving Domains."}
+        </p>
+      )}
+      <div className="grid gap-4 sm:grid-cols-2">
+        {healthTimings.map(({ name, label, defaultValue, hint }) => (
+          <Field key={name} label={label} error={p.errors[name]} hint={hint}>
+            {text(p, name, { inputMode: "numeric", placeholder: String(defaultValue) })}
+          </Field>
+        ))}
+      </div>
     </div>
   );
 }

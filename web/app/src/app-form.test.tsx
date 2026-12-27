@@ -11,7 +11,7 @@ import type {
   GitHubConnection,
 } from "@/api/generated/httpapi";
 import { anAppListItem, appPageApi } from "@/test/app-fixtures";
-import { aDeployment, anApp, aProject } from "@/test/fixtures";
+import { aDeployment, aDomain, anApp, aProject } from "@/test/fixtures";
 import { json, type Api } from "@/test/network";
 import { anAppNode, overviewApi } from "@/test/node-fixtures";
 import {
@@ -68,6 +68,51 @@ const fieldError = (status: number, field: string, error: string) => () =>
   json<ErrorResponse>({ error, field }, { status });
 
 describe("creating an App", () => {
+  it("creates an App with a readiness path and custom timings from the collapsed health settings", async () => {
+    const { dialog, user, calls } = await openNewApp({
+      ...noConnections,
+      ...appPageApi(created),
+      "POST /api/v1/apps": () => json(created, { status: 201 }),
+    });
+    const d = within(dialog);
+    await fillIn(user, dialog);
+    const disclosure = d.getByText("Health check");
+    expect(d.getByLabelText("Readiness path")).not.toBeVisible();
+    await user.click(disclosure);
+    expect(d.getByText(/Timing settings are saved but inactive/)).toBeVisible();
+
+    const path = d.getByRole("textbox", { name: "Readiness path" });
+    const timeout = d.getByRole("textbox", { name: "Timeout (seconds)" });
+    const grace = d.getByRole("textbox", { name: "Startup grace period (seconds)" });
+    expect(path).toHaveAttribute("placeholder", "No custom path");
+    expect(timeout).toHaveAttribute("placeholder", "60");
+    expect(grace).toHaveAttribute("placeholder", "0");
+
+    const create = d.getByRole("button", { name: "Create App" });
+    await user.type(path, "/");
+    await user.type(timeout, "601");
+    await user.click(disclosure);
+    await user.click(create);
+    expect(timeout).toBeVisible();
+    expect(timeout).toHaveFocus();
+    expect(timeout).toHaveAttribute("aria-invalid", "true");
+    expect(calls.some((call) => call.method === "POST")).toBe(false);
+
+    await user.clear(timeout);
+    await user.type(timeout, "600");
+    await user.type(grace, "300");
+    expect(d.queryByText(/Timing settings are saved but inactive/)).not.toBeInTheDocument();
+    await user.click(create);
+
+    expect(await screen.findByRole("heading", { name: created.name })).toBeVisible();
+    const post = calls.find((call) => call.method === "POST");
+    expect(await post?.request.json()).toMatchObject({
+      http_health_path: "/",
+      http_health_timeout_seconds: 600,
+      http_health_grace_seconds: 300,
+    });
+  });
+
   it("preselects the sole available App Node, not a Build Node", async () => {
     const { dialog } = await openNewApp({
       ...noConnections,
@@ -937,6 +982,79 @@ describe("an App's General", () => {
     const { p } = await openGeneral(generalApi(), "/apps/app7/settings#general");
 
     await vi.waitFor(() => expect(p.getByRole("textbox", { name: "Name" })).toHaveFocus());
+  });
+});
+
+describe("an App's health check", () => {
+  it.each([
+    { route: "serving", domain: aDomain(), active: true },
+    { route: "off", domain: aDomain({ enabled: false }), active: true },
+    { route: "redirect", domain: aDomain({ redirect_to: "https://example.com" }), active: false },
+  ])("determines whether timings are active for a $route Domain", async ({ domain, active }) => {
+    const app = anApp({ domains: [domain] });
+    const { user } = renderApp(`/apps/${app.id}/settings`, {
+      api: { ...appPageApi(app), ...noConnections, ...projectsListApi([aProject()]) },
+    });
+    const panel = within(await screen.findByRole("region", { name: "Health check" }));
+    await user.click(panel.getByText("Configure health check"));
+    const message = active
+      ? /A serving Domain enables HTTP checks even when switched off/
+      : /Timing settings are saved but inactive/;
+    expect(panel.getByText(message)).toBeVisible();
+  });
+
+  it("validates and resets a Template readiness path and timings without deploying", async () => {
+    const app = anApp({
+      domains: [],
+      http_health_path: "/template-ready",
+      http_health_timeout_seconds: 90,
+      http_health_grace_seconds: 25,
+    });
+    const { user, calls } = renderApp(`/apps/${app.id}/settings`, {
+      api: {
+        ...appPageApi(app),
+        ...noConnections,
+        ...projectsListApi([aProject()]),
+        [`PUT /api/v1/apps/${app.id}`]: () => json(anApp({ domains: [] })),
+      },
+    });
+    const panel = within(await screen.findByRole("region", { name: "Health check" }));
+    await user.click(panel.getByText("Configure health check"));
+    const path = panel.getByRole("textbox", { name: "Readiness path" });
+    const timeout = panel.getByRole("textbox", { name: "Timeout (seconds)" });
+    const grace = panel.getByRole("textbox", { name: "Startup grace period (seconds)" });
+    const save = panel.getByRole("button", { name: "Save Health check" });
+    expect(path).toHaveValue("/template-ready");
+    expect(timeout).toHaveValue("90");
+    expect(grace).toHaveValue("25");
+
+    await user.clear(path);
+    await user.type(path, "//invalid");
+    await user.click(save);
+    expect(path).toHaveFocus();
+    expect(path).toHaveAttribute("aria-invalid", "true");
+    await user.clear(path);
+    await user.clear(timeout);
+    await user.type(timeout, "1.5");
+    await user.click(save);
+    expect(timeout).toHaveFocus();
+    expect(timeout).toHaveAttribute("aria-invalid", "true");
+    expect(calls.filter((call) => call.method !== "GET")).toHaveLength(0);
+
+    await user.clear(timeout);
+    await user.clear(grace);
+    await user.click(save);
+    expect(await panel.findByText("Saved. It applies from the next Deployment.")).toBeVisible();
+    expect(panel.getByText(/Timing settings are saved but inactive/)).toBeVisible();
+    const writes = calls.filter((call) => call.method !== "GET");
+    expect(writes.map((call) => [call.method, call.path])).toEqual([
+      ["PUT", `/api/v1/apps/${app.id}`],
+    ]);
+    expect(await writes[0]?.request.json()).toMatchObject({
+      http_health_path: "",
+      http_health_timeout_seconds: 60,
+      http_health_grace_seconds: 0,
+    });
   });
 });
 

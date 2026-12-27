@@ -606,8 +606,10 @@ func (r *fakeRuntime) envOf(id string) map[string]string {
 }
 
 func newFakeRuntime() *fakeRuntime {
-	return &fakeRuntime{containers: map[string]fakeContainer{}, imageSet: map[string]bool{}, networks: map[string]map[string]string{}, volumes: map[string]string{},
-		streamStdout: fakePGDump, nodeCPUs: 8, nodeMemory: 16 << 30}
+	return &fakeRuntime{
+		containers: map[string]fakeContainer{}, imageSet: map[string]bool{}, networks: map[string]map[string]string{}, volumes: map[string]string{},
+		streamStdout: fakePGDump, nodeCPUs: 8, nodeMemory: 16 << 30,
+	}
 }
 
 func (r *fakeRuntime) EnsureNetwork(_ context.Context, name string, labels map[string]string) error {
@@ -762,9 +764,11 @@ func (r *fakeRuntime) Start(ctx context.Context, spec service.ContainerSpec) (se
 	case spec.Port != 0:
 		ctr.Upstream = fmt.Sprintf("127.0.0.1:%d", 9000+r.started)
 	}
-	r.containers[ctr.ID] = fakeContainer{id: ctr.ID, name: spec.Name, upstream: ctr.Upstream, image: spec.Image, port: spec.Port, network: spec.Network, alias: spec.Alias, alsoNetwork: spec.AlsoNetwork,
+	r.containers[ctr.ID] = fakeContainer{
+		id: ctr.ID, name: spec.Name, upstream: ctr.Upstream, image: spec.Image, port: spec.Port, network: spec.Network, alias: spec.Alias, alsoNetwork: spec.AlsoNetwork,
 		env: spec.Env, labels: spec.Labels, mounts: spec.Mounts, stopTimeout: spec.StopTimeout, exited: r.crashes,
-		cpus: spec.CPUs, memory: spec.Memory, shm: spec.ShmSize, args: spec.Args}
+		cpus: spec.CPUs, memory: spec.Memory, shm: spec.ShmSize, args: spec.Args,
+	}
 	for _, m := range spec.Mounts {
 		if _, ok := r.volumes[m.Volume]; !ok {
 			r.volumes[m.Volume] = ""
@@ -1328,16 +1332,20 @@ func (r *fakeRuntime) Upstream(_ context.Context, idOrName string, port int) (st
 	return upstream, nil
 }
 
-// fakeHealth finds every upstream healthy, and records each it checked.
 type fakeHealth struct {
 	mu      sync.Mutex
 	checked []string
+	check   func(context.Context, service.HTTPProbe) error
 }
 
-func (h *fakeHealth) Wait(_ context.Context, upstream string) error {
+func (h *fakeHealth) Wait(ctx context.Context, probe service.HTTPProbe) error {
 	h.mu.Lock()
-	defer h.mu.Unlock()
-	h.checked = append(h.checked, upstream)
+	h.checked = append(h.checked, probe.Upstream+probe.Policy.Path)
+	check := h.check
+	h.mu.Unlock()
+	if check != nil {
+		return check(ctx, probe)
+	}
 	return nil
 }
 
@@ -1750,8 +1758,10 @@ type fakeGitHub struct {
 }
 
 func newFakeGitHub() *fakeGitHub {
-	return &fakeGitHub{codes: map[string]service.GitHubApp{}, installations: map[int64]service.GitHubInstallation{}, webhooks: map[int64]string{}, verifies: map[int64]bool{},
-		repos: map[int64][]domain.GitHubRepository{}, branches: map[string][]string{}}
+	return &fakeGitHub{
+		codes: map[string]service.GitHubApp{}, installations: map[int64]service.GitHubInstallation{}, webhooks: map[int64]string{}, verifies: map[int64]bool{},
+		repos: map[int64][]domain.GitHubRepository{}, branches: map[string][]string{},
+	}
 }
 
 // created is GitHub creating app from a manifest: the code it returns.

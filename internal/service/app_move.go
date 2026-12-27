@@ -49,7 +49,7 @@ func (d *Deployer) MoveApp(ctx context.Context, appID, node string) (queued bool
 	live, err := d.deps.Deployments.LiveDeployment(ctx, appID)
 	switch {
 	case err == nil:
-		_, err := d.again(ctx, live, node)
+		_, err := d.again(ctx, live, node, app.HealthCheck())
 		return err == nil, err
 	case !errors.Is(err, domain.ErrNotFound):
 		return false, err

@@ -87,6 +87,25 @@ func (s *AppService) createPreparedApp(ctx context.Context, app domain.App) (dom
 	return app, nil
 }
 
+// HTTPHealthCheckUpdate replaces only the supplied App health settings.
+type HTTPHealthCheckUpdate struct {
+	Path           *string
+	TimeoutSeconds *int
+	GraceSeconds   *int
+}
+
+func (h HTTPHealthCheckUpdate) Apply(app *domain.App) {
+	if h.Path != nil {
+		app.HTTPHealthPath = *h.Path
+	}
+	if h.TimeoutSeconds != nil {
+		app.HTTPHealthTimeoutSeconds = *h.TimeoutSeconds
+	}
+	if h.GraceSeconds != nil {
+		app.HTTPHealthGraceSeconds = *h.GraceSeconds
+	}
+}
+
 // Update replaces the settings of the App with ID id (name, Source,
 // build type, port, Dockerfile settings, registry login; the same
 // defaults as Create apply; a blank registry password keeps the saved
@@ -94,8 +113,8 @@ func (s *AppService) createPreparedApp(ctx context.Context, app domain.App) (dom
 // creation time, env vars and Domains stay as they are, and no
 // Deployment starts. The Project and the Internal name change at once
 // (see Deployer.Reconnect). RateLimit is only replaced when setRateLimit
-// is true.
-func (s *AppService) Update(ctx context.Context, id string, settings domain.App, setRateLimit bool, ipBans *bool) (domain.App, error) {
+// is true. Individual health settings are only replaced when supplied.
+func (s *AppService) Update(ctx context.Context, id string, settings domain.App, setRateLimit bool, ipBans *bool, health HTTPHealthCheckUpdate) (domain.App, error) {
 	s.settings.Lock()
 	defer s.settings.Unlock()
 
@@ -115,6 +134,10 @@ func (s *AppService) Update(ctx context.Context, id string, settings domain.App,
 	if !setRateLimit {
 		settings.RateLimit = before.RateLimit
 	}
+	settings.HTTPHealthPath = before.HTTPHealthPath
+	settings.HTTPHealthTimeoutSeconds = before.HTTPHealthTimeoutSeconds
+	settings.HTTPHealthGraceSeconds = before.HTTPHealthGraceSeconds
+	health.Apply(&settings)
 	settings.IPBans = before.IPBans && settings.RateLimit != nil
 	if ipBans != nil {
 		settings.IPBans = *ipBans
