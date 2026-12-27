@@ -14,7 +14,7 @@ const databaseColumns = `id, project_id, name, engine, version, size, username, 
 
 // selectDatabases reads databaseColumns, out_of_memory_at and whether the last scheduled
 // Backup that ended failed.
-const selectDatabases = `SELECT ` + databaseColumns + `, out_of_memory_at, COALESCE((SELECT b.state = 'failed' FROM backups b
+const selectDatabases = `SELECT ` + databaseColumns + `, restore_operation, restore_container, restore_generation, restore_before, out_of_memory_at, COALESCE((SELECT b.state = 'failed' FROM backups b
 	WHERE b.database_id = databases.id AND b.kind = 'scheduled' AND b.state != 'running'
 	ORDER BY b.created_at DESC, b.rowid DESC LIMIT 1), 0) FROM databases`
 
@@ -77,11 +77,29 @@ func (s *Store) SetDatabasePassword(ctx context.Context, id, password string) er
 }
 
 func (s *Store) SetDatabaseRestoreError(ctx context.Context, id, reason string) error {
-	res, err := s.db.ExecContext(ctx, `UPDATE databases SET restore_error = ? WHERE id = ?`, reason, id)
+	res, err := s.db.ExecContext(ctx, `UPDATE databases SET restore_error = ? WHERE id = ? AND restore_operation = ''`, reason, id)
 	if err != nil {
 		return err
 	}
 	return touchedRow(res, databaseNotFound(id))
+}
+
+func (s *Store) BeginDatabaseRestore(ctx context.Context, id string, f domain.DatabaseRestoreFence, reason string) error {
+	res, err := s.execDurableBackup(ctx, `UPDATE databases SET restore_operation = ?, restore_container = ?, restore_generation = ?, restore_before = ?, restore_error = ? WHERE id = ? AND restore_operation = ''`,
+		f.Operation, f.Container, f.Generation, f.Before, reason, id)
+	if err != nil {
+		return err
+	}
+	return touchedRow(res, fmt.Errorf("database %s: %w", id, domain.ErrConflict))
+}
+
+func (s *Store) FinishDatabaseRestore(ctx context.Context, id, operation, reason string) error {
+	res, err := s.execDurableBackup(ctx, `UPDATE databases SET restore_operation = '', restore_container = '', restore_generation = '', restore_before = '', restore_error = ? WHERE id = ? AND restore_operation = ?`,
+		reason, id, operation)
+	if err != nil {
+		return err
+	}
+	return touchedRow(res, fmt.Errorf("database %s: %w", id, domain.ErrConflict))
 }
 
 func (s *Store) SetDatabaseOutOfMemory(ctx context.Context, id string, at *time.Time) error {
@@ -149,7 +167,8 @@ func scanDatabase(row scanner) (domain.Database, error) {
 		engine, size, state, at string
 		outOfMemoryAt           string
 	)
-	if err := row.Scan(&db.ID, &db.ProjectID, &db.Name, &engine, &db.Version, &size, &db.Username, &db.DatabaseName, &db.Password, &db.RootPassword, &state, &db.Error, &at, &db.Ran, &db.RestoreError, &db.DailyBackups, &db.KeepBackups, &db.Persistence, &db.NodeID, &db.FirstStartPending, &outOfMemoryAt, &db.ScheduledBackupFailed); err != nil {
+	f := &db.RestoreFence
+	if err := row.Scan(&db.ID, &db.ProjectID, &db.Name, &engine, &db.Version, &size, &db.Username, &db.DatabaseName, &db.Password, &db.RootPassword, &state, &db.Error, &at, &db.Ran, &db.RestoreError, &db.DailyBackups, &db.KeepBackups, &db.Persistence, &db.NodeID, &db.FirstStartPending, &f.Operation, &f.Container, &f.Generation, &f.Before, &outOfMemoryAt, &db.ScheduledBackupFailed); err != nil {
 		return domain.Database{}, err
 	}
 	db.Engine, db.Size, db.State = domain.Engine(engine), domain.Size(size), domain.DatabaseState(state)

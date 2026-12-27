@@ -813,6 +813,43 @@ describe("Backups", () => {
     ]);
   });
 
+  it("disables deleting or discarding Backups while the Database is restoring", async () => {
+    const { calls } = await openPage(
+      "/databases/db1/backups",
+      databasePageApi(
+        { activity: "restoring" },
+        [],
+        [...backups, aBackup({ id: "staged", staging_path: "/tmp/staged.dump" })],
+      ),
+    );
+    const table = await screen.findByRole("table", { name: "Backups" });
+    for (const button of within(table).getAllByRole("button", { name: "Delete" })) {
+      expect(button).toBeDisabled();
+    }
+    expect(within(table).getByRole("button", { name: "Discard file" })).toBeDisabled();
+    expect(calls.filter((call) => call.method === "DELETE")).toEqual([]);
+  });
+
+  it("prevents deleting a Backup if restore starts while its confirmation is open", async () => {
+    let restoring = false;
+    const api = databasePageApi({}, [], backups);
+    const getDb = api["GET /api/v1/databases/db1"]!;
+    api["GET /api/v1/databases/db1"] = async (request) => {
+      const current = (await (await getDb(request)).json()) as Database;
+      return json<Database>(restoring ? { ...current, activity: "restoring" } : current);
+    };
+    const { user, calls } = await openPage("/databases/db1/backups", api);
+    const table = await screen.findByRole("table", { name: "Backups" });
+    const row = within(table).getAllByRole("row")[3]!;
+    await user.click(within(row).getByRole("button", { name: "Delete" }));
+    const confirm = screen.getByRole("button", { name: "Delete Backup" });
+
+    restoring = true;
+    await waitFor(() => expect(confirm).toBeDisabled(), { timeout: 7_000 });
+    await user.click(confirm);
+    expect(calls.filter((call) => call.method === "DELETE")).toEqual([]);
+  }, 10_000);
+
   it("shows the three newest on the Overview", async () => {
     await openPage("/databases/db1", databasePageApi({}, [], backups));
     const panel = screen.getByRole("region", { name: "Recent Backups" });
@@ -964,6 +1001,19 @@ describe("restoring a Backup", () => {
     expect(alert).toHaveTextContent(why.split("\n").at(-1)!);
     const rows = within(await within(panel).findByRole("table")).getAllByRole("row");
     expect(rows[1]).toHaveTextContent("Before restore");
+  });
+
+  it("keeps the restore error notice while a restore is waiting for confirmation", async () => {
+    const why = "Waiting for confirmation on the App Node.";
+    const { calls } = await openPage(
+      "/databases/db1/backups",
+      databasePageApi({ activity: "restoring", restore_error: why }),
+    );
+    const alert = screen.getByRole("alert");
+
+    expect(alert).toHaveTextContent(why);
+    expect(within(alert).getByRole("button", { name: "Dismiss" })).toBeDisabled();
+    expect(calls.filter((call) => call.method === "DELETE")).toEqual([]);
   });
 
   it("shows why it failed on the Overview too, and dismisses that", async () => {

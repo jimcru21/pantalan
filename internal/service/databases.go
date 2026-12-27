@@ -49,7 +49,7 @@ type DatabaseDeps struct {
 	BackupDir          string
 	BackupDestinations BackupDestinations
 	BackupUpload       BackupUploader
-	BackupDownload     VolumeRestoreDownload
+	BackupDownload     BackupObjectDownload
 	RecoveryBackup     func(context.Context, string, domain.BackupKind) error
 	// Projects names a Database's Project in its Notifications.
 	Projects ProjectRepository
@@ -73,9 +73,11 @@ type DatabaseDeps struct {
 // Database only through the runtime (ADR 0008): its health check runs
 // inside its container, and it publishes no port.
 type DatabaseService struct {
-	deps           DatabaseDeps
-	runs           *databaseRuns
-	templateStarts sync.WaitGroup
+	deps             DatabaseDeps
+	runs             *databaseRuns
+	templateStarts   sync.WaitGroup
+	restoreContext   context.Context
+	restoreRecovered bool
 }
 
 // databaseRuns are the starts running in the background, by Database
@@ -87,8 +89,9 @@ type databaseRuns struct {
 	m  map[string]databaseRun
 	// activity is what Pantalan does to a Database beside its state, by
 	// ID; set under mu, read under actMu alone.
-	actMu    sync.Mutex
-	activity map[string]domain.DatabaseActivity
+	actMu          sync.Mutex
+	activity       map[string]domain.DatabaseActivity
+	restorePending map[string]bool
 }
 
 type databaseRun struct {
@@ -103,7 +106,7 @@ func NewDatabaseService(deps DatabaseDeps) *DatabaseService {
 	if deps.After == nil {
 		deps.After = time.After
 	}
-	return &DatabaseService{deps: deps, runs: &databaseRuns{m: map[string]databaseRun{}, activity: map[string]domain.DatabaseActivity{}}}
+	return &DatabaseService{deps: deps, restoreContext: context.Background(), runs: &databaseRuns{m: map[string]databaseRun{}, activity: map[string]domain.DatabaseActivity{}, restorePending: map[string]bool{}}}
 }
 
 // Create stores the Database as starting and returns it; its container
@@ -184,6 +187,9 @@ func (s *DatabaseService) dockerOf(ctx context.Context, db domain.Database) (Nod
 // Recover watches again every Database that was starting when Pantalan
 // stopped, and fails the Backups it cut off. Call it once at startup.
 func (s *DatabaseService) Recover(ctx context.Context) error {
+	if err := s.RecoverRestoreFences(ctx); err != nil {
+		return err
+	}
 	if err := s.recoverBackups(ctx); err != nil {
 		return err
 	}
@@ -194,6 +200,9 @@ func (s *DatabaseService) Recover(ctx context.Context) error {
 	s.runs.mu.Lock()
 	defer s.runs.mu.Unlock()
 	for _, db := range dbs {
+		if db.RestoreFence.Operation != "" {
+			continue
+		}
 		if db.State != domain.DatabaseStarting {
 			continue
 		}
@@ -259,11 +268,11 @@ func (s *DatabaseService) restart(ctx context.Context, id string, always bool) (
 	if err != nil {
 		return domain.Database{}, err
 	}
-	if !always && (db.State == domain.DatabaseStarting || db.State == domain.DatabaseRunning) {
-		return withActivity(db, s.activity(db.ID)), nil
-	}
 	if err := s.refuseBusy(id); err != nil {
 		return domain.Database{}, err
+	}
+	if !always && (db.State == domain.DatabaseStarting || db.State == domain.DatabaseRunning) {
+		return withActivity(db, s.activity(db.ID)), nil
 	}
 	node, d, err := s.deps.AppNodes.Docker(ctx, db.NodeID)
 	if err != nil {
@@ -606,6 +615,8 @@ func withActivity(db domain.Database, activity domain.DatabaseActivity) domain.D
 	db.Activity = activity
 	if activity == domain.DatabaseRestoring {
 		db.RestoreError = ""
+	} else if db.RestoreFence.Operation != "" {
+		db.Activity = domain.DatabaseRestoring
 	}
 	return db
 }

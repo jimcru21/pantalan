@@ -21,7 +21,7 @@ func TestDownloadVolumeBackupReportsFullScratchDisk(t *testing.T) {
 	}))
 	defer srv.Close()
 	err := downloadFrom(t.Context(), srv.Client().Transport, domain.BackupObject{Endpoint: srv.URL, Bucket: bucket, Region: "region-1", Key: key},
-		service.VolumeRestoreCredentials{AccessKey: accessKey, SecretKey: secretKey}, fullScratchDisk{})
+		service.BackupReadCredentials{AccessKey: accessKey, SecretKey: secretKey}, fullScratchDisk{})
 	if err == nil || !strings.Contains(err.Error(), "Not enough space on Pantalan's Node") {
 		t.Fatalf("expected local capacity failure, got %v", err)
 	}
@@ -78,7 +78,7 @@ func TestDownloadExactVolumeBackup(t *testing.T) {
 			defer srv.Close()
 			var out bytes.Buffer
 			err := downloadFrom(t.Context(), srv.Client().Transport, domain.BackupObject{Endpoint: srv.URL, Bucket: bucket, Region: "region-1", Key: objectKey, VersionID: version},
-				service.VolumeRestoreCredentials{AccessKey: "restore-access", SecretKey: "restore-secret", SessionToken: "restore-session"}, &out)
+				service.BackupReadCredentials{AccessKey: "restore-access", SecretKey: "restore-secret", SessionToken: "restore-session"}, &out)
 			if outcome == "exact object" {
 				if err != nil || out.String() != "encrypted bytes" {
 					t.Fatalf("downloaded %q, %v", out.String(), err)

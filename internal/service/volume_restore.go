@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"unicode/utf8"
 
 	"github.com/pantalan/pantalan/internal/domain"
 )
@@ -20,17 +19,11 @@ import (
 type VolumeRestoreRequest struct {
 	Object              domain.BackupObject
 	Trust               domain.InstallationBackupTrust
-	ReadCredentials     *VolumeRestoreCredentials `json:"-"`
-	ExpectedFingerprint string                    `json:"-"` // recorded by the upload, never supplied by the operator
+	ReadCredentials     *BackupReadCredentials `json:"-"`
+	ExpectedFingerprint string                 `json:"-"` // recorded by the upload, never supplied by the operator
 	// FencedSourceNodeID confirms this specific source is isolated from traffic and writes.
 	ReplacementNodeID  string `json:"replacement_node_id,omitempty"`
 	FencedSourceNodeID string `json:"fenced_source_node_id,omitempty"`
-}
-
-type VolumeRestoreCredentials struct {
-	AccessKey    string `json:"-"`
-	SecretKey    string `json:"-"`
-	SessionToken string `json:"-"`
 }
 
 // VolumeRestoreArchive exposes verified data, never its Recovery Key. Extract
@@ -126,17 +119,9 @@ func (s *VolumeRestorePreparer) Prepare(ctx context.Context, appID string, req V
 	if req.Trust.InstallationID == "" || req.Trust.SigningFingerprint == "" {
 		return nil, domain.InvalidField("trust", "Supply the installation ID and signing fingerprint from the independent Recovery Kit.")
 	}
-	object := req.Object
-	endpoint, err := domain.BackupEndpoint(object.Endpoint)
+	object, err := normalizeBackupObject(req.Object)
 	if err != nil {
 		return nil, err
-	}
-	object.Endpoint = endpoint
-	if !backupBucketName.MatchString(object.Bucket) || !backupRegionName.MatchString(object.Region) {
-		return nil, domain.InvalidField("object", "Supply the exact S3 bucket and signing region.")
-	}
-	if object.Key == "" || len(object.Key) > 1024 || !utf8.ValidString(object.Key) || strings.ContainsRune(object.Key, 0) {
-		return nil, domain.InvalidField("key", "Supply the exact S3 object key.")
 	}
 	creds, err := s.credentials(ctx, object, req.ReadCredentials)
 	if err != nil {
@@ -200,22 +185,22 @@ func (s *VolumeRestorePreparer) Prepare(ctx context.Context, appID string, req V
 	return &PreparedVolumeRestore{preparer: s, preview: preview, observed: observed, size: size, file: f, archive: verified.Archive}, nil
 }
 
-func (s *VolumeRestorePreparer) credentials(ctx context.Context, object domain.BackupObject, override *VolumeRestoreCredentials) (VolumeRestoreCredentials, error) {
+func (s *VolumeRestorePreparer) credentials(ctx context.Context, object domain.BackupObject, override *BackupReadCredentials) (BackupReadCredentials, error) {
 	if override != nil {
-		if strings.TrimSpace(override.AccessKey) == "" || strings.TrimSpace(override.SecretKey) == "" {
-			return VolumeRestoreCredentials{}, domain.InvalidField("read_credentials", "Supply both S3 read keys.")
+		if err := override.validate(); err != nil {
+			return BackupReadCredentials{}, err
 		}
 		return *override, nil
 	}
 	saved, err := s.deps.Store.BackupDestination(ctx)
 	if err != nil && !errors.Is(err, domain.ErrNotFound) {
-		return VolumeRestoreCredentials{}, errors.New("couldn't read the Backup destination")
+		return BackupReadCredentials{}, errors.New("couldn't read the Backup destination")
 	}
 	endpoint, _ := domain.BackupEndpoint(saved.Destination.Endpoint)
 	if endpoint != object.Endpoint || saved.Destination.Bucket != object.Bucket || saved.Destination.Region != object.Region || saved.AccessKey == "" || saved.SecretKey == "" {
-		return VolumeRestoreCredentials{}, domain.InvalidField("read_credentials", "Supply one-operation S3 read credentials for this destination.")
+		return BackupReadCredentials{}, domain.InvalidField("read_credentials", "Supply one-operation S3 read credentials for this destination.")
 	}
-	return VolumeRestoreCredentials{AccessKey: saved.AccessKey, SecretKey: saved.SecretKey}, nil
+	return BackupReadCredentials{AccessKey: saved.AccessKey, SecretKey: saved.SecretKey}, nil
 }
 
 type restoreTargetState struct {

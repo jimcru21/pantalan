@@ -18,6 +18,7 @@ import (
 	"net"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -352,8 +353,9 @@ type fakeRuntime struct {
 	crashOutput string
 	// execCode and execOutput are what every Exec in a running
 	// container answers.
-	execCode   int
-	execOutput string
+	execCode       int
+	execOutput     string
+	restoreMarkers map[string]string
 	// volumes are the named volumes, each with what a test wrote to it.
 	volumes map[string]string
 	// volumeErr, when set, is what every RemoveVolume fails with.
@@ -891,6 +893,20 @@ func (r *fakeRuntime) Running(_ context.Context, idOrName string) (bool, error) 
 	return !r.containers[id].exited, nil
 }
 
+func (r *fakeRuntime) ContainerImageID(context.Context, string) (string, error) {
+	return "", errors.New("fake runtime has no local image ID")
+}
+
+func (r *fakeRuntime) ContainerGeneration(_ context.Context, idOrName string) (string, string, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	id, ok := r.find(idOrName)
+	if !ok {
+		return "", "", domain.ErrNotFound
+	}
+	return id, "fake-start", nil
+}
+
 func (r *fakeRuntime) ContainerStatus(_ context.Context, idOrName string) (string, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -918,7 +934,31 @@ func (r *fakeRuntime) holdExecs() *heldBuilds {
 
 // Exec answers as execAnswers says in a running container, and as
 // Docker does in any other.
-func (r *fakeRuntime) Exec(ctx context.Context, idOrName string, _ []string) (int, string, error) {
+func (r *fakeRuntime) Exec(ctx context.Context, idOrName string, cmd []string) (int, string, error) {
+	if len(cmd) >= 5 {
+		r.mu.Lock()
+		switch cmd[3] {
+		case "pantalan-restore-arm":
+			if r.restoreMarkers == nil {
+				r.restoreMarkers = map[string]string{}
+			}
+			r.restoreMarkers[cmd[4]] = "armed"
+			r.mu.Unlock()
+			return 0, "", nil
+		case "pantalan-restore-probe":
+			status := r.restoreMarkers[cmd[4]]
+			if status == "armed" {
+				status = "cancelled"
+				r.restoreMarkers[cmd[4]] = status
+			}
+			if status == "" {
+				status = "missing"
+			}
+			r.mu.Unlock()
+			return 0, status, nil
+		}
+		r.mu.Unlock()
+	}
 	r.mu.Lock()
 	held := r.heldExecs
 	r.mu.Unlock()
@@ -976,11 +1016,20 @@ func (r *fakeRuntime) holdStreams() *heldBuilds {
 
 // ExecStream answers as streamAnswers says in a running container, or
 // as restoreAnswers says given a stdin, and as Docker does in any other.
-func (r *fakeRuntime) ExecStream(ctx context.Context, idOrName string, _ []string, stdin io.Reader, stdout io.Writer) (int, string, error) {
+func (r *fakeRuntime) ExecStream(ctx context.Context, idOrName string, cmd []string, stdin io.Reader, stdout io.Writer) (int, string, error) {
 	r.mu.Lock()
 	id, ok := r.find(idOrName)
 	exited := ok && r.containers[id].exited
 	code, out, stderr, held := r.streamCode, r.streamStdout, r.streamStderr, r.heldStreams
+	var op string
+	if ok && !exited && len(cmd) >= 5 && cmd[3] == "pantalan-restore-run" {
+		op = cmd[4]
+		if r.restoreMarkers[op] != "armed" {
+			r.mu.Unlock()
+			return 1, "", nil
+		}
+		r.restoreMarkers[op] = "running"
+	}
 	r.mu.Unlock()
 	switch {
 	case !ok:
@@ -1004,6 +1053,9 @@ func (r *fakeRuntime) ExecStream(ctx context.Context, idOrName string, _ []strin
 		r.mu.Lock()
 		defer r.mu.Unlock()
 		r.restored = append(r.restored, string(in))
+		if op != "" {
+			r.restoreMarkers[op] = "finished:" + strconv.Itoa(r.restoreCode)
+		}
 		return r.restoreCode, r.restoreStderr, nil
 	}
 	if _, err := io.WriteString(stdout, out); err != nil {

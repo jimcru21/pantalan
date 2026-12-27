@@ -267,7 +267,7 @@ func serve(ctx context.Context, log *slog.Logger, cfg config.Config, store *sqli
 		BackupUpload:           backupstorage.Upload,
 		VolumeBackupUpload:     backupstorage.UploadVersion,
 		SealVolumeBackup:       sealVolumeBackup,
-		VolumeRestoreDownload:  backupstorage.Download,
+		BackupDownload:         backupstorage.Download,
 		VolumeRestoreVerify:    verifyVolumeRestore,
 		VolumeRestoreContainer: runtime.VolumeRestoreContainer,
 		VolumeRestoreSpace: func(ctx context.Context) (service.VolumeRestoreSpace, error) {

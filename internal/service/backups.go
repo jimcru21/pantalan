@@ -176,11 +176,19 @@ func (s *DatabaseService) BackupFile(ctx context.Context, id, backupID string) (
 }
 
 // DeleteBackup deletes a Backup of the Database with ID id, and its
-// file. A running one is refused.
+// file. Running Backups and Backups of a restoring Database are protected.
 func (s *DatabaseService) DeleteBackup(ctx context.Context, id, backupID string) error {
+	s.runs.mu.Lock()
+	defer s.runs.mu.Unlock()
 	db, b, err := s.backupOf(ctx, id, backupID)
 	if err != nil {
 		return err
+	}
+	if s.activity(id) == domain.DatabaseRestoring {
+		return errRestoring
+	}
+	if s.restorePending(id) {
+		return errRestoreUnconfirmed
 	}
 	if b.State == domain.BackupRunning {
 		return errBackingUp
@@ -524,6 +532,9 @@ func (s *DatabaseService) refuseBusy(id string) error {
 		return errBackingUp
 	case domain.DatabaseRestoring:
 		return errRestoring
+	}
+	if s.restorePending(id) {
+		return errRestoreUnconfirmed
 	}
 	return nil
 }

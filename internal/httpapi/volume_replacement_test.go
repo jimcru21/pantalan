@@ -33,7 +33,7 @@ func TestRecoveredAppServesOnlyAfterExplicitDeployment(t *testing.T) {
 			s.edges.VolumeRestoreSpace = func(context.Context) (service.VolumeRestoreSpace, error) {
 				return service.VolumeRestoreSpace{FreeBytes: 1 << 20, BlockBytes: 4096}, nil
 			}
-			s.edges.VolumeRestoreDownload = func(_ context.Context, _ domain.BackupObject, _ service.VolumeRestoreCredentials, w io.Writer) error {
+			s.edges.BackupDownload = func(_ context.Context, _ domain.BackupObject, _ service.BackupReadCredentials, w io.Writer) error {
 				_, err := io.WriteString(w, "artifact")
 				return err
 			}
@@ -85,7 +85,7 @@ func TestRecoveredAppServesOnlyAfterExplicitDeployment(t *testing.T) {
 			object := domain.BackupObject{Endpoint: "https://s3.example.test", Bucket: "backups", Region: "region-1", Key: "no-history/newer"}
 			request := httpapi.VolumeRestorePreviewRequest{
 				Object: &object, InstallationID: "installation", SigningFingerprint: "fingerprint", RecoveryKey: "one-use-recovery-key",
-				ReadCredentials:   &httpapi.VolumeRestoreReadCredentials{AccessKey: "one-use-access", SecretKey: "one-use-secret", SessionToken: "one-use-session"},
+				ReadCredentials:   &httpapi.BackupReadCredentials{AccessKey: "one-use-access", SecretKey: "one-use-secret", SessionToken: "one-use-session"},
 				ReplacementNodeID: domain.FirstNodeID,
 			}
 			if got := post("/preview", request); got.status != http.StatusBadRequest {
@@ -233,7 +233,7 @@ func TestRecoveredAppServesOnlyAfterExplicitDeployment(t *testing.T) {
 func TestRecoveryModeVolumeRestoreOnSurvivingAddedNode(t *testing.T) {
 	s := newSeam(t, withProxy())
 	var app, volume, node string
-	s.edges.VolumeRestoreDownload = func(context.Context, domain.BackupObject, service.VolumeRestoreCredentials, io.Writer) error {
+	s.edges.BackupDownload = func(context.Context, domain.BackupObject, service.BackupReadCredentials, io.Writer) error {
 		return nil
 	}
 	s.edges.VolumeRestoreVerify = func(context.Context, io.ReaderAt, int64, domain.InstallationBackupTrust) (service.VolumeRestoreArtifact, error) {
@@ -303,7 +303,7 @@ func TestRecoveryModeVolumeRestoreOnSurvivingAddedNode(t *testing.T) {
 	request := httpapi.VolumeRestorePreviewRequest{
 		Object:         &domain.BackupObject{Endpoint: "https://s3.example.test", Bucket: "backups", Region: "region-1", Key: "app/artifact"},
 		InstallationID: "installation", SigningFingerprint: "fingerprint", RecoveryKey: "recovery-key",
-		ReadCredentials: &httpapi.VolumeRestoreReadCredentials{AccessKey: "fixture-access", SecretKey: "fixture-secret"},
+		ReadCredentials: &httpapi.BackupReadCredentials{AccessKey: "fixture-access", SecretKey: "fixture-secret"},
 	}
 	got := post("/volume-restore/preview", request)
 	if got.status != http.StatusOK {
@@ -352,7 +352,7 @@ func TestVolumeRestoreHistoryPinsArtifact(t *testing.T) {
 	s.edges.VolumeRestoreSpace = func(context.Context) (service.VolumeRestoreSpace, error) {
 		return service.VolumeRestoreSpace{FreeBytes: 1 << 20, BlockBytes: 4096}, nil
 	}
-	s.edges.VolumeRestoreDownload = func(_ context.Context, got domain.BackupObject, _ service.VolumeRestoreCredentials, w io.Writer) error {
+	s.edges.BackupDownload = func(_ context.Context, got domain.BackupObject, _ service.BackupReadCredentials, w io.Writer) error {
 		if got != object {
 			return fmt.Errorf("download used %+v; want %+v", got, object)
 		}
@@ -373,7 +373,7 @@ func TestVolumeRestoreHistoryPinsArtifact(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			body, err := json.Marshal(httpapi.VolumeRestorePreviewRequest{
 				BackupID: row.ID, InstallationID: "installation", SigningFingerprint: "signer", RecoveryKey: test.fingerprint,
-				ReadCredentials: &httpapi.VolumeRestoreReadCredentials{AccessKey: "fixture-access", SecretKey: "fixture-secret"},
+				ReadCredentials: &httpapi.BackupReadCredentials{AccessKey: "fixture-access", SecretKey: "fixture-secret"},
 			})
 			if err != nil {
 				t.Fatal(err)

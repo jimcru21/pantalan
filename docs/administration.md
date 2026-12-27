@@ -1309,6 +1309,20 @@ destination metadata (or `null`), never the keys.
    table, for example `SELECT COUNT(*) FROM orders;`. Compare records
    with what you expect from the Backup before reconnecting Apps.
 
+If Pantalan loses contact with the App Node during replacement, do not
+retry or delete the **Before restore** Backup. Pantalan blocks conflicting
+operations until it can confirm what happened. Reconnect the App Node.
+For MariaDB, a successful client exit after a disconnect does not prove
+the whole dump arrived.
+If the outcome still cannot be confirmed, pause Apps that write to the
+Database and restart its Docker container on that App Node. Once Pantalan
+confirms the old container process has ended, inspect the Database and
+restore the **Before restore** Backup if needed.
+
+If PostgreSQL reports that it replaced the data but could not remove the
+previous database, verify the restored data first. The warning names the
+old database to remove with PostgreSQL tools when you no longer need it.
+
 This workflow restores Database contents, not a Pantalan installation.
 See [Recover Database contents](#recover-database-contents) for the
 Recovery Mode procedure and the separate Redis recovery path.

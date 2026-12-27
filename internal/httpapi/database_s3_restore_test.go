@@ -62,7 +62,7 @@ func TestS3DatabaseRestoreOnCleanInstallation(t *testing.T) {
 					return errors.New("S3 unavailable for safety Backup")
 				}
 			})
-			target.edges.VolumeRestoreDownload = func(_ context.Context, object domain.BackupObject, creds service.VolumeRestoreCredentials, out io.Writer) error {
+			target.edges.BackupDownload = func(_ context.Context, object domain.BackupObject, creds service.BackupReadCredentials, out io.Writer) error {
 				if object.Endpoint != "https://objects.example.test" || object.Bucket != "shop-backups" ||
 					object.Region != "test-1" || creds.AccessKey != "restore-access" || creds.SecretKey != "restore-secret" || creds.SessionToken != "restore-session" {
 					return service.ErrBackupObjectDenied
@@ -138,6 +138,17 @@ func TestS3DatabaseRestoreOnCleanInstallation(t *testing.T) {
 					return strings.Replace(sql, "INSERT INTO", "INVALID SQL INTO", 1)
 				}))
 				rejected["invalid-sql"] = "in isolation"
+				sql("CREATE TABLE target_only (v INT); INSERT INTO target_only VALUES (42)")
+				put("missing-drop", editMariaBackup(t, dump, func(sql string) string {
+					lines := strings.Split(sql, "\n")
+					for i, line := range lines {
+						if strings.Contains(line, "DROP DATABASE") {
+							return strings.Join(append(lines[:i], lines[i+1:]...), "\n")
+						}
+					}
+					return sql
+				}))
+				rejected["missing-drop"] = "replace"
 			} else {
 				tooNew := bytes.Clone(dump)
 				tooNew[len("PGDMP")] = 99 // Unsupported custom archive version.
@@ -153,8 +164,14 @@ func TestS3DatabaseRestoreOnCleanInstallation(t *testing.T) {
 					t.Fatalf("restore of %s changed target data to %q", badKey, got)
 				}
 			}
+			if engine == domain.EngineMariaDB && sql("SELECT v FROM target_only") != "42" {
+				t.Fatal("invalid restore changed the target-only table")
+			}
 			if done := restore(key); field(t, done, "restore_error") != nil {
 				t.Fatalf("restore of populated target failed: %s", done.body)
+			}
+			if engine == domain.EngineMariaDB && sql("SHOW TABLES LIKE 'target_only'") != "" {
+				t.Fatal("valid restore merged into the old target instead of replacing it")
 			}
 			backups := list()
 			if len(backups) != 2 || backups[0].State != domain.BackupDone || backups[0].Kind != domain.BackupBeforeRestore {

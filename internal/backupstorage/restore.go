@@ -16,11 +16,11 @@ import (
 
 // Download streams one complete object using only the supplied credentials. The
 // caller is responsible for allowing saved credentials on these coordinates.
-func Download(ctx context.Context, object domain.BackupObject, creds service.VolumeRestoreCredentials, out io.Writer) error {
+func Download(ctx context.Context, object domain.BackupObject, creds service.BackupReadCredentials, out io.Writer) error {
 	return downloadFrom(ctx, nil, object, creds, out)
 }
 
-func downloadFrom(ctx context.Context, transport http.RoundTripper, object domain.BackupObject, creds service.VolumeRestoreCredentials, out io.Writer) error {
+func downloadFrom(ctx context.Context, transport http.RoundTripper, object domain.BackupObject, creds service.BackupReadCredentials, out io.Writer) error {
 	endpoint, err := domain.BackupEndpoint(object.Endpoint)
 	if err != nil {
 		return err

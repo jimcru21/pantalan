@@ -202,6 +202,25 @@ func (r *Runtime) ContainerStatus(ctx context.Context, containerID string) (stri
 	return r.inspectState(ctx, containerID, "{{.State.Status}}")
 }
 
+func (r *Runtime) ContainerGeneration(ctx context.Context, idOrName string) (string, string, error) {
+	out, err := r.inspectState(ctx, idOrName, "{{.Id}} {{.State.StartedAt}}")
+	if err != nil {
+		return "", "", err
+	}
+	fields := strings.Fields(out)
+	if len(fields) != 2 {
+		return "", "", fmt.Errorf("invalid Docker container generation")
+	}
+	if _, err := time.Parse(time.RFC3339Nano, fields[1]); err != nil {
+		return "", "", fmt.Errorf("invalid Docker container start time: %w", err)
+	}
+	return fields[0], fields[1], nil
+}
+
+func (r *Runtime) ContainerImageID(ctx context.Context, containerID string) (string, error) {
+	return r.inspectState(ctx, containerID, "{{.Image}}")
+}
+
 func (r *Runtime) inspectState(ctx context.Context, containerID, format string) (string, error) {
 	out, err := execx.Output(r.command(ctx, "container", "inspect", "--format", format, containerID))
 	if err != nil && (strings.Contains(err.Error(), "No such container") || strings.Contains(err.Error(), "No such object")) {
@@ -252,6 +271,9 @@ func (r *Runtime) ExecStream(ctx context.Context, containerID string, cmd []stri
 	var stderr bytes.Buffer
 	c.Stdin, c.Stdout, c.Stderr = stdin, stdout, &stderr
 	err := c.Run()
+	if ctx.Err() != nil {
+		return 0, stderr.String(), ctx.Err()
+	}
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {
 		return exit.ExitCode(), stderr.String(), nil

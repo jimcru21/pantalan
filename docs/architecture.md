@@ -1388,6 +1388,11 @@ network or a read of its volume.
   ones again at startup. Actions run one at a time under one lock, and
   Stop, Restart, Delete, a Size change and Change password are refused
   while a Backup or a restore (the Database's activity, in memory) runs.
+  Before a restore dispatches replacement SQL, it also records a durable
+  fence for the exact Database container generation. The App Node's
+  in-container marker lets Pantalan cancel an unclaimed restore or
+  confirm completion after reconnecting. Startup restores the fence
+  before workers run; losing the Docker client does not release it.
   On an added App Node, whatever starts a container, Backups, restores and
   Change password are also refused during its Node refresh (see Databases
   and a Node refresh).

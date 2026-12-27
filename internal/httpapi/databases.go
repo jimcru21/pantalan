@@ -256,8 +256,8 @@ func (h *handler) restoreBackup(w http.ResponseWriter, r *http.Request) {
 }
 
 type DatabaseS3RestoreRequest struct {
-	Object          domain.BackupObject          `json:"object"`
-	ReadCredentials VolumeRestoreReadCredentials `json:"read_credentials"`
+	Object          domain.BackupObject   `json:"object"`
+	ReadCredentials BackupReadCredentials `json:"read_credentials"`
 }
 
 func (h *handler) restoreS3Backup(w http.ResponseWriter, r *http.Request) {
@@ -266,7 +266,7 @@ func (h *handler) restoreS3Backup(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, domain.InvalidField("object", "Supply a valid Database S3 Restore request."))
 		return
 	}
-	db, err := h.deps.Databases.RestoreS3(r.Context(), r.PathValue("id"), input.Object, service.VolumeRestoreCredentials(input.ReadCredentials))
+	db, err := h.deps.Databases.RestoreS3(r.Context(), r.PathValue("id"), input.Object, service.BackupReadCredentials(input.ReadCredentials))
 	if err != nil {
 		h.writeError(w, err)
 		return

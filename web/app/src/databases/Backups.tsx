@@ -253,7 +253,7 @@ export function RestoreFailed({ db }: { db: Database }) {
         <button
           type="button"
           className={buttonClass.small}
-          disabled={dismiss.isPending}
+          disabled={dismiss.isPending || db.activity === DatabaseRestoring}
           onClick={() => dismiss.mutate()}
         >
           Dismiss
@@ -507,10 +507,12 @@ function CopyableBackupValue({
 function DeleteBackupButton({ db, backup }: { db: Database; backup: Backup }) {
   const del = useDeleteBackup(db.id);
   const staged = !!backup.staging_path;
+  const restoring = db.activity === DatabaseRestoring;
   return (
     <Dialog
       label={staged ? "Discard file" : "Delete"}
       openerClass={buttonClass.dangerSmall}
+      openerDisabled={restoring}
       width="sm"
       described
       onOpen={() => del.reset()}
@@ -543,8 +545,11 @@ function DeleteBackupButton({ db, backup }: { db: Database; backup: Backup }) {
             </button>
             <button
               type="button"
-              disabled={del.isPending}
-              onClick={() => del.mutate(backup.id, { onSuccess: close })}
+              disabled={restoring || del.isPending}
+              onClick={() => {
+                if (restoring || del.isPending) return;
+                del.mutate(backup.id, { onSuccess: close });
+              }}
               className={buttonClass.dangerConfirm}
             >
               {del.isPending && <Spinner />}

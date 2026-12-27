@@ -5,27 +5,18 @@ import (
 	"errors"
 	"io"
 	"os"
-	"strings"
-	"unicode/utf8"
 
 	"github.com/pantalan/pantalan/internal/domain"
 )
 
 // RestoreS3 restores an exact S3 object without creating a source Backup record.
-func (s *DatabaseService) RestoreS3(ctx context.Context, id string, object domain.BackupObject, creds VolumeRestoreCredentials) (domain.Database, error) {
-	endpoint, err := domain.BackupEndpoint(object.Endpoint)
+func (s *DatabaseService) RestoreS3(ctx context.Context, id string, object domain.BackupObject, creds BackupReadCredentials) (domain.Database, error) {
+	object, err := normalizeBackupObject(object)
 	if err != nil {
 		return domain.Database{}, err
 	}
-	object.Endpoint = endpoint
-	if !backupBucketName.MatchString(object.Bucket) || !backupRegionName.MatchString(object.Region) {
-		return domain.Database{}, domain.InvalidField("object", "Supply the exact S3 bucket and signing region.")
-	}
-	if object.Key == "" || len(object.Key) > 1024 || !utf8.ValidString(object.Key) || strings.ContainsRune(object.Key, 0) {
-		return domain.Database{}, domain.InvalidField("key", "Supply the exact S3 object key.")
-	}
-	if strings.TrimSpace(creds.AccessKey) == "" || strings.TrimSpace(creds.SecretKey) == "" {
-		return domain.Database{}, domain.InvalidField("read_credentials", "Supply both S3 read keys.")
+	if err := creds.validate(); err != nil {
+		return domain.Database{}, err
 	}
 	if s.deps.BackupDownload == nil {
 		return domain.Database{}, domain.ConflictingField("object", "Database S3 Restore is unavailable.")
@@ -49,31 +40,28 @@ func (s *DatabaseService) RestoreS3(ctx context.Context, id string, object domai
 		done()
 		return domain.Database{}, err
 	}
-	return s.launchRestore(db, done, func(ctx context.Context) string {
+	return s.launchRestore(db, done, func(ctx context.Context) restoreResult {
 		f, reason := s.stageS3Backup(ctx, object, creds)
-		creds = VolumeRestoreCredentials{}
+		creds = BackupReadCredentials{}
 		if reason != "" {
-			return reason
+			return restoreResult{reason: reason}
 		}
 		defer f.Close()
 		if reason := validateS3DatabaseDump(ctx, rt, db, f); reason != "" {
-			return reason
+			return restoreResult{reason: reason}
 		}
 		before, destination, err := s.recordBackup(ctx, id, domain.BackupBeforeRestore)
 		if err != nil {
-			return `The restore didn't start: Pantalan couldn't create its "Before restore" Backup.`
+			return restoreResult{reason: `The restore didn't start: Pantalan couldn't create its "Before restore" Backup.`}
 		}
 		if reason := s.protectRestore(ctx, rt, db, before, destination, true); reason != "" {
-			return reason
-		}
-		if err := s.recordRestoreCutoff(ctx, db, before); err != nil {
-			return "Pantalan couldn't record the start of the restore. The restore did not replace any data."
+			return restoreResult{reason: reason}
 		}
 		return s.load(ctx, rt, db, "", f, before)
 	}), nil
 }
 
-func (s *DatabaseService) stageS3Backup(ctx context.Context, object domain.BackupObject, creds VolumeRestoreCredentials) (*os.File, string) {
+func (s *DatabaseService) stageS3Backup(ctx context.Context, object domain.BackupObject, creds BackupReadCredentials) (*os.File, string) {
 	const stageFailed = "Pantalan couldn't stage the S3 Backup. Check local storage on Pantalan's Node."
 	if err := os.MkdirAll(s.deps.BackupDir, 0o750); err != nil {
 		return nil, stageFailed

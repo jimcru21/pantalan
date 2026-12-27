@@ -334,7 +334,7 @@ func TestReplacementRestoreDoesNotNeedSourceAndStaysBlockedOnRestart(t *testing.
 				Store: h.store, Download: f.download, Verify: verifyVolumeRestoreFixture,
 				Inspect: appNodes.InspectVolumeRestore, ReplacementNodes: appNodes, ScratchDir: f.scratch,
 			})
-			f.request.ReadCredentials = &service.VolumeRestoreCredentials{AccessKey: "restore", SecretKey: "restore"}
+			f.request.ReadCredentials = &service.BackupReadCredentials{AccessKey: "restore", SecretKey: "restore"}
 			if _, err := prepare.Prepare(ctx, app.ID, f.request); !errors.Is(err, domain.ErrInvalid) {
 				t.Fatalf("disconnected source without a fence = %v", err)
 			}

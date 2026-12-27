@@ -2,8 +2,10 @@ package service
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"fmt"
+	"os"
 	"strconv"
 	"strings"
 
@@ -40,9 +42,9 @@ type engineSpec struct {
 	validDump func(head, tail []byte) bool
 	// restore loads a dump, fed on its stdin, into db's database.
 	restore func(db domain.Database) []string
-	// restoreFailed says how a failed restore left the data, naming when
-	// the "Before restore" Backup was taken, then why it failed.
-	restoreFailed string
+	// S3 restores validate the full staged dump before replacing target data.
+	validateS3Dump func(context.Context, Runtime, domain.Database, *os.File) string
+	restoreS3      func(domain.Database) []string
 	// password gives db's user password.
 	password func(db domain.Database, password string) []string
 	// usage writes db's open connections, its own left out, and the bytes
@@ -83,6 +85,8 @@ var postgres = engineSpec{
 	backup: func(db domain.Database) []string {
 		return []string{"pg_dump", "--username=" + db.Username, "--dbname=" + db.DatabaseName, "--format=custom"}
 	},
+	validateS3Dump: validatePostgresS3Dump,
+	restoreS3:      postgresS3RestoreCommand,
 	// A custom-format archive starts with PGDMP.
 	validDump: func(head, _ []byte) bool { return bytes.Equal(head, []byte("PGDMP")) },
 	// pg_restore into a scratch database, which then replaces the real
@@ -105,7 +109,6 @@ fi
 sql -c "DROP DATABASE \"$2\" WITH (FORCE)" -c "ALTER DATABASE \"$3\" RENAME TO \"$2\""`,
 			"sh", db.Username, db.DatabaseName, scratch}
 	},
-	restoreFailed: "The restore failed, and the data is as it was; the \"Before restore\" Backup taken %s holds it too.\n%s",
 	// ALTER ROLE through local psql.
 	password: func(db domain.Database, password string) []string {
 		return []string{"psql", "--username=" + db.Username, "--dbname=" + db.DatabaseName, "--set=ON_ERROR_STOP=1",
@@ -120,18 +123,7 @@ sql -c "DROP DATABASE \"$2\" WITH (FORCE)" -c "ALTER DATABASE \"$3\" RENAME TO \
 
 var mariadb = engineSpec{
 	scheme: "mysql", port: 3306, rootPassword: true, gzipped: true, backupExt: ".sql.gz",
-	container: func(db domain.Database, spec *ContainerSpec) {
-		for _, setting := range mariadbSettings[db.Size] {
-			spec.Args = append(spec.Args, "--"+setting)
-		}
-		spec.Image = "mariadb:" + db.Version
-		// Root logs in only from inside the container, where Pantalan
-		// runs its own statements; the image grants the user its one
-		// database only.
-		spec.Env = map[string]string{"MARIADB_USER": db.Username, "MARIADB_PASSWORD": db.Password, "MARIADB_DATABASE": db.DatabaseName,
-			"MARIADB_ROOT_PASSWORD": db.RootPassword, "MARIADB_ROOT_HOST": "localhost"}
-		spec.Mounts = []Mount{{Volume: databaseContainerName(db.ID), Path: "/var/lib/mysql"}}
-	},
+	container: configureMariaDBContainer,
 	// The image's own script, logging in as the healthcheck user it
 	// creates.
 	healthCheck: func(domain.Database) []string {
@@ -140,14 +132,11 @@ var mariadb = engineSpec{
 	backup: func(db domain.Database) []string {
 		return asMariaDBRoot(`mariadb-dump --user=root --single-transaction --routines --events --hex-blob --add-drop-database --databases "$1"`, db.DatabaseName)
 	},
-	// mariadb-dump's last line says the dump completed.
-	validDump: func(_, tail []byte) bool {
-		lines := strings.Split(strings.TrimSpace(string(tail)), "\n")
-		return strings.HasPrefix(lines[len(lines)-1], "-- Dump completed")
-	},
+	validDump:      validMariaDBDump,
+	validateS3Dump: validateMariaDBS3Dump,
+	restoreS3:      mariaDBS3RestoreCommand,
 	// The dump drops and recreates the database itself, over the live one.
-	restore:       func(domain.Database) []string { return asMariaDBRoot("mariadb --user=root") },
-	restoreFailed: "The restore failed, and the Database is left as the restore left it; to get back, restore the \"Before restore\" Backup taken %s.\n%s",
+	restore: func(domain.Database) []string { return asMariaDBRoot("mariadb --user=root") },
 	// ALTER USER as root.
 	password: func(db domain.Database, password string) []string {
 		return asMariaDBRoot(`mariadb --user=root -e "$1"`, fmt.Sprintf("ALTER USER '%s'@'%%' IDENTIFIED BY '%s'", db.Username, password))
@@ -157,6 +146,25 @@ var mariadb = engineSpec{
 		return asMariaDBRoot(`mariadb --user=root -NBe "$1"`, "SELECT (SELECT VARIABLE_VALUE - 1 FROM information_schema.GLOBAL_STATUS WHERE VARIABLE_NAME = 'THREADS_CONNECTED'), "+
 			"(SELECT COALESCE(SUM(DATA_LENGTH + INDEX_LENGTH), 0) FROM information_schema.TABLES WHERE TABLE_SCHEMA NOT IN ('information_schema', 'performance_schema'))")
 	},
+}
+
+func configureMariaDBContainer(db domain.Database, spec *ContainerSpec) {
+	for _, setting := range mariadbSettings[db.Size] {
+		spec.Args = append(spec.Args, "--"+setting)
+	}
+	spec.Image = "mariadb:" + db.Version
+	// Root logs in only from inside the container, where Pantalan
+	// runs its own statements; the image grants the user its one
+	// database only.
+	spec.Env = map[string]string{"MARIADB_USER": db.Username, "MARIADB_PASSWORD": db.Password, "MARIADB_DATABASE": db.DatabaseName,
+		"MARIADB_ROOT_PASSWORD": db.RootPassword, "MARIADB_ROOT_HOST": "localhost"}
+	spec.Mounts = []Mount{{Volume: databaseContainerName(db.ID), Path: "/var/lib/mysql"}}
+}
+
+// mariadb-dump's last line says the dump completed.
+func validMariaDBDump(_, tail []byte) bool {
+	lines := strings.Split(strings.TrimSpace(string(tail)), "\n")
+	return strings.HasPrefix(lines[len(lines)-1], "-- Dump completed")
 }
 
 var redis = engineSpec{
