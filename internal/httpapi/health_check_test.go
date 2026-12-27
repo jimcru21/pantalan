@@ -125,8 +125,12 @@ func TestDeploymentReadinessKeepsPreviousTrafficOnLocalAndAddedAppNodes(t *testi
 				s.onNode(node)
 				checker, runtime = agent.health, s.appNode(node)
 			}
+			var replacing atomic.Bool
 			checker.mu.Lock()
 			checker.check = health.NewHTTP(func(ctx context.Context, id string) error {
+				if _, alias := runtime.networkOf(id); replacing.Load() && alias == "web" {
+					t.Error("unready replacement has the live App's Internal name")
+				}
 				running, err := runtime.Running(ctx, id)
 				if err == nil && !running {
 					return fmt.Errorf("container %s is not running on %s", id, node)
@@ -136,6 +140,7 @@ func TestDeploymentReadinessKeepsPreviousTrafficOnLocalAndAddedAppNodes(t *testi
 			checker.mu.Unlock()
 
 			var replacementProbes atomic.Int32
+			var ready atomic.Bool
 			liveBackend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path == "/ready" {
 					w.WriteHeader(http.StatusNoContent)
@@ -144,15 +149,19 @@ func TestDeploymentReadinessKeepsPreviousTrafficOnLocalAndAddedAppNodes(t *testi
 				fmt.Fprint(w, "previous Deployment")
 			}))
 			defer liveBackend.Close()
-			badBackend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			replacementBackend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path == "/ready" {
 					replacementProbes.Add(1)
-					http.Error(w, "private response body", http.StatusServiceUnavailable)
+					if ready.Load() {
+						w.WriteHeader(http.StatusNoContent)
+					} else {
+						http.Error(w, "private response body", http.StatusServiceUnavailable)
+					}
 				} else {
-					fmt.Fprint(w, "unready replacement")
+					fmt.Fprint(w, "replacement Deployment")
 				}
 			}))
-			defer badBackend.Close()
+			defer replacementBackend.Close()
 
 			runtime.listenAt(liveBackend.Listener.Addr().String())
 			app := s.createAppWithHealth("web", "/ready", 1, 0)
@@ -167,7 +176,8 @@ func TestDeploymentReadinessKeepsPreviousTrafficOnLocalAndAddedAppNodes(t *testi
 			if agent != nil {
 				agent.waitServes(host, http.StatusOK)
 			}
-			runtime.listenAt(badBackend.Listener.Addr().String())
+			runtime.listenAt(replacementBackend.Listener.Addr().String())
+			replacing.Store(true)
 			replacement := s.deploy(app, "")
 			s.runQueued()
 			if got := s.deploymentStatus(app, replacement); got != "failed" {
@@ -194,6 +204,20 @@ func TestDeploymentReadinessKeepsPreviousTrafficOnLocalAndAddedAppNodes(t *testi
 			inOrder(t, log, "path /ready, timeout 1s, startup grace period 0s", "the HTTP health check took", "the previous Deployment remains live", "status 503")
 			if strings.Contains(log, "private response body") || strings.Count(log, "status 503") != 1 {
 				t.Errorf("Deployment Log leaked the response body or repeated the error: %s", log)
+			}
+
+			ready.Store(true)
+			next := s.deploy(app, "")
+			s.runQueued()
+			if got := s.deploymentStatus(app, next); got != "live" {
+				t.Fatalf("healthy replacement status = %s; log %s", got, s.plainLog(app, next))
+			}
+			containers := runtime.containersOf(app)
+			if len(containers) != 1 {
+				t.Fatalf("containers after cutover = %v, want only the healthy replacement", containers)
+			}
+			if _, alias := runtime.networkOf(containers[0]); alias != "web" {
+				t.Errorf("healthy replacement's alias = %q, want web", alias)
 			}
 		})
 	}

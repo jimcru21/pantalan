@@ -646,6 +646,34 @@ describe("fixing a failed Deployment", () => {
     expect(window.location.pathname).toBe("/apps/app7");
   });
 
+  it("corrects a failed readiness check before explicitly deploying again", async () => {
+    const sent = { order: [] as string[], body: undefined as unknown };
+    const { user } = renderApp("/apps/app7", {
+      api: {
+        ...appPageApi({ ...app, http_health_path: "/bad" }, [
+          { ...failed, error: "readiness check on port 3000: not healthy after 1m0s: status 404" },
+        ]),
+        ...projectsListApi([aProject()]),
+        ...noConnections,
+        ...fixing(sent),
+      },
+    });
+
+    await user.click(await screen.findByRole("button", { name: "Change the health check" }));
+    const dialog = screen.getByRole("dialog");
+    const editor = within(dialog);
+    await user.click(editor.getByText("Health check", { exact: true }));
+    const path = editor.getByRole("textbox", { name: "Readiness path" });
+    expect(path).toHaveValue("/bad");
+    await user.clear(path);
+    await user.type(path, "/ready");
+    await user.click(editor.getByRole("button", { name: "Save and deploy" }));
+    await vi.waitFor(() => expect(dialog).not.toHaveAttribute("open"));
+
+    expect(sent.order).toEqual(["save", "deploy"]);
+    expect(sent.body).toMatchObject({ http_health_path: "/ready" });
+  });
+
   it("leaves settings and deployments unchanged if Volume deletion is cancelled", async () => {
     const sent = { order: [] as string[] };
     const pending = {

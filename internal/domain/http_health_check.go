@@ -30,11 +30,9 @@ func (p HTTPHealthCheck) Grace() time.Duration {
 // The allowed characters also define readiness.path in template-v1.schema.json.
 var readinessPath = regexp.MustCompile(`^/[A-Za-z0-9._~/-]*$`)
 
-// Validate checks a saved policy, allowing the internal zero timeout default.
+// Validate checks a saved policy, allowing Template paths and the zero timeout default.
 func (p HTTPHealthCheck) Validate() error {
 	switch {
-	case len(p.Path) > 1024:
-		return InvalidField("http_health_path", "http_health_path must be at most 1024 characters")
 	case p.Path != "" && (strings.HasPrefix(p.Path, "//") || !readinessPath.MatchString(p.Path)):
 		return InvalidField("http_health_path", "http_health_path must start with a single / and contain only ASCII letters, digits, or . _ ~ / -")
 	case p.TimeoutSeconds < 0 || p.TimeoutSeconds > 600:

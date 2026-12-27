@@ -163,8 +163,9 @@ hour, while it lasts.
    during the startup grace period (default 0 s); it has until grace plus
    timeout (default 60 s), with each request limited to 5 s and the
    remaining budget. An observed container exit or restart fails the
-   check, even during grace. On failure, remove the replacement. The
-   previous Deployment keeps serving.
+   check, even during grace. A replacement gets the App's Internal name
+   only after passing. On failure, remove it; the previous Deployment
+   keeps serving.
 5. **live**: route each of the App's serving Domains that's on, as they are now, to the new container (and each redirect that's on to its target),
    which leaves no route to the previous one, then mark the previous
    deployment **superseded** and remove its container. Last, delete the

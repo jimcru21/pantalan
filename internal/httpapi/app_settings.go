@@ -115,7 +115,9 @@ func (c CreateAppRequest) app() (domain.App, error) {
 	}
 	app.NodeID, app.Env = c.NodeID, c.Env
 	app.IPBans = c.IPBans
-	health.Apply(&app)
+	if err := health.Apply(&app); err != nil {
+		return domain.App{}, err
+	}
 	return app, nil
 }
 

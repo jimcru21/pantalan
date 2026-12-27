@@ -418,7 +418,7 @@ func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployme
 		}
 	}
 	before := turns.Worked()
-	err = d.start(ctx, rt, app, dep, logs)
+	err = d.start(ctx, rt, app, dep, hasPrevious, logs)
 	logPhaseTime(logs, "start", turns.Worked()-before)
 	if err != nil {
 		if dep.ContainerID != "" {
@@ -495,7 +495,7 @@ func (d *Deployer) run(ctx context.Context, app domain.App, dep *domain.Deployme
 }
 
 // start creates the container and waits until it is ready for cutover.
-func (d *Deployer) start(ctx context.Context, rt Runtime, app domain.App, dep *domain.Deployment, logs io.Writer) error {
+func (d *Deployer) start(ctx context.Context, rt Runtime, app domain.App, dep *domain.Deployment, replacing bool, logs io.Writer) error {
 	network, err := d.ensureNetwork(ctx, rt, app.ProjectID)
 	if err != nil {
 		return err
@@ -506,9 +506,11 @@ func (d *Deployer) start(ctx context.Context, rt Runtime, app domain.App, dep *d
 	// Every container is told its port, unless the App's env vars say.
 	env := map[string]string{"PORT": strconv.Itoa(dep.Port)}
 	maps.Copy(env, app.Env)
-	alias := domain.InternalName(app.Name)
-	if dep.MoveNodeID != "" {
-		// The destination's relay still owns the Internal name until cutover.
+	internalName := domain.InternalName(app.Name)
+	alias := internalName
+	if replacing || dep.MoveNodeID != "" {
+		// Keep the live container or the destination's relay the only
+		// owner of the Internal name until the replacement is healthy.
 		alias = containerName(app.ID, dep.ID)
 	}
 	ctr, err := rt.Start(ctx, ContainerSpec{
@@ -532,7 +534,20 @@ func (d *Deployer) start(ctx context.Context, rt Runtime, app domain.App, dep *d
 			d.deps.Log.Warn("record Local image ownership", "node", dep.NodeID, "deployment", dep.ID, "err", err)
 		}
 	}
-	return d.healthy(ctx, rt, app.ID, *dep, logs)
+	if err := d.healthy(ctx, rt, app.ID, *dep, logs); err != nil {
+		return err
+	}
+	if replacing && dep.MoveNodeID == "" {
+		if err := rt.SetNetworkAlias(ctx, network, dep.ContainerID, internalName); err != nil {
+			return fmt.Errorf("publish the replacement's Internal name: %w", err)
+		}
+		// Reconnecting the Project bridge can change Docker's published port.
+		dep.Upstream, err = rt.Upstream(ctx, dep.ContainerID, dep.Port)
+		if err != nil {
+			return fmt.Errorf("read the replacement's published port: %w", err)
+		}
+	}
+	return nil
 }
 
 // takeUp reads dep again after waiting for its App and only takes queued work.
@@ -704,6 +719,9 @@ func (d *Deployer) healthy(ctx context.Context, rt Runtime, appID string, dep do
 		}
 		logPhaseTime(logs, "HTTP health check", d.now().Sub(started))
 		if err != nil {
+			if policy.Path != "" {
+				return fmt.Errorf("readiness check on port %d: %w", dep.Port, err)
+			}
 			return fmt.Errorf("health check on port %d: %w", dep.Port, err)
 		}
 		return nil

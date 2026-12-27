@@ -68,8 +68,11 @@ export function valuesOf(app: App): Values {
     docker_context: app.docker_context,
     build_stage: app.build_stage,
     http_health_path: app.http_health_path ?? "",
-    http_health_timeout_seconds: secondsDraft(app.http_health_timeout_seconds, 60),
-    http_health_grace_seconds: secondsDraft(app.http_health_grace_seconds, 0),
+    http_health_timeout_seconds: secondsDraft(
+      app.http_health_timeout_seconds,
+      defaultHealthTimeout,
+    ),
+    http_health_grace_seconds: secondsDraft(app.http_health_grace_seconds, defaultHealthGrace),
     cpu_limit: app.cpu_limit === null ? "" : String(app.cpu_limit),
     memory_limit_mb: app.memory_limit_mb === null ? "" : String(app.memory_limit_mb),
   };
@@ -348,13 +351,16 @@ export function PortField(p: GroupProps) {
   );
 }
 
+const defaultHealthTimeout = 60;
+const defaultHealthGrace = 0;
+
 const healthTimings = [
   {
     name: "http_health_timeout_seconds",
     label: "Timeout (seconds)",
     min: 1,
     max: 600,
-    defaultValue: 60,
+    defaultValue: defaultHealthTimeout,
     hint: "1–600 seconds to keep checking after the grace period.",
   },
   {
@@ -362,7 +368,7 @@ const healthTimings = [
     label: "Startup grace period (seconds)",
     min: 0,
     max: 300,
-    defaultValue: 0,
+    defaultValue: defaultHealthGrace,
     hint: "0–300 seconds of grace. Checks start right away and can succeed during grace.",
   },
 ] as const;
@@ -374,15 +380,16 @@ function secondsDraft(value: number | undefined, defaultValue: number) {
 export function healthSettingsOf(values: Values) {
   return {
     http_health_path: values.http_health_path,
-    http_health_timeout_seconds: Number(values.http_health_timeout_seconds || 60),
-    http_health_grace_seconds: Number(values.http_health_grace_seconds || 0),
+    http_health_timeout_seconds: Number(values.http_health_timeout_seconds || defaultHealthTimeout),
+    http_health_grace_seconds: Number(values.http_health_grace_seconds || defaultHealthGrace),
   };
 }
 
-export function healthError(values: Values) {
+export function healthError(values: Values, savedPath: string) {
   const path = values.http_health_path;
   if (
     path &&
+    path !== savedPath &&
     (path.length > 1024 ||
       !path.startsWith("/") ||
       path.startsWith("//") ||

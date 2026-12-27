@@ -209,7 +209,7 @@ func (r *Runtime) CheckStartup(ctx context.Context, containerID string) error {
 		return errors.New("the replacement container restarted during startup")
 	}
 	if status != "running" {
-		return fmt.Errorf("the replacement container is %s", status)
+		return fmt.Errorf("the replacement container stopped during startup (%s)", status)
 	}
 	return nil
 }

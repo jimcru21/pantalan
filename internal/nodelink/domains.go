@@ -159,7 +159,7 @@ func (a *Agent) checkHealth(w http.ResponseWriter, r *http.Request) {
 
 func (a *Agent) checkHealthProbe(w http.ResponseWriter, r *http.Request) {
 	var probe service.HTTPProbe
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&probe); err != nil || probe.Upstream == "" || probe.ContainerID == "" {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, callLimit)).Decode(&probe); err != nil || probe.Upstream == "" || probe.ContainerID == "" {
 		http.Error(w, "invalid HTTP health check", http.StatusBadRequest)
 		return
 	}

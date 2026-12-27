@@ -27,7 +27,7 @@ import { SelectedNodeCapacity } from "@/components/selected-node-capacity";
 
 /** The settings the form edits: all but the Limits. */
 const { general, source, build, port } = groupFields;
-const fields = [...general, ...source, ...build, ...port];
+const fields = [...general, ...source, ...build, ...port, ...groupFields["health-check"]];
 
 /**
  * The create and edit form for an App's settings: its groups put together.
@@ -46,6 +46,7 @@ export function AppForm({
   bare = false,
   note,
   movable = false,
+  hasServingDomain = false,
   placement,
   onSubmit,
   error,
@@ -58,6 +59,7 @@ export function AppForm({
   bare?: boolean;
   note?: ReactNode;
   movable?: boolean;
+  hasServingDomain?: boolean;
   placement?: {
     options: { id: string; name: string }[];
     value: string;
@@ -75,7 +77,7 @@ export function AppForm({
   // Without the dropdown, an error about project_id shows above the form.
   const { byField, other } = errorsFor(invalidHealth ?? error, [
     ...(movable ? fields : fields.filter((f) => f !== "project_id")),
-    ...(placement ? (["node_id", ...groupFields["health-check"]] as const) : []),
+    ...(placement ? (["node_id"] as const) : []),
   ]);
   const needsNode = placement && !placement.options.some((node) => node.id === placement.value);
   const group: GroupProps = {
@@ -97,11 +99,11 @@ export function AppForm({
       form.current?.querySelector<HTMLInputElement>('input[name="port"]')?.focus();
       return;
     }
-    const refused = placement ? healthError(values) : null;
+    const refused = healthError(values, initial.http_health_path);
     setInvalidHealth(refused);
     if (refused) return focusAppField(form.current, refused);
     const settings = settingsOf(values);
-    if (placement && groupFields["health-check"].some((field) => values[field] !== "")) {
+    if (groupFields["health-check"].some((field) => values[field] !== initial[field])) {
       Object.assign(settings, healthSettingsOf(values));
     }
     onSubmit(settings).catch((err: unknown) => focusAppField(form.current, err));
@@ -147,15 +149,13 @@ export function AppForm({
       {values.build_type !== BuildImage && <BuildTypeField {...group} />}
       <PortField {...group} />
       <DockerfileFields {...group} />
-      {placement && (
-        <div className="rounded-md border">
-          <HealthDisclosure label="Health check">
-            <div className="px-4 pb-4">
-              <HealthFields {...group} hasServingDomain={false} />
-            </div>
-          </HealthDisclosure>
-        </div>
-      )}
+      <div className="rounded-md border">
+        <HealthDisclosure label="Health check">
+          <div className="px-4 pb-4">
+            <HealthFields {...group} hasServingDomain={hasServingDomain} />
+          </div>
+        </HealthDisclosure>
+      </div>
       {/* Last: moving is rare, and the Source is what an edit is usually for. */}
       {movable && <ProjectField {...group} />}
       {note && <p className="m-0 text-meta text-muted-foreground">{note}</p>}

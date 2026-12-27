@@ -165,7 +165,7 @@ export function GroupPanel({
     const settings = settingsWith(app, group, values);
     const invalidLimit =
       group === "limits" && groupFields.limits.find((field) => Number.isNaN(settings[field]));
-    let refused = group === "health-check" ? healthError(values) : null;
+    let refused = group === "health-check" ? healthError(values, saved.http_health_path) : null;
     if (invalidPort) {
       refused = new ApiError(400, invalidPort, undefined, "port");
     } else if (invalidLimit) {

@@ -1,6 +1,7 @@
 package nodelink
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -8,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/pantalan/pantalan/internal/domain"
+	healthcheck "github.com/pantalan/pantalan/internal/health"
 	"github.com/pantalan/pantalan/internal/service"
 )
 
@@ -22,15 +24,7 @@ func TestLegacyAgentOnlyReceivesOrdinaryHealthChecks(t *testing.T) {
 		}
 		w.WriteHeader(http.StatusNoContent)
 	})
-	srv := httptest.NewServer(mux)
-	defer srv.Close()
-	tr := &http.Transport{}
-	cc, err := tr.NewClientConn(t.Context(), "http", srv.Listener.Addr().String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer cc.Close()
-	link := &Link{cc: cc}
+	link := healthLink(t, mux)
 	for _, defaults := range []domain.HTTPHealthCheck{{}, {TimeoutSeconds: 60}} {
 		if err := link.WaitHealthy(t.Context(), service.HTTPProbe{Upstream: upstream, ContainerID: "replacement", Policy: defaults}); err != nil {
 			t.Errorf("ordinary health check with old agent: %v", err)
@@ -45,4 +39,38 @@ func TestLegacyAgentOnlyReceivesOrdinaryHealthChecks(t *testing.T) {
 	if got := legacyCalls.Load(); got != 2 {
 		t.Errorf("legacy agent received %d probes, want just the two ordinary probes", got)
 	}
+}
+
+func TestNodeAgentProbesLongTemplateReadinessPaths(t *testing.T) {
+	path := "/ready/" + strings.Repeat("a", 4096)
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != path {
+			http.NotFound(w, r)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(backend.Close)
+	agent := &Agent{Health: healthcheck.NewHTTP(func(context.Context, string) error { return nil })}
+	link := healthLink(t, agent.handler())
+	probe := service.HTTPProbe{
+		Upstream: backend.Listener.Addr().String(), ContainerID: "replacement",
+		Policy: domain.HTTPHealthCheck{Path: path, TimeoutSeconds: 1},
+	}
+	if err := link.WaitHealthy(t.Context(), probe); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func healthLink(t *testing.T, handler http.Handler) *Link {
+	t.Helper()
+	srv := httptest.NewServer(handler)
+	t.Cleanup(srv.Close)
+	tr := &http.Transport{}
+	cc, err := tr.NewClientConn(t.Context(), "http", srv.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cc.Close() })
+	return &Link{cc: cc}
 }
