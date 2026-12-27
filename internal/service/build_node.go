@@ -87,7 +87,37 @@ func (b whereBuilt) Build(ctx context.Context, req BuildRequest) error {
 	if err != nil {
 		return err
 	}
-	return b.pull(ctx, n, req)
+	if err := b.pull(ctx, n, req, req.Image); err != nil {
+		return err
+	}
+	if req.pulled != nil {
+		// Pull may report a manifest from another repository on the same image.
+		// Use the original build tag for transport only, verified by image ID.
+		req.pulled(req.Image)
+	}
+	return nil
+}
+
+// GitImageRecovery pulls an already-built Git image through the same
+// App-scoped registry relay as a regular Build Node deployment.
+func (s *NodeService) GitImageRecovery(registry, relay string) func(context.Context, BuildRequest, string) error {
+	b := whereBuilt{nodes: s, registry: registry, relay: relay}
+	return func(ctx context.Context, req BuildRequest, image string) error {
+		if domain.ImageName(image) != imageRepository(req.AppID) {
+			return fmt.Errorf("no Build Node registry reference is known for this image")
+		}
+		n, ok, err := s.buildNode(ctx)
+		if err != nil {
+			return err
+		}
+		if !ok || n.State != domain.NodeReady || registry == "" || relay == "" {
+			return fmt.Errorf("no Build Node registry is available")
+		}
+		if err := s.awaitAgent(ctx, n.ID, "the Build Node "+n.Name, req.Logs); err != nil {
+			return fmt.Errorf("the Build Node %s can't be reached: %w", n.Name, err)
+		}
+		return b.pull(ctx, n, req, image)
+	}
 }
 
 func logBuildMode(req BuildRequest, role, name string) {
@@ -112,10 +142,9 @@ func (b whereBuilt) toPins(ctx context.Context, n domain.Node, logs io.Writer) e
 	return nil
 }
 
-// pull pulls req's image, which a build on the Build Node from pushed to
-// its registry, on the App Node it is for, logging how long that took and
-// what crossed the Node agent's link: only the layers it lacked.
-func (b whereBuilt) pull(ctx context.Context, from domain.Node, req BuildRequest) error {
+// pull pulls image from the Build Node registry into req.Image on the App Node,
+// logging how long the pull took and what crossed the Node agent's link.
+func (b whereBuilt) pull(ctx context.Context, from domain.Node, req BuildRequest, image string) error {
 	what := fmt.Sprintf("the image from the Build Node %s's registry", from.Name)
 	// Pantalan's Node pulls through its relay. Those pulls run one at a
 	// time, as its Runtime pulls, so the bytes are the pull's own.
@@ -141,7 +170,7 @@ func (b whereBuilt) pull(ctx context.Context, from domain.Node, req BuildRequest
 	}
 	fmt.Fprintf(req.Logs, "==> pulling %s\n", what)
 	start, before := time.Now(), received.Load()
-	ref := addr + "/" + req.Image
+	ref := addr + "/" + image
 	release := b.nodes.turns.needImage(req.Node.ID, ref)
 	_, err := req.Runtime.Pull(ctx, ref, RegistryLogin{}, req.Image, req.Logs)
 	release()
@@ -150,9 +179,6 @@ func (b whereBuilt) pull(ctx context.Context, from domain.Node, req BuildRequest
 	}
 	fmt.Fprintf(req.Logs, "==> pulling %s took %s: %s\n", what,
 		time.Since(start).Round(100*time.Millisecond), humanize.Bytes(uint64(received.Load()-before)))
-	if req.pulled != nil {
-		req.pulled()
-	}
 	return nil
 }
 

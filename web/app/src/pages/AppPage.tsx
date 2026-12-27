@@ -23,6 +23,7 @@ import {
   useAppStats,
   useDeployments,
 } from "@/api/apps";
+import { rollbackImageStatus } from "@/api/deployments";
 import { useProject } from "@/api/projects";
 import { useVolumeBackups } from "@/api/volume-backups";
 import { AppLog } from "@/apps/AppLog";
@@ -34,7 +35,7 @@ import { EditAppButton } from "@/apps/EditAppButton";
 import { EditEnvButton } from "@/apps/EditEnvButton";
 import { EnvVars } from "@/apps/EnvVars";
 import { appLooks, AppStatus, DeploymentStatus } from "@/apps/DeploymentStatus";
-import { DeploymentLink } from "@/apps/DeploymentLog";
+import { DeploymentLink, RollbackTarget } from "@/apps/DeploymentLog";
 import { RedeployButton } from "@/apps/RedeployButton";
 import { Modal } from "@/components/dialog";
 import { buttonClass, focusRing } from "@/components/form";
@@ -746,8 +747,16 @@ function History({ deployments }: { deployments: Deployment[] }) {
             <Td>
               <DeploymentStatus status={d.status} />
             </Td>
-            <Td mono>
+            <Td>
               <DeploymentLink deployment={d} />
+              {d.rollback_of && (
+                <span className="block text-muted-foreground">
+                  Rollback of <RollbackTarget appId={d.app_id} targetId={d.rollback_of} />
+                </span>
+              )}
+              {rollbackImageStatus(d) && (
+                <span className="block text-muted-foreground">{rollbackImageStatus(d)}</span>
+              )}
             </Td>
             <Td mono>{d.ref}</Td>
             <Td>

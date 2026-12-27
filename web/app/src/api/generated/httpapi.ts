@@ -508,10 +508,11 @@ export interface Node {
   docker: DockerTile;
 }
 /**
- * DeleteLocalImage confirms the tags shown for a Local image.
+ * DeleteLocalImage confirms the tags and, for retained images, acknowledges rollback loss.
  */
 export interface DeleteLocalImage {
   tags: string[];
+  allow_rollback_loss?: boolean;
 }
 /**
  * SetImageCleanup is the body of PUT /api/v1/nodes/image-cleanup.

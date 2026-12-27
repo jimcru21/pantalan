@@ -723,6 +723,10 @@ export interface Deployment {
    * NodeID is the App Node it runs on, "" until it starts running.
    */
   node_id?: string;
+  image_id?: string; // immutable Docker image ID
+  rollback_of?: string;
+  image_retained?: boolean; // covered by automatic cleanup protection
+  rollback_available?: boolean; // eligible to try; the artifact might be gone
 }
 /**
  * AppDeploymentFacts holds the newest attempt, live presence and run state from one snapshot.
@@ -1143,6 +1147,7 @@ export interface LocalImage {
   tags: string[];
   size_bytes: number /* int64 */;
   blocked_by?: LocalImageBlock;
+  image_retained?: boolean;
 }
 /**
  * LocalImageInventory is a successful read of the selected Node's Docker.

@@ -56,6 +56,12 @@ type Deployment struct {
 	// NodeID is the App Node it runs on, "" until it starts running.
 	NodeID     string `json:"node_id,omitempty"`
 	MoveNodeID string `json:"-"`
+
+	ImageID           string `json:"image_id,omitempty"` // immutable Docker image ID
+	RegistryImage     string `json:"-"`                  // transport reference relative to the Build Node registry
+	RollbackOf        string `json:"rollback_of,omitempty"`
+	ImageRetained     bool   `json:"image_retained,omitempty"`     // covered by automatic cleanup protection
+	RollbackAvailable bool   `json:"rollback_available,omitempty"` // eligible to try; the artifact might be gone
 }
 
 // AppDeploymentFacts holds the newest attempt, live presence and run state from one snapshot.

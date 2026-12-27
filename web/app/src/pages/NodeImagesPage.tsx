@@ -74,6 +74,9 @@ function NodeImages({ nodeId }: { nodeId: string }) {
                 {formatBytes(image.size_bytes)}
               </Td>
               <Td>
+                {image.image_retained && (
+                  <span className="block text-muted-foreground">Retained for rollback</span>
+                )}
                 {image.blocked_by ? (
                   reasons[image.blocked_by]
                 ) : (
@@ -120,6 +123,8 @@ function NodeImages({ nodeId }: { nodeId: string }) {
               </h2>
               <p id={descriptionId} className="m-0 text-meta">
                 Delete this image and its listed tags from this Node only.
+                {confirm.image.image_retained &&
+                  " This removes the retained copy and may make rollback to this image unavailable."}
               </p>
               <dl className="m-0 grid gap-2 text-meta [overflow-wrap:anywhere]">
                 <dt className="font-semibold">Node</dt>
@@ -138,9 +143,22 @@ function NodeImages({ nodeId }: { nodeId: string }) {
                 </Button>
                 <Button
                   variant="dangerConfirm"
-                  data-agent-confirm={`Deletes image ${confirm.image.id} from ${confirm.nodeName}`}
+                  data-agent-confirm={
+                    confirm.image.image_retained
+                      ? `Deletes the retained image ${confirm.image.id} from ${confirm.nodeName}; rollback may become unavailable`
+                      : `Deletes image ${confirm.image.id} from ${confirm.nodeName}`
+                  }
                   disabled={remove.isPending || remove.isError}
-                  onClick={() => remove.mutate(confirm.image, { onSuccess: close })}
+                  onClick={() =>
+                    remove.mutate(
+                      {
+                        id: confirm.image.id,
+                        tags: confirm.image.tags,
+                        allow_rollback_loss: confirm.image.image_retained || undefined,
+                      },
+                      { onSuccess: close },
+                    )
+                  }
                 >
                   {remove.isPending && <Spinner />}
                   {remove.isPending ? "Deleting…" : "Delete Local image"}

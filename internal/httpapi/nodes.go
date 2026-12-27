@@ -59,7 +59,7 @@ func (h *handler) setImageCleanup(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) localImages(w http.ResponseWriter, r *http.Request) {
-	inventory, err := h.deps.LocalImages(r.Context(), r.PathValue("id"))
+	inventory, err := h.deps.ImageCleanup.LocalImages(r.Context(), r.PathValue("id"))
 	if err != nil {
 		h.writeError(w, err)
 		return
@@ -73,7 +73,7 @@ func (h *handler) deleteLocalImage(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, err)
 		return
 	}
-	err := h.deps.DeleteLocalImage(r.Context(), r.PathValue("id"), r.PathValue("image"), req.Tags)
+	err := h.deps.ImageCleanup.DeleteLocalImage(r.Context(), r.PathValue("id"), r.PathValue("image"), req.Tags, req.AllowRollbackLoss)
 	switch {
 	case err == nil:
 		w.WriteHeader(http.StatusNoContent)
@@ -134,8 +134,10 @@ func (h *handler) writeNode(w http.ResponseWriter, r *http.Request, status int) 
 		return
 	}
 	item, dockerVersion := h.nodeItem(r.Context(), n)
-	h.writeJSON(w, status, NodeDetail{NodeListItem: item, DockerVersion: cmp.Or(dockerVersion, n.DockerVersion), SSHPort: n.SSHPort, SSHUser: n.SSHUser, AgentAddress: n.AgentAddress,
-		RefreshedAt: n.RefreshedAt, RefreshError: n.RefreshError, Refreshing: refreshing, PublicIPOverride: n.PublicIPOverride})
+	h.writeJSON(w, status, NodeDetail{
+		NodeListItem: item, DockerVersion: cmp.Or(dockerVersion, n.DockerVersion), SSHPort: n.SSHPort, SSHUser: n.SSHUser, AgentAddress: n.AgentAddress,
+		RefreshedAt: n.RefreshedAt, RefreshError: n.RefreshError, Refreshing: refreshing, PublicIPOverride: n.PublicIPOverride,
+	})
 }
 
 // nodeItem is n with its status, current host reading and Docker

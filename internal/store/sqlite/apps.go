@@ -98,12 +98,17 @@ func rateLimitColumns(policy *domain.AppRateLimit) (rate, burst *int) {
 }
 
 func (s *Store) SetAppNode(ctx context.Context, appID, nodeID string) error {
-	res, err := s.db.ExecContext(ctx, `UPDATE apps SET node_id = ?2 WHERE id = ?1
-		AND EXISTS (SELECT 1 FROM nodes WHERE id = ?2 AND role = 'app' AND state = 'ready')`, appID, nodeID)
-	if err != nil {
-		return err
-	}
-	return touchedRow(res, unavailableAppNode(nodeID))
+	return s.inTx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `UPDATE apps SET node_id = ?2 WHERE id = ?1
+			AND EXISTS (SELECT 1 FROM nodes WHERE id = ?2 AND role = 'app' AND state = 'ready')`, appID, nodeID)
+		if err != nil {
+			return err
+		}
+		if err := touchedRow(res, unavailableAppNode(nodeID)); err != nil {
+			return err
+		}
+		return refreshGitImageRetention(ctx, tx, appID, time.Now())
+	})
 }
 
 func (s *Store) SetHTTPAccessCapture(ctx context.Context, appID string, enabled bool) error {
@@ -218,6 +223,9 @@ func volumeNotFound(appID, id string) error {
 func (s *Store) DeleteApp(ctx context.Context, id string) error {
 	return s.inTx(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM deployments WHERE app_id = ?`, id); err != nil {
+			return err
+		}
+		if err := refreshGitImageRetention(ctx, tx, id, time.Now()); err != nil {
 			return err
 		}
 		if err := deleteUsage(ctx, tx, id); err != nil {

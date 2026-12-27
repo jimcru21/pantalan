@@ -9,16 +9,19 @@ import (
 
 // deployment is what a test reads from one Deployment in a response.
 type deployment struct {
-	ID         string  `json:"id"`
-	AppID      string  `json:"app_id"`
-	Ref        string  `json:"ref"`
-	Commit     string  `json:"commit"`
-	Image      string  `json:"image"`
-	Status     string  `json:"status"`
-	Error      string  `json:"error"`
-	CreatedAt  string  `json:"created_at"`
-	StartedAt  *string `json:"started_at"`
-	FinishedAt *string `json:"finished_at"`
+	ID            string  `json:"id"`
+	AppID         string  `json:"app_id"`
+	Ref           string  `json:"ref"`
+	Commit        string  `json:"commit"`
+	Image         string  `json:"image"`
+	ImageID       string  `json:"image_id"`
+	RollbackOf    string  `json:"rollback_of"`
+	ImageRetained bool    `json:"image_retained"`
+	Status        string  `json:"status"`
+	Error         string  `json:"error"`
+	CreatedAt     string  `json:"created_at"`
+	StartedAt     *string `json:"started_at"`
+	FinishedAt    *string `json:"finished_at"`
 }
 
 func decodeDeployment(t *testing.T, what string, got response, status int) deployment {

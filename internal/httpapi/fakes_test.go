@@ -338,7 +338,7 @@ type fakeRuntime struct {
 	started    int
 	stops      map[string]int               // how many times Stop stopped each container, by ID
 	containers map[string]fakeContainer     // by ID
-	imageSet   map[string]bool              // by "repository:tag"
+	imageSet   map[string]string            // immutable ID by "repository:tag"
 	exposed    []int                        // the ports every image exposes
 	output     fakeOutput                   // what they write (app_log_fakes_test.go)
 	networks   map[string]map[string]string // labels by network name
@@ -430,19 +430,24 @@ func (r *fakeRuntime) Pull(ctx context.Context, ref string, login service.Regist
 	}
 	// The Build Node's registry, relayed on Pantalan's Node's loopback,
 	// is asked for the image through the relay.
+	image := ref
 	if host := domain.ImageRegistry(ref); strings.HasPrefix(host, "127.0.0.1:") {
-		if err := pullManifest(ctx, host, strings.TrimPrefix(ref, host+"/")); err != nil {
+		image = strings.TrimPrefix(ref, host+"/")
+		if err := pullManifest(ctx, host, image); err != nil {
 			fmt.Fprintln(logs, err)
 			return "", err
 		}
 	}
-	r.addImage(tag)
+	r.addImageID(tag, r.digestOf(image))
 	return r.digestOf(ref), nil
 }
 
 // pullManifest asks the registry at host for image's manifest.
 func pullManifest(ctx context.Context, host, image string) error {
-	name, tag, _ := strings.Cut(image, ":")
+	name, tag, pinned := strings.Cut(image, "@")
+	if !pinned {
+		name, tag, _ = strings.Cut(image, ":")
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+host+"/v2/"+name+"/manifests/"+tag, nil)
 	if err != nil {
 		return err
@@ -500,7 +505,7 @@ func (r *fakeRuntime) pullsWithLogins() []fakePull {
 
 type fakeContainer struct {
 	id, name, upstream string
-	image              string
+	image, imageID     string
 	port               int // published; 0 for none
 	network, alias     string
 	alsoNetwork        string // a second network, where it answers to alias too
@@ -516,9 +521,41 @@ type fakeContainer struct {
 }
 
 func (r *fakeRuntime) addImage(image string) {
+	r.addImageID(image, r.digestOf(image))
+}
+
+func (r *fakeRuntime) addImageID(ref, id string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.imageSet[image] = true
+	r.imageSet[ref] = id
+}
+
+func (r *fakeRuntime) localImageID(ref string) string {
+	if id := r.imageSet[ref]; id != "" {
+		return id
+	}
+	if strings.HasPrefix(ref, "sha256:") {
+		for _, id := range r.imageSet {
+			if id == ref {
+				return id
+			}
+		}
+		for _, c := range r.containers {
+			if c.imageID == ref {
+				return ref
+			}
+		}
+	}
+	return ""
+}
+
+func (r *fakeRuntime) ImageID(_ context.Context, ref string) (string, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if id := r.localImageID(ref); id != "" {
+		return id, nil
+	}
+	return "", domain.ErrNotFound
 }
 
 // images lists the images Docker has, sorted.
@@ -607,7 +644,7 @@ func (r *fakeRuntime) envOf(id string) map[string]string {
 
 func newFakeRuntime() *fakeRuntime {
 	return &fakeRuntime{
-		containers: map[string]fakeContainer{}, imageSet: map[string]bool{}, networks: map[string]map[string]string{}, volumes: map[string]string{},
+		containers: map[string]fakeContainer{}, imageSet: map[string]string{}, networks: map[string]map[string]string{}, volumes: map[string]string{},
 		streamStdout: fakePGDump, nodeCPUs: 8, nodeMemory: 16 << 30,
 	}
 }
@@ -756,6 +793,13 @@ func (r *fakeRuntime) Start(ctx context.Context, spec service.ContainerSpec) (se
 			return service.Container{}, fmt.Errorf("network %s not found", n) // as docker run says
 		}
 	}
+	imageID := r.localImageID(spec.Image)
+	if imageID == "" {
+		if strings.HasPrefix(spec.Image, "sha256:") {
+			return service.Container{}, domain.ErrNotFound
+		}
+		imageID = r.digestOf(spec.Image)
+	}
 	r.started++
 	ctr := service.Container{ID: fmt.Sprintf("ctr-%d", r.started)}
 	switch {
@@ -765,7 +809,7 @@ func (r *fakeRuntime) Start(ctx context.Context, spec service.ContainerSpec) (se
 		ctr.Upstream = fmt.Sprintf("127.0.0.1:%d", 9000+r.started)
 	}
 	r.containers[ctr.ID] = fakeContainer{
-		id: ctr.ID, name: spec.Name, upstream: ctr.Upstream, image: spec.Image, port: spec.Port, network: spec.Network, alias: spec.Alias, alsoNetwork: spec.AlsoNetwork,
+		id: ctr.ID, name: spec.Name, upstream: ctr.Upstream, image: spec.Image, imageID: imageID, port: spec.Port, network: spec.Network, alias: spec.Alias, alsoNetwork: spec.AlsoNetwork,
 		env: spec.Env, labels: spec.Labels, mounts: spec.Mounts, stopTimeout: spec.StopTimeout, exited: r.crashes,
 		cpus: spec.CPUs, memory: spec.Memory, shm: spec.ShmSize, args: spec.Args,
 	}
@@ -814,12 +858,12 @@ func throughLink(ctx context.Context, socket, msg string) error {
 // SaveImage writes image, as the tar archive docker save would, to w.
 func (r *fakeRuntime) SaveImage(_ context.Context, image string, w io.Writer) error {
 	r.mu.Lock()
-	ok := r.imageSet[image]
+	id := r.imageSet[image]
 	r.mu.Unlock()
-	if !ok {
+	if id == "" {
 		return fmt.Errorf("reference does not exist: %s", image)
 	}
-	_, err := io.WriteString(w, "image "+image+"\n")
+	_, err := io.WriteString(w, "image "+image+" "+id+"\n")
 	return err
 }
 
@@ -838,10 +882,11 @@ func (r *fakeRuntime) LoadImage(_ context.Context, archive io.Reader) error {
 	}
 	for line := range strings.Lines(string(b)) {
 		image, ok := strings.CutPrefix(strings.TrimSpace(line), "image ")
-		if !ok {
+		tag, id, hasID := strings.Cut(image, " ")
+		if !ok || !hasID {
 			return fmt.Errorf("unexpected EOF")
 		}
-		r.addImage(image)
+		r.addImageID(tag, id)
 	}
 	return nil
 }
@@ -897,8 +942,14 @@ func (r *fakeRuntime) Running(_ context.Context, idOrName string) (bool, error) 
 	return !r.containers[id].exited, nil
 }
 
-func (r *fakeRuntime) ContainerImageID(context.Context, string) (string, error) {
-	return "", errors.New("fake runtime has no local image ID")
+func (r *fakeRuntime) ContainerImageID(_ context.Context, idOrName string) (string, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	id, ok := r.find(idOrName)
+	if !ok {
+		return "", domain.ErrNotFound
+	}
+	return r.containers[id].imageID, nil
 }
 
 func (r *fakeRuntime) ContainerGeneration(_ context.Context, idOrName string) (string, string, error) {

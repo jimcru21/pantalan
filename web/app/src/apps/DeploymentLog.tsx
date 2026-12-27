@@ -4,7 +4,7 @@ import { isEarlier, useApp } from "@/api/apps";
 import { AppStateRunning, type Deployment, DeploymentFailed } from "@/api/generated/domain";
 import type { App } from "@/api/generated/httpapi";
 import { DeploymentLogDeleted } from "@/api/generated/httpapi";
-import { isCancellable } from "@/api/deployments";
+import { isCancellable, rollbackImageStatus } from "@/api/deployments";
 import { appPaths } from "@/api/paths";
 import { useIsLogStreamOpen, useLogStream } from "@/api/streams";
 import { CancelButton } from "@/apps/CancelButton";
@@ -82,6 +82,7 @@ export function DeploymentLink({
   label?: string;
 }) {
   const page = `/apps/${encodeURIComponent(d.app_id)}/deployments/${encodeURIComponent(d.id)}`;
+  const imageStatus = rollbackImageStatus(d);
   return (
     <Dialog
       label={label ?? d.id}
@@ -122,6 +123,12 @@ export function DeploymentLink({
             </Fact>
             <Fact term="Started">{formatUTCDateTime(startedAt(d))} UTC</Fact>
             <Fact term="Took">{formatTook(d) ?? <NotYet />}</Fact>
+            {d.rollback_of && (
+              <Fact term="Rollback of" mono>
+                <RollbackTarget appId={d.app_id} targetId={d.rollback_of} />
+              </Fact>
+            )}
+            {imageStatus && <Fact term="Rollback image">{imageStatus}</Fact>}
           </dl>
           <DeploymentLog
             appId={d.app_id}
@@ -131,12 +138,21 @@ export function DeploymentLink({
           <div className="flex flex-wrap items-center justify-between gap-3 border-t px-5 py-3">
             <PlainLogLink appId={d.app_id} deploymentId={d.id} />
             <div className="flex flex-wrap gap-2">
+              {d.rollback_available && (
+                <RedeployButton
+                  appId={d.app_id}
+                  deploymentId={d.id}
+                  revision="Commit"
+                  rollback
+                  variant="primary"
+                />
+              )}
               {isEarlier(d) && (
                 <RedeployButton
                   appId={d.app_id}
                   deploymentId={d.id}
                   revision={revisionLabel(d)}
-                  className={buttonClass.primary}
+                  variant={d.rollback_available ? "secondary" : "primary"}
                 />
               )}
               {isCancellable(d) && (
@@ -153,6 +169,17 @@ export function DeploymentLink({
         </div>
       )}
     </Dialog>
+  );
+}
+
+export function RollbackTarget({ appId, targetId }: { appId: string; targetId: string }) {
+  return (
+    <Link
+      className="link font-mono text-code"
+      to={`/apps/${encodeURIComponent(appId)}/deployments/${encodeURIComponent(targetId)}`}
+    >
+      {targetId}
+    </Link>
   );
 }
 

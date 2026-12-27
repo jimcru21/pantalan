@@ -132,8 +132,8 @@ export function useNodeImages(nodeId: string) {
 export function useDeleteLocalImage(nodeId: string) {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, tags }: { id: string } & DeleteLocalImage) =>
-      request<void>(nodePaths.image(nodeId, id), { method: "DELETE", json: { tags } }),
+    mutationFn: ({ id, ...confirmation }: { id: string } & DeleteLocalImage) =>
+      request<void>(nodePaths.image(nodeId, id), { method: "DELETE", json: confirmation }),
     onSettled: () => client.invalidateQueries({ queryKey: nodeImagesKey(nodeId) }),
   });
 }

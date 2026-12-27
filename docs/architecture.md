@@ -79,11 +79,11 @@ hour, while it lasts.
 
 1. **queued**: `Start` records the deployment and enqueues it, with the
    App's Source as it is then (build type, repository, Dockerfile
-   settings; an Image's reference is the ref), so the run and any later
-   rollback use that Source whatever the App has since. `Redeploy` (a
-   rollback) records a new Deployment of the earlier one's commit or
-   digest, replaying the earlier Deployment's Source. Every new Deployment,
-   including a rollback, takes the App's health settings at queue time.
+   settings; an Image's reference is the ref). `Redeploy` replays the
+   earlier Deployment's Source at its commit or digest. `Rollback` reuses
+   a successful Git Deployment's verified image and records the target
+   Deployment's ID. Every new Deployment takes the App's health settings
+   at queue time.
 2. **building**: for an Image, pull it: `Runtime.Pull` gives every
    docker command a throwaway `--config` directory, removed afterwards,
    so the Node's own Docker config is never read or written. With a
@@ -93,7 +93,9 @@ hour, while it lasts.
    an image on another registry pulls anonymously. The pulled image's
    repo digest is the Deployment's revision (its `commit`); the image is
    tagged `pantalan/<app>:<deployment>` and the source reference untagged,
-   so deleting the App frees the disk. Otherwise fetch the exact ref into
+   so deleting the App frees the disk. A Git rollback verifies the exact
+   image on the assigned App Node, trying the Build Node's registry if
+   needed; it never fetches Git. Otherwise fetch the exact ref into
    `$DATA/builds/<id>`, then build an image with the Deployment's build
    type: `dockerfile` runs `docker build`; `railpack` runs `railpack
    prepare`, which writes a build plan outside the checkout, then `docker buildx build` with the plan and the Railpack

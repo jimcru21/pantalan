@@ -279,8 +279,9 @@ All under `/api/v1`, with `Authorization: Bearer <Admin Token>`.
 | `PUT` | `/apps/{id}/env` | Replace an app's env vars (`{"env": "<dotenv text>"}`; blank and `#` lines ignored, a bad line refused with its line number). Takes effect on the next Deployment; it doesn't start one |
 | `GET` | `/apps/{id}/deployments` | List an app's Deployments |
 | `POST` | `/apps/{id}/deployments` | Deploy (optional `ref` and boolean `no_cache`). `no_cache: true` reruns build steps for this Git Deployment only, without clearing package caches or forcing base Image pulls; Image Apps reject it (`400`) |
-| `GET` | `/apps/{id}/deployments/{deployment-id}` | One Deployment: its ref, commit, image, timing, status and error |
-| `POST` | `/apps/{id}/deployments/{deployment-id}/redeploy` | Roll back: a new Deployment of that Deployment's commit (`409` if it never resolved one) |
+| `GET` | `/apps/{id}/deployments/{deployment-id}` | One Deployment: its ref, commit, image, timing, status and error. Git Deployments can also report `image_id`, `image_retained`, `rollback_available` and `rollback_of` |
+| `POST` | `/apps/{id}/deployments/{deployment-id}/redeploy` | Rebuild that Deployment's Git commit or pull its Image digest (`409` if it never resolved a revision) |
+| `POST` | `/apps/{id}/deployments/{deployment-id}/rollback` | Queue a [Deployment rollback](docs/administration.md#roll-back-a-git-app) to a successful Git-built image (`202`; `409` if the target is ineligible) |
 | `POST` | `/apps/{id}/deployments/{deployment-id}/cancel` | Cancel a queued or building Deployment, answering with it once it has ended `cancelled` (`409` once it is starting or has ended) |
 | `GET` | `/apps/{id}/deployments/{deployment-id}/log` | A Deployment's whole Deployment Log, as plain text |
 | `GET` | `/apps/{id}/deployments/{deployment-id}/log/stream` | The Deployment Log as Server-Sent Events: the last 256 KiB, then live until the Deployment is live, failed or cancelled (`done`, data: the status; `deleted` if its App is deleted meanwhile). Each event's `id` is a byte offset; send it back as `Last-Event-ID` to resume |

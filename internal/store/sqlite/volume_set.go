@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"time"
 
 	"github.com/pantalan/pantalan/internal/domain"
 	"github.com/pantalan/pantalan/internal/service"
@@ -77,9 +78,11 @@ func saveReplacementAssignment(ctx context.Context, tx *sql.Tx, state service.Vo
 		if err := touchedRow(res, unavailableAppNode(state.NodeID)); err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE deployments SET status = 'superseded'
-			WHERE app_id = ? AND status = 'live'`, state.AppID)
-		return err
+		if _, err := tx.ExecContext(ctx, `UPDATE deployments SET status = 'superseded'
+			WHERE app_id = ? AND status = 'live'`, state.AppID); err != nil {
+			return err
+		}
+		return refreshGitImageRetention(ctx, tx, state.AppID, time.Now())
 	default:
 		return nil
 	}

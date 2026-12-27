@@ -160,6 +160,37 @@ the remaining time, whichever is shorter. If Pantalan observes the replacement
 exit or restart, the check fails even during grace. A failed replacement
 doesn't displace the previous live Deployment.
 
+## Roll back a Git App
+
+Open a successful Deployment in the App's **Deployments** tab and choose
+**Roll back to this image**. Pantalan creates a new Deployment linked to
+the selected one. It runs the exact built image on the App's assigned App
+Node without fetching Git or rebuilding. It uses the App's current
+runtime settings, Env Vars, Volumes, Domains, and health check, and
+doesn't change the App's configured Source. **Redeploy this commit** is
+separate: it rebuilds from that Deployment's Git Source and can produce
+a different image. Image App redeploys still pull the recorded digest.
+
+**Rollback doesn't restore Volume or Database contents.** If the older
+code expects a different schema or different files, review that before
+rolling back.
+
+History shows whether an image is [retained for rollback](#local-images)
+or its availability isn't guaranteed. This is a cleanup policy, not a
+live check of Docker or the registry. An unretained image can still be
+used if Pantalan can verify it. Deployments made before this feature
+can only be rolled back if Pantalan can establish the original image's
+immutable identity.
+
+Pantalan checks the Local image first, then tries the Build Node's
+registry if it can recover the same image there. The registry still
+expires images 24 hours after push; retention does not extend that
+window. App Node moves do not transfer retained images or use the old
+App Node for rollback. If the image is missing or different, or the
+replacement fails startup or health checks, the rollback fails and the
+previous Deployment keeps serving. See the failed Deployment's Log for
+the reason.
+
 ## Public App rate limits
 
 Rate limiting is off by default. In the Dashboard, open the App's
@@ -246,9 +277,9 @@ that server step by step. In short:
 
 ### Builds on the Build Node
 
-Once the Build Node is ready, every build of every App runs on it, the
-Deployments it rebuilds and rolls back to included; until then, and with
-none, builds run on this Node as before. An App whose Source is an Image
+Once the Build Node is ready, every build of every App runs on it,
+including commit redeploys. Until then, or without a Build Node, builds
+run on the Node Pantalan is installed on. An App whose Source is an Image
 is pulled on this Node as before. Pantalan still fetches the repository
 and runs `railpack prepare` here, so a GitHub Connection's token never
 leaves this Node; the checkout and the build's secrets (the App's env
@@ -414,6 +445,9 @@ Pantalan to have created the image. If the inventory changed, reload it
 and confirm again. If the Node is busy, try again when its work finishes.
 Docker may refuse deletion, including when an image has several tags.
 Pantalan doesn't force deletion or prune other images.
+Deleting a retained Local image also requires confirming that rollback
+may no longer be possible. API callers include `"allow_rollback_loss": true`
+along with the confirmed tags.
 
 **Automatic Local image cleanup** in **Nodes** is off until you turn it
 on. This one switch covers every Node. Each day Pantalan checks for
@@ -423,6 +457,13 @@ days ago. Seeing it in use, including a Deployment starting between daily
 checks, starts the wait over. Restarting Pantalan preserves the wait;
 turning cleanup off and on starts it over. A tag alone never proves that
 Pantalan manages an image.
+
+Pantalan protects the five most recently successful distinct Git-built
+images per App on its current App Node, including the live Git-built
+image. A successful rollback moves that image back to the front of the
+list; failed and cancelled Deployments do not count. When retention
+expires, the seven-day unused-image grace period starts over. Retention
+doesn't protect against manual deletion or cleanup outside Pantalan.
 
 **Last image cleanup** shows the result and time for each Node. A busy
 or unreachable Node is skipped until the next daily check. A failure on
