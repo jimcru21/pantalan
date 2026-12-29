@@ -500,6 +500,51 @@ compare_installed_version`)
 	}
 }
 
+func TestInstallerChecksOrphanedDropInsBeforeFreshFirewallSetup(t *testing.T) {
+	for _, c := range []struct {
+		name, directive string
+		retained        bool
+		extraEnv        bool
+	}{
+		{"fresh Node with a benign drop-in", "RestartSec=10s\n", false, false},
+		{"continued Environment with relocated state", "Environment=\\\n  \"PANTALAN_DATA_DIR=/srv/pantalan\"\n", true, false},
+		{"alternate EnvironmentFile with relocated state", "EnvironmentFile=/srv/pantalan.env\n", true, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			files := map[string]string{
+				"etc/systemd/system/pantalan.service.d/override.conf": "[Service]\n" + c.directive,
+			}
+			if c.retained {
+				files["srv/pantalan/pantalan.db"] = "retained state"
+			}
+			if c.extraEnv {
+				files["srv/pantalan.env"] = "PANTALAN_DATA_DIR=/srv/pantalan\n"
+			}
+			r := runSourced(t, files, `
+DEFAULT_VERSION=v1.0.0
+require_root() { :; }
+lock_installer() { :; }
+refuse_ordinary_restore() { :; }
+mktemp() { mkdir "$HOST_ROOT/tmp"; echo "$HOST_ROOT/tmp"; }
+preflight() {
+	SSH_PORTS=22
+	classify_firewall
+	echo "firewall action=$FW_ACTION"
+	exit 0
+}
+main`)
+			if c.retained {
+				assertDecision(t, r, 1, "retained installation state has no verified Release", "Nothing was changed")
+				if strings.Contains(r.Stdout, "firewall action=") {
+					t.Fatal("retained installation reached fresh firewall setup")
+				}
+			} else {
+				assertDecision(t, r, 0, "firewall action=enable")
+			}
+		})
+	}
+}
+
 func TestInstallerDoesNotRepairWhenAnUpgradeRequestOutlivesItsSource(t *testing.T) {
 	r := runSourced(t, map[string]string{
 		"/usr/local/bin/pantalan": "#!/bin/sh\necho v1.3.0\n",

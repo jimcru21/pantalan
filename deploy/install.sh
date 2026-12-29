@@ -699,11 +699,13 @@ resolve_installed_layout() {
 	vl_assignments=$(printf '%s\n' "$vl_unit" | sed -n 's/^Environment=//p')
 	if [ -z "$vl_fragment" ] && [ -z "$vl_assignments" ]; then
 		# A missing main unit may be what repair or Local recovery must fix.
-		# Its persistent drop-ins still declare the intended directory.
+		# Do not infer the default directory from unparsed logical lines.
 		vl_assignments=$(for vl_dropin in "$HOST_ROOT$DROPIN_DIR"/*.conf; do
 			path_present "$vl_dropin" || continue
 			[ -f "$vl_dropin" ] && [ ! -L "$vl_dropin" ] || exit 1
 			awk '
+				/^[[:space:]]*[#;]/ { next }
+				/\\[[:space:]]*$/ { exit 1 }
 				/^[[:space:]]*\[/ { service = $0 ~ /^[[:space:]]*\[Service\][[:space:]]*$/ }
 				service && /^[[:space:]]*(EnvironmentFile|PassEnvironment|RootDirectory|RootImage|BindPaths|BindReadOnlyPaths|TemporaryFileSystem)[[:space:]]*=/ { exit 1 }
 				service && sub(/^[[:space:]]*Environment[[:space:]]*=[[:space:]]*/, "") { print }
