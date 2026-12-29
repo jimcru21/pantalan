@@ -115,8 +115,8 @@ func TestUpgradeKeepsTheAdminSessionsAndData(t *testing.T) {
 
 // Installing N over N+1 is refused before any change, whether it's N's
 // install.sh or N+1's with --version, and the refusal says how to roll back
-// from a database snapshot.
-func TestOlderVersionIsRefusedWithTheSnapshotHint(t *testing.T) {
+// from a Local recovery point.
+func TestOlderVersionIsRefusedWithLocalRecoveryGuidance(t *testing.T) {
 	t.Parallel()
 	needNewerRelease(t)
 	forEachDistro(t, func(t *testing.T, d Distro) {
@@ -139,29 +139,13 @@ func TestOlderVersionIsRefusedWithTheSnapshotHint(t *testing.T) {
 				t.Errorf("%s over %s exited 0, want it refused", name, newerTag)
 			}
 			assertFailedNaming(t, r, newerTag+" is installed", tag+" is older", "Nothing was changed",
-				"pantalan.db.bak-<version>", "--uninstall", "--version "+tag)
+				"pantalan-recover list", "Local recovery point", "clean Node")
 		}
 		if after := hostState(t, n) + sh(t, n, "sha256sum /usr/local/bin/pantalan /var/lib/pantalan/pantalan.db; ufw show added"); after != before {
 			t.Errorf("a refused downgrade changed the host:\nbefore:\n%s\nafter:\n%s", before, after)
 		}
 		assertServiceRunning(t, n)
 		assertBinaryVersion(t, n, newerTag)
-
-		// The hint's way back, with no snapshot to restore (N+1 has N's
-		// schema): --uninstall, then install N. The Admin is kept.
-		if r := (installer{release: newerTag}).run(t, n, "--uninstall"); r.Code != 0 {
-			t.Fatalf("--uninstall exited %d", r.Code)
-		}
-		r = installer{release: newerTag}.run(t, n, "--version", tag)
-		if r.Code != 0 {
-			t.Fatalf("installing %s after --uninstall exited %d", tag, r.Code)
-		}
-		s := parseKeptAdminSummary(t, r.Output())
-		if s.Version != tag {
-			t.Errorf("the rollback's summary says %s, want %s", s.Version, tag)
-		}
-		assertBinaryVersion(t, n, tag)
-		assertServiceRunning(t, n)
 	})
 }
 

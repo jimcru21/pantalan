@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -70,7 +71,13 @@ func (w World) now() time.Time {
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	code := run(ctx, os.Args[1:], os.Environ(), Stdio{In: os.Stdin, Out: os.Stdout, Err: os.Stderr}, World{
+	stdio := Stdio{In: os.Stdin, Out: os.Stdout, Err: os.Stderr}
+	if filepath.Base(os.Args[0]) == "pantalan-recover" {
+		code := offlineRestore(ctx, os.Args[1:], stdio)
+		stop()
+		os.Exit(code)
+	}
+	code := run(ctx, os.Args[1:], os.Environ(), stdio, World{
 		ProcRoot:            "/proc",
 		CgroupRoot:          "/sys/fs/cgroup",
 		DockerSocket:        "/var/run/docker.sock",
@@ -117,7 +124,7 @@ var commands = map[string]command{
 	"ssh-recover":              {run: sshRecoverCmd},
 	"volume-capture":           {run: volumeCaptureCmd}, // the local App Node's root helper
 	"serve":                    {opensDataDir: true, run: serveCmd},
-	"recovery-boot":            {opensDataDir: true, run: recoveryBootCmd}, // only for the restore installer
+	"recovery-boot":            {opensDataDir: true, run: recoveryBootCmd}, // only for systemd restore handoffs
 	"tls":                      {opensDataDir: true, run: tlsCmd},
 	"installation-backup-keys": {opensDataDir: true, run: installationBackupKeysCmd},
 	"installation-backup":      {run: installationBackupCmd},

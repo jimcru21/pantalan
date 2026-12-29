@@ -1,5 +1,5 @@
-// Package localrecovery captures and inventories the installer's Local recovery
-// points. It does not stop the service, migrate SQLite, or restore any files.
+// Package localrecovery captures, inventories and restores the installer's
+// root-only Local recovery points.
 package localrecovery
 
 import (
@@ -407,7 +407,7 @@ func allowed(name string) bool {
 	if dir == strings.TrimSuffix(unitDir, "/") {
 		return slices.Contains(units, file)
 	}
-	if unit, ok := strings.CutPrefix(dir, unitDir); ok && strings.HasSuffix(file, ".conf") {
+	if unit, ok := strings.CutPrefix(dir, unitDir); ok && strings.HasSuffix(file, ".conf") && name != bootPath {
 		base, ok := strings.CutSuffix(unit, ".d")
 		return ok && slices.Contains(units, base)
 	}

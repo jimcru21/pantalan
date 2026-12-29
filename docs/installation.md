@@ -292,30 +292,32 @@ On an added Node, the Node agent reads SSH status itself.
 
 ### Rolling back
 
-The installer doesn't downgrade, because a newer release may have migrated
-the database to a schema the older one doesn't know (an older binary
-refuses such a database rather than damage it). To go back, remove the
-newer binary, restore the snapshot taken when the database was migrated,
-and install the older release (with `install.sh` downloaded as in
-[Install](#install)):
+Sign in over SSH and use the independently installed, root-only recovery
+command. It works without the Dashboard, the active Pantalan binary,
+Release downloads or a Recovery Key.
 
 ```sh
-sudo sh install.sh --uninstall
-sudo ls -l /var/lib/pantalan/   # pick the pantalan.db.bak-<version> taken at the upgrade you're undoing
-sudo install -m 0600 -o pantalan -g pantalan /var/lib/pantalan/pantalan.db.bak-<version> /var/lib/pantalan/pantalan.db
-sudo rm -f /var/lib/pantalan/pantalan.db-wal /var/lib/pantalan/pantalan.db-shm
-sudo sh install.sh --version v1.2.3
+sudo /usr/local/sbin/pantalan-recover list
+sudo /usr/local/sbin/pantalan-recover restore <point-id>
 ```
 
-`--uninstall` stops the service and removes the binary but keeps the data,
-config and Admin (see [Uninstall and purge](#uninstall-and-purge)), and with
-no binary installed there's nothing to compare against, so the older
-release installs. Removing the `-wal` and `-shm` files matters: they belong
-to the newer database. Anything that changed after the snapshot was taken
-(apps, deployments, a new password) is lost. With no snapshot, the database
-was never migrated in place: skip the restore. If the older release still
-can't read the database, the install stops at "Checking the Admin username"
-with the database's error and changes nothing else.
+Choose a Local recovery point by its Release and capture time. Type its full
+ID to acknowledge that later Pantalan changes will be lost and older
+credentials may work again. Any other input cancels without replacing
+anything. The command restores the matching Release, service, settings,
+identity and SQLite state, not Volume files or Database contents.
+
+If interrupted, run the same `restore` command with the same point ID.
+Pantalan cannot start normally while replacement is incomplete. After
+recovery, sign in with the restored Admin credentials: old Dashboard sessions
+are no longer valid. Review the surviving workloads in Recovery Mode and
+rotate any revived credentials. Automatic Upgrades stay suspended until
+explicitly resumed.
+
+Without a usable Local recovery point, fence the original Node and
+[restore an Installation Backup on a clean Node](administration.md#restore-on-a-clean-node).
+Never restore an Installation Backup in place. A SQLite migration snapshot
+is not a Local recovery point and cannot restore the Release or identity.
 
 ### Uninstall and purge
 
@@ -341,7 +343,8 @@ sudo sh install.sh --purge
 
 `--purge` does what `--uninstall` does and also deletes what it keeps: the
 drop-ins, `/etc/pantalan/`, `/var/lib/pantalan/`, the app containers, the
-Project networks, the `pantalan/*` images and the `pantalan` user. There's no undo, so it asks you
+Project networks, the `pantalan/*` images, the `pantalan` user, the offline
+recovery command and all Local recovery points. There's no undo, so it asks you
 to type `purge` on the terminal. With no terminal it refuses unless you add
 `--yes` (`--purge --yes`); `--yes` is accepted only with `--purge`.
 

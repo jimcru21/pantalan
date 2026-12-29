@@ -32,6 +32,7 @@ INSTALL_URL=$REPO_URL/releases/latest/download/install.sh
 RELEASE_BASE_URL=${PANTALAN_RELEASE_BASE_URL:-$REPO_URL/releases/download}
 
 BIN=/usr/local/bin/pantalan
+RECOVERY_BIN=/usr/local/sbin/pantalan-recover
 CONFIG_DIR=/etc/pantalan
 ENV_FILE=$CONFIG_DIR/pantalan.env
 # Written once an install has run to its end, its firewall step included: the
@@ -41,6 +42,7 @@ DATA_DIR=/var/lib/pantalan
 LOCAL_RECOVERY_DIR=/var/lib/pantalan-recovery
 UNIT_FILE=/etc/systemd/system/pantalan.service
 DROPIN_DIR=$UNIT_FILE.d
+LOCAL_RECOVERY_DROPIN=$DROPIN_DIR/zz-pantalan-local-recovery.conf
 # The root runner of Upgrades from the Dashboard (ADR 0013): the path unit
 # starts the oneshot when the service writes the request file.
 UPGRADE_PATH_UNIT=/etc/systemd/system/pantalan-upgrade.path
@@ -289,14 +291,6 @@ installed_version() {
 require_release_binary() {
 	is_release_tag "$1" ||
 		die "the installed $BIN reports $1, not a Release version. The installer cannot verify a Local recovery point from it. Use Local recovery instead of replacing it. Nothing was changed."
-}
-
-# db_snapshots: the names of the pantalan.db.bak-* snapshots in DATA_DIR,
-# one per line.
-db_snapshots() {
-	for ds_path in "$HOST_ROOT$DATA_DIR"/pantalan.db.bak-*; do
-		[ ! -e "$ds_path" ] || printf '%s\n' "${ds_path##*/}"
-	done
 }
 
 docker_responds() { docker version --format '{{.Server.Version}}' >/dev/null 2>&1; }
@@ -624,25 +618,12 @@ check_upgrade_path() {
 	die "Cannot Upgrade directly from $cup_from to $VERSION. First reach a supported starting Release ($*); see $REPO_URL/releases/tag/$VERSION for the required steps. Nothing was changed."
 }
 
-# refuse_downgrade INSTALLED: stops, saying how to roll back by hand from a
-# snapshot. Each migration snapshots the database first as
-# pantalan.db.bak-<schema version>; the binary refuses a newer schema.
+# An older binary alone is not a rollback; explain the explicit recovery path.
 refuse_downgrade() {
-	rd_snapshots=$(db_snapshots | paste -s -d ',' - | sed 's/,/, /g')
 	{
 		say "pantalan-install: Pantalan $1 is installed, and $VERSION is older. Nothing was changed."
-		say "The installer doesn't downgrade: $1 may have moved pantalan.db to a schema $VERSION doesn't know."
-		say "To roll back to $VERSION, remove $1 (data and config stay), restore the pantalan.db.bak-<version>"
-		say "snapshot taken when $DATA_DIR/pantalan.db was migrated (here: ${rd_snapshots:-none}), then install $VERSION:"
-		say ""
-		say "  $(run_again --uninstall)"
-		say "  sudo install -m 0600 -o $SERVICE_USER -g $SERVICE_USER $DATA_DIR/pantalan.db.bak-<version> $DATA_DIR/pantalan.db"
-		say "  sudo rm -f $DATA_DIR/pantalan.db-wal $DATA_DIR/pantalan.db-shm"
-		say "  $(run_again --version "$VERSION")"
-		say ""
-		say "No snapshot means pantalan.db was never upgraded in place: skip the two middle lines"
-		say "($VERSION refuses a schema it doesn't know rather than damage it). Restoring a snapshot"
-		say "loses what changed after it was taken. See $REPO_URL#rolling-back"
+		say "To restore a Local recovery point, run sudo $RECOVERY_BIN list and see $REPO_URL/blob/main/docs/installation.md#rolling-back"
+		say "If no point is usable, fence the original Node and restore an Installation Backup on a clean Node."
 	} >&2
 	exit 1
 }
@@ -1035,6 +1016,11 @@ setup_files() (
 	add_env_setting PANTALAN_FIREWALL "$FIREWALL_MODE"
 	chown "root:$SERVICE_USER" "$ENV_FILE"
 	chmod 0640 "$ENV_FILE"
+	# Keep a separate verified copy so replacing or damaging BIN cannot affect recovery.
+	install -m 0700 -o root -g root "$NEW_BIN" "$RECOVERY_BIN.new"
+	sync -f "$RECOVERY_BIN.new"
+	mv -f "$RECOVERY_BIN.new" "$RECOVERY_BIN"
+	sync -f "$RECOVERY_BIN"
 	# Replaced atomically: a rename within /usr/local/bin.
 	install -m 0755 -o root -g root "$NEW_BIN" "$BIN.new"
 	mv -f "$BIN.new" "$BIN"
@@ -1137,6 +1123,7 @@ write_unit() {
 	print_unit simple serve >"$UNIT_FILE.new"
 	chmod 0644 "$UNIT_FILE.new"
 	mv -f "$UNIT_FILE.new" "$UNIT_FILE"
+	rm -f "$LOCAL_RECOVERY_DROPIN"
 }
 
 print_unit() {
@@ -2020,7 +2007,7 @@ remove_apps() {
 
 remove_files() (
 	[ ! -d "$DATA_DIR" ] || lock_installation_state
-	for rf_path in "$DROPIN_DIR" "$CONFIG_DIR" "$DATA_DIR" "$VOLUME_CAPTURE_STATE_DIR" "$LOCAL_RECOVERY_DIR"; do
+	for rf_path in "$DROPIN_DIR" "$CONFIG_DIR" "$DATA_DIR" "$VOLUME_CAPTURE_STATE_DIR" "$LOCAL_RECOVERY_DIR" "$RECOVERY_BIN" "$RECOVERY_BIN.new"; do
 		[ -e "$rf_path" ] || continue
 		rm -rf "$rf_path"
 		say "Removed $rf_path."
@@ -2191,7 +2178,7 @@ restore_check_destination() {
 	[ -z "$rc_dropins" ] || restore_occupied "pantalan.service overrides"
 	rc_receipt=$HOST_ROOT$RESTORE_DIR
 	if ! path_present "$rc_receipt"; then
-		for rc_path in "$DATA_DIR" "$CONFIG_DIR" "$CONFIG_DIR.restore" "$BIN" "$UNIT_FILE" "$LOCAL_RECOVERY_DIR" \
+		for rc_path in "$DATA_DIR" "$CONFIG_DIR" "$CONFIG_DIR.restore" "$BIN" "$RECOVERY_BIN" "$UNIT_FILE" "$LOCAL_RECOVERY_DIR" \
 			"$VOLUME_CAPTURE_SOCKET_UNIT" "$VOLUME_CAPTURE_UNIT"; do
 			! path_present "$HOST_ROOT$rc_path" || restore_occupied "$rc_path"
 		done
@@ -2229,6 +2216,7 @@ restore_check_destination() {
 		restore_same_file "$rc_receipt/pantalan.env" "$HOST_ROOT$ENV_FILE"
 	fi
 	! path_present "$HOST_ROOT$BIN" || restore_same_file "$rc_receipt/pantalan" "$HOST_ROOT$BIN"
+	! path_present "$HOST_ROOT$RECOVERY_BIN" || restore_same_file "$rc_receipt/pantalan" "$HOST_ROOT$RECOVERY_BIN"
 	! path_present "$HOST_ROOT$UNIT_FILE" || restore_same_file "$rc_receipt/pantalan.service" "$HOST_ROOT$UNIT_FILE"
 	for rc_path in "$VOLUME_CAPTURE_SOCKET_UNIT" "$VOLUME_CAPTURE_UNIT"; do
 		! path_present "$HOST_ROOT$rc_path" || restore_same_file "$rc_receipt/${rc_path##*/}" "$HOST_ROOT$rc_path"
@@ -2289,6 +2277,9 @@ restore_clean_work() {
 }
 
 refuse_ordinary_restore() {
+	if path_present "$LOCAL_RECOVERY_DIR/restore-in-progress"; then
+		die "a Local recovery is incomplete; retry the same point with sudo $RECOVERY_BIN restore"
+	fi
 	if path_present "$DATA_DIR.restore" ||
 		{ path_present "$DATA_DIR.restore-work" && ! path_present "$DATA_DIR/recovery-mode"; }; then
 		die "an Installation Backup restore is incomplete; retry it with the original inputs"
@@ -2394,6 +2385,7 @@ restore_installation() {
 		restore_publish_dir "$RESTORE_DIR/data" "$DATA_DIR"
 	fi
 	restore_publish_config
+	restore_publish_file "$RESTORE_DIR/pantalan" "$RECOVERY_BIN" 0700
 	restore_publish_file "$RESTORE_DIR/pantalan" "$BIN" 0755
 	restore_publish_file "$RESTORE_DIR/pantalan.service" "$UNIT_FILE" 0644
 	for ri_unit in "$VOLUME_CAPTURE_SOCKET_UNIT" "$VOLUME_CAPTURE_UNIT"; do

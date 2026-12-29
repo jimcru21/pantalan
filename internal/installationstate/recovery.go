@@ -12,6 +12,11 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// AutomaticUpgradeSuspension is a root-written, service-readable reason
+// outside the files Local recovery restores. Its presence suspends automatic
+// Upgrades until the Admin explicitly resumes them, independently of Recovery Mode.
+const AutomaticUpgradeSuspension = "/etc/pantalan/automatic-upgrades-suspended"
+
 const (
 	recoveryMarker  = "recovery-mode"
 	recoveryPending = "pantalan-recovery-v1\n"
