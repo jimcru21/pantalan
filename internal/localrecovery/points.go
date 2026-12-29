@@ -63,12 +63,13 @@ var (
 // Files maps absolute destination paths (without the leading slash) to
 // the metadata needed to restore them from Directory/ID/files/<path>.
 type Point struct {
-	Format     int               `json:"format"`
-	ID         string            `json:"id"`
-	Release    string            `json:"release"`
-	CapturedAt time.Time         `json:"capturedAt"`
-	Arch       string            `json:"arch"`
-	Files      map[string]Member `json:"files"`
+	Format          int               `json:"format"`
+	ID              string            `json:"id"`
+	Release         string            `json:"release"`
+	CapturedAt      time.Time         `json:"capturedAt"`
+	Arch            string            `json:"arch"`
+	Files           map[string]Member `json:"files"`
+	BootstrapTarget string            `json:"bootstrapTarget,omitempty"`
 }
 
 type Member struct {
@@ -81,7 +82,7 @@ type Member struct {
 // Capture must run under both installer locks. snapshot writes a committed
 // SQLite view to a root-only file without opening the live DB as root.
 // publishedSHA must come from the originating Release's checksum manifest.
-func Capture(ctx context.Context, release, publishedSHA string, snapshot func(*os.File) error) (Point, error) {
+func Capture(ctx context.Context, release, publishedSHA, bootstrapTarget string, snapshot func(*os.File) error) (Point, error) {
 	var empty Point
 	if !releaseTag.MatchString(release) || !validDigest(publishedSHA) {
 		return empty, errors.New("invalid originating Release or published checksum")
@@ -119,6 +120,13 @@ func Capture(ctx context.Context, release, publishedSHA string, snapshot func(*o
 	}
 	if err := captureFiles(work, &p, snapshot, publishedSHA); err != nil {
 		return empty, err
+	}
+	if err := checkRecoveryBoot(ctx, filepath.Join(work, filesDir, binPath), p.Release); err != nil {
+		if !errors.Is(err, errLegacyBoot) || !domain.NewerRelease(bootstrapTarget, release) ||
+			!strings.HasPrefix(bootstrapTarget, "v0.") {
+			return empty, err
+		}
+		p.BootstrapTarget = bootstrapTarget
 	}
 	contents, err := json.Marshal(p)
 	if err != nil {
@@ -378,8 +386,20 @@ func validate(ctx context.Context, dir, id string) (Point, error) {
 	if count != len(p.Files) {
 		return Point{}, errors.New("Local recovery point inventory is incomplete")
 	}
+	if err := checkSavedUnitLayout(base, p); err != nil {
+		return Point{}, err
+	}
 	if err := checkPayload(ctx, base, p.Release); err != nil {
 		return Point{}, err
+	}
+	err = checkRecoveryBoot(ctx, filepath.Join(base, binPath), p.Release)
+	if p.BootstrapTarget == "" {
+		if err != nil {
+			return Point{}, err
+		}
+	} else if !errors.Is(err, errLegacyBoot) || !strings.HasPrefix(p.BootstrapTarget, "v0.") ||
+		!domain.NewerRelease(p.BootstrapTarget, p.Release) {
+		return Point{}, errors.New("invalid legacy bootstrap recovery point")
 	}
 	return p, nil
 }
@@ -412,6 +432,41 @@ func allowed(name string) bool {
 		return ok && slices.Contains(units, base)
 	}
 	return false
+}
+
+func checkSavedUnitLayout(base string, p Point) error {
+	unit := unitDir + mainUnit
+	for name := range p.Files {
+		if name != unit && !strings.HasPrefix(name, unit+".d/") {
+			continue
+		}
+		body, err := os.ReadFile(filepath.Join(base, name))
+		if err != nil {
+			return err
+		}
+		for line := range strings.SplitSeq(string(body), "\n") {
+			line = strings.TrimSpace(line)
+			key, value, _ := strings.Cut(line, "=")
+			switch strings.TrimSpace(key) {
+			case "Environment", "PassEnvironment":
+				if !strings.Contains(value, "PANTALAN_DATA_DIR") {
+					continue
+				}
+			case "EnvironmentFile":
+				if name == unit && strings.TrimSpace(value) == "/"+envPath {
+					continue
+				}
+			case "RootDirectory", "RootImage", "BindPaths", "BindReadOnlyPaths", "TemporaryFileSystem":
+				if strings.TrimSpace(value) == "" {
+					continue
+				}
+			default:
+				continue
+			}
+			return fmt.Errorf("Local recovery point uses an unsupported systemd layout in %s", name)
+		}
+	}
+	return nil
 }
 
 func checkPayload(ctx context.Context, base, release string) error {

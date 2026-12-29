@@ -68,7 +68,8 @@ func TestVMLocalRecoveryCapture(t *testing.T) {
 			mount -t tmpfs -o size=512m,mode=0700 tmpfs /var/lib/pantalan-recovery
 			printf retained >/var/lib/pantalan/workload-sentinel
 			install -d /etc/systemd/system/pantalan.service.d
-			printf '[Service]\nEnvironment=PANTALAN_WORKERS=2\n' >/etc/systemd/system/pantalan.service.d/local.conf`)
+			printf '[Service]\nEnvironment=PANTALAN_WORKERS=2\n' >/etc/systemd/system/pantalan.service.d/local.conf
+			systemctl daemon-reload`)
 		sh(t, n, `command -v python3 >/dev/null || apt-get -y install python3`)
 		shEnv(t, n, `set -eu
 			# Pin a read transaction before any of the test writes, so

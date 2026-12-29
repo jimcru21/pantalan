@@ -128,6 +128,7 @@ type Edges struct {
 	CatalogReleases service.CatalogReleases
 	Cloudflare      service.Cloudflare
 	UpgradeRunner   service.UpgradeRunner
+	UpgradeWorkGate func() (func(), error)
 	// Firewall is the Firewall of the Node Pantalan is installed on.
 	Firewall      service.Firewall
 	SSHStatus     service.SSHSignIn
@@ -285,6 +286,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	r := &Running{}
 	// On real time, not e.Now and e.After: a build takes as long as it takes.
 	turns := service.NewTurns(time.Now, time.After)
+	turns.UseUpgradeWorkGate(e.UpgradeWorkGate)
 	pinned := e.PinnedContainers
 	if e.RecoveryMode {
 		pinned = nil // an approved build can use the existing registry, not replace it
@@ -297,9 +299,19 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open shared SSH bans: %w", err)
 	}
-	webhook := e.Webhook
+	var point string
 	if e.RecoveryMode {
-		webhook = nil // do not send to a restored destination before review
+		reason, err := e.UpgradeRunner.Suspension()
+		if err != nil {
+			return nil, fmt.Errorf("identify the Local recovery point: %w", err)
+		}
+		if id, ok := strings.CutPrefix(reason, "local-recovery: "); ok {
+			point = id
+		}
+	}
+	webhook := e.Webhook
+	if point != "" {
+		webhook = nil // Local rollback can revive a previously revoked destination.
 	}
 	notifications := service.NewNotificationService(service.NotificationDeps{Repo: store, Now: e.Now, Webhook: webhook, After: e.After, Log: log})
 	installationBackups := service.NewInstallationBackupService(service.InstallationBackupDeps{
@@ -409,14 +421,6 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	}
 	databases := service.NewDatabaseService(service.DatabaseDeps{Databases: store, Apps: store, Runtime: runtime, AppNodes: appNodes, Private: private, AdminTools: adminTools, BackupDir: e.BackupDir, BackupDestinations: store, BackupUpload: e.BackupUpload, BackupDownload: e.BackupDownload, RecoveryBackup: recoveryBackup, Projects: store, Notifications: notificationSender, Nodes: nodes, Turns: turns, Log: log, Now: e.Now, After: e.After})
 	if e.RecoveryMode {
-		reason, err := e.UpgradeRunner.Suspension()
-		if err != nil {
-			return nil, fmt.Errorf("identify the Local recovery point: %w", err)
-		}
-		point, local := strings.CutPrefix(reason, "local-recovery: ")
-		if !local {
-			point = ""
-		}
 		recovery = service.NewRecoveryMode(store, appNodes, serving, databases, point)
 	}
 	builders := nodes.Builders(e.Builders, e.BuildNodeBuilders, e.BuildNodeRegistry, r.BuildNodeRegistryRelay)

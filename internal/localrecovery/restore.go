@@ -3,6 +3,7 @@ package localrecovery
 import (
 	"context"
 	"crypto/rand"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io"
@@ -18,6 +19,7 @@ import (
 
 const (
 	pendingRestore = Directory + "/restore-in-progress"
+	legacyRetry    = Directory + "/bootstrap-retry"
 	recoveryBoot   = "pantalan-recovery-v1"
 	bootOverride   = "zz-pantalan-local-recovery.conf"
 	bootPath       = unitDir + "pantalan.service.d/" + bootOverride
@@ -26,10 +28,10 @@ const (
 	upgradeUnit    = "pantalan-upgrade.service"
 )
 
-// CheckRestore verifies that the saved Release understands the fail-closed
-// handoff. A point may be valid for inventory but predate Recovery Mode.
-func CheckRestore(ctx context.Context, point Point) error {
-	scratch, err := os.MkdirTemp(Directory, ".probe-")
+var errLegacyBoot = errors.New("the Release predates the Recovery Mode handoff")
+
+func checkRecoveryBoot(ctx context.Context, binary, release string) error {
+	scratch, err := os.MkdirTemp("", "pantalan-recovery-probe-")
 	if err != nil {
 		return err
 	}
@@ -41,13 +43,23 @@ func CheckRestore(ctx context.Context, point Point) error {
 	if err := os.WriteFile(filepath.Join(scratch, "pantalan.db"), []byte{1}, 0o600); err != nil {
 		return err
 	}
-	cmd := exec.CommandContext(ctx, pointFile(point, binPath), "recovery-boot", "--check")
+	cmd := exec.CommandContext(ctx, binary, "recovery-boot", "--check")
 	cmd.Env = []string{"PANTALAN_DATA_DIR=" + scratch}
-	out, err := cmd.Output()
-	if err != nil || string(out) != recoveryBoot+"\n" {
-		return fmt.Errorf("Release %s does not support the Recovery Mode handoff", point.Release)
+	out, err := cmd.CombinedOutput()
+	if err == nil && string(out) == recoveryBoot+"\n" {
+		return nil
 	}
-	return nil
+	// The published legacy CLI prints the same usage for unknown commands
+	// as it does with no arguments. A broken modern probe is not legacy.
+	if err != nil && ctx.Err() == nil && strings.HasPrefix(string(out), "Usage:") {
+		help := exec.CommandContext(ctx, binary)
+		help.Env = cmd.Env
+		usage, _ := help.CombinedOutput()
+		if string(out) == string(usage) {
+			return fmt.Errorf("Release %s: %w", release, errLegacyBoot)
+		}
+	}
+	return fmt.Errorf("Release %s failed the Recovery Mode handoff check", release)
 }
 
 // Restore revalidates the confirmed point while holding the same lock as the
@@ -62,7 +74,8 @@ func Restore(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	if err := CheckRestore(ctx, point); err != nil {
+	legacy := point.BootstrapTarget != ""
+	if err := checkRestoreLayout(ctx); err != nil {
 		return err
 	}
 	if _, err := os.Lstat(DataDir + ".restore"); !errors.Is(err, fs.ErrNotExist) {
@@ -95,6 +108,7 @@ func Restore(ctx context.Context, id string) error {
 	// starts if the process dies before the durable receipt can be written.
 	override := "[Unit]\nConditionPathExists=!" + pendingRestore + "\n"
 	boot := override + "[Service]\nType=notify\nNotifyAccess=main\nUnsetEnvironment=PANTALAN_DATA_DIR\nExecStart=\nExecStart=/" + binPath + " recovery-boot\n"
+	legacyBoot := override + "[Unit]\nConditionPathExists=!" + legacyRetry + "\n[Service]\nExecStart=\nExecStart=/bin/false\n"
 	if err := private("/"+bootPath, 0o644); errors.Is(err, fs.ErrNotExist) {
 		if err := writeRestoreFile("/"+bootPath, override, 0o644); err != nil {
 			return err
@@ -103,7 +117,7 @@ func Restore(ctx context.Context, id string) error {
 		return err
 	} else {
 		body, err := os.ReadFile("/" + bootPath)
-		if err != nil || string(body) != override && string(body) != boot {
+		if err != nil || string(body) != override && string(body) != boot && string(body) != legacyBoot {
 			return errors.New("unexpected content in the reserved Local recovery systemd drop-in")
 		}
 	}
@@ -122,10 +136,21 @@ func Restore(ctx context.Context, id string) error {
 	if err := publishPoint(ctx, point, owner); err != nil {
 		return err
 	}
+	if legacy {
+		boot = legacyBoot
+		if err := writeRestoreFile(legacyRetry, point.ID+"\n", 0o600); err != nil {
+			return err
+		}
+	} else if err := removeRestoreFile(legacyRetry); err != nil {
+		return err
+	}
 	if err := writeRestoreFile("/"+bootPath, boot, 0o644); err != nil {
 		return err
 	}
 	if _, err := systemctl(ctx, "daemon-reload"); err != nil {
+		return err
+	}
+	if err := checkRestoreLayout(ctx); err != nil {
 		return err
 	}
 	// Do not release the fence if something outside the saved unit (for
@@ -133,6 +158,13 @@ func Restore(ctx context.Context, id string) error {
 	out, err := systemctl(ctx, "show", "-p", "FragmentPath", "-p", "Type", "-p", "ExecStart", mainUnit)
 	if err != nil {
 		return err
+	}
+	if legacy {
+		if !strings.Contains(out, "FragmentPath=/"+unitDir+mainUnit+"\n") ||
+			!strings.Contains(out, "ExecStart={ path=/bin/false ; argv[]=/bin/false ;") {
+			return errors.New("systemd did not fence the legacy Release; check pantalan.service overrides and retry")
+		}
+		return removeRestoreFile(pendingRestore)
 	}
 	if !strings.Contains(out, "FragmentPath=/"+unitDir+mainUnit+"\n") || !strings.Contains(out, "Type=notify\n") ||
 		!strings.Contains(out, "ExecStart={ path=/"+binPath+" ; argv[]=/"+binPath+" recovery-boot ;") {
@@ -156,6 +188,78 @@ func Restore(ctx context.Context, id string) error {
 	}
 	_, err = systemctl(ctx, "is-active", mainUnit)
 	return err
+}
+
+// CheckBootstrapRetry only authorizes the target of an already restored
+// legacy point. The caller must hold the installer lock.
+func CheckBootstrapRetry(ctx context.Context, target string) error {
+	if err := private(legacyRetry, 0o600); err != nil {
+		return err
+	}
+	id, err := os.ReadFile(legacyRetry)
+	if err != nil {
+		return err
+	}
+	point, err := Validate(ctx, strings.TrimSuffix(string(id), "\n"))
+	if err != nil {
+		return err
+	}
+	if point.BootstrapTarget == "" || point.BootstrapTarget != target {
+		return fmt.Errorf("the fenced installation can only retry bootstrap Release %s", point.BootstrapTarget)
+	}
+	if sum, err := digest("/" + binPath); err != nil || sum != point.Files[binPath].SHA256 {
+		return errors.New("the fenced installation no longer matches the restored Release")
+	}
+	release, err := installationstate.Lock(ctx, DataDir)
+	if err != nil {
+		return err
+	}
+	defer release()
+	_, err = installationstate.RequireRecovery(DataDir)
+	return err
+}
+
+func checkRestoreLayout(ctx context.Context) error {
+	if body, err := os.ReadFile("/" + envPath); err == nil {
+		if strings.Contains(string(body), "PANTALAN_DATA_DIR") {
+			return errors.New("Local recovery cannot preserve a custom data directory in the installed environment file")
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	environment, err := systemctl(ctx, "show-environment")
+	if err != nil {
+		return err
+	}
+	for line := range strings.SplitSeq(environment, "\n") {
+		if strings.HasPrefix(line, "PANTALAN_DATA_DIR=") {
+			return errors.New("Local recovery cannot preserve a custom systemd data directory")
+		}
+	}
+	unit, err := systemctl(ctx, "show", "-p", "EnvironmentFiles", "-p", "Environment", "-p", "PassEnvironment",
+		"-p", "RootDirectory", "-p", "RootImage", "-p", "BindPaths", "-p", "BindReadOnlyPaths", "-p", "TemporaryFileSystem", mainUnit)
+	if err != nil {
+		return err
+	}
+	for line := range strings.SplitSeq(unit, "\n") {
+		key, value, _ := strings.Cut(line, "=")
+		switch key {
+		case "EnvironmentFiles":
+			if value == "" || value == "/"+envPath+" (ignore_errors=no)" {
+				continue
+			}
+		case "Environment", "PassEnvironment":
+			if !strings.Contains(value, "PANTALAN_DATA_DIR") {
+				continue
+			}
+		default:
+			if value == "" {
+				continue
+			}
+		}
+		return errors.New("Local recovery cannot preserve an overridden systemd data directory, environment file or mount layout")
+	}
+	return nil
 }
 
 func publishPoint(ctx context.Context, point Point, owner *syscall.Stat_t) error {
@@ -204,6 +308,15 @@ func publishPoint(ctx context.Context, point Point, owner *syscall.Stat_t) error
 		if err := copyRestoreFile(pointFile(point, name), "/"+name, meta); err != nil {
 			return fmt.Errorf("restore %s: %w", name, err)
 		}
+	}
+	if point.BootstrapTarget != "" {
+		// Invalidate sessions even though an old controller will not boot.
+		db, err := sql.Open("sqlite", "file:/"+dbPath+"?mode=rw")
+		if err != nil {
+			return err
+		}
+		_, err = db.ExecContext(ctx, "DELETE FROM sessions")
+		return errors.Join(err, db.Close())
 	}
 	return nil
 }

@@ -93,7 +93,21 @@ func (h *handler) checkReleases(w http.ResponseWriter, r *http.Request) {
 
 // requestUpgrade asks for an Upgrade to the next supported Release.
 func (h *handler) requestUpgrade(w http.ResponseWriter, r *http.Request) {
-	if err := h.deps.Upgrades.RequestUpgrade(r.Context()); err != nil {
+	var req struct {
+		Release string `json:"release"`
+	}
+	// Older API clients request the current offer with an empty body.
+	if r.ContentLength != 0 {
+		if err := decodeJSON(w, r, &req); err != nil {
+			h.writeError(w, err)
+			return
+		}
+		if !domain.IsRelease(req.Release) {
+			h.writeError(w, domain.InvalidField("release", "Supply the confirmed Release tag."))
+			return
+		}
+	}
+	if err := h.deps.Upgrades.RequestUpgrade(r.Context(), req.Release); err != nil {
 		h.writeError(w, err)
 		return
 	}

@@ -111,6 +111,25 @@ func TestQueuedUpgradeRechecksItsPrerequisites(t *testing.T) {
 	}
 }
 
+func TestUpgradeRejectsAReleaseNoLongerOfferedAtConfirmation(t *testing.T) {
+	s := newSeam(t)
+	s.installUpgradeReceipt()
+	s.github.publish("v1.3.0")
+	s.do(http.MethodPost, "/api/v1/upgrade/check", "", withToken(adminToken))
+	s.github.publish("v1.4.0", "v1.2.0")
+	s.do(http.MethodPost, "/api/v1/upgrade/check", "", withToken(adminToken))
+
+	got := s.do(http.MethodPost, "/api/v1/upgrade", `{"release":"v1.3.0"}`, withToken(adminToken))
+	if got.status != http.StatusConflict || !strings.Contains(got.body, "confirm it again") ||
+		s.requestedUpgrade() != "" {
+		t.Fatalf("stale confirmation: %d %s, root request %q", got.status, got.body, s.requestedUpgrade())
+	}
+	got = s.do(http.MethodPost, "/api/v1/upgrade", `{"release":"v1.4.0"}`, withToken(adminToken))
+	if got.status != http.StatusAccepted || s.requestedUpgrade() != "v1.4.0" {
+		t.Fatalf("current confirmation: %d %s, root request %q", got.status, got.body, s.requestedUpgrade())
+	}
+}
+
 func (s *seam) revokeUpgradeVerifier() {
 	s.t.Helper()
 	empty := ""

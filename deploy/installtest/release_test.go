@@ -30,6 +30,7 @@ import (
 const (
 	goodOrigin    = "good"    // the release as built
 	corruptOrigin = "corrupt" // the Node's binary altered after SHA256SUMS was written
+	stalledOrigin = "stalled"
 )
 
 // publishedReleases is where the real releases are downloaded from, the
@@ -120,6 +121,13 @@ func startReleaseServer(root, listenIP, fixtureOrigin string, tags []string, pre
 	}
 	mux := http.NewServeMux()
 	mux.Handle("/", http.FileServer(http.Dir(root)))
+	if os.Getenv("INSTALLTEST_QUALIFICATION_BASELINE") != "" {
+		mux.HandleFunc("GET /"+stalledOrigin+"/"+tags[0]+"/pantalan_"+tags[0]+"_linux_"+nodeArch, func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusOK)
+			_ = http.NewResponseController(w).Flush()
+			<-r.Context().Done()
+		})
+	}
 	for _, published := range publishedTags {
 		if _, ok := releaseVersion(published); ok && !slices.Contains(tags, published) && published != os.Getenv("INSTALLTEST_QUALIFICATION_BASELINE") {
 			asset := "/" + published + "/SHA256SUMS"

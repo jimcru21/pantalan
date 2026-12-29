@@ -268,7 +268,10 @@ func runOfflineRecoveryDrill(t *testing.T, d Distro, variant Variant, from, to s
 	}
 	decision := func(action, id, token string, want int) {
 		t.Helper()
-		api.request(t, "POST", "/api/v1/recovery/actions", service.RecoveryDecision{Action: action, ID: id, Token: token}, fresh, want)
+		api.request(t, "POST", "/api/v1/recovery/actions", service.RecoveryDecision{
+			Action: action, ID: id, Token: token,
+			CredentialsReviewed: action == service.RecoveryAdoptDatabase,
+		}, fresh, want)
 	}
 	node := func(id string) service.RecoveryNodeInspection {
 		t.Helper()
@@ -312,6 +315,25 @@ func runOfflineRecoveryDrill(t *testing.T, d Distro, variant Variant, from, to s
 	}
 	decision(service.RecoveryAdoptDatabase, ledger.ID, strings.Fields(ledgerBefore)[0], http.StatusConflict)
 	decision(service.RecoveryReconcileNodeAgent, unavailableID, from, http.StatusNoContent)
+	olderPassword := ledgerPassword
+	newPassword := "Drill" + randomHex(12)
+	if ledgerRedis("CONFIG SET requirepass "+newPassword) != "OK" {
+		t.Fatal("could not rotate the observed Redis password independently")
+	}
+	ledgerPassword = newPassword
+	for _, database := range api.checklist(t).Inventory.Databases {
+		if database.DatabaseID == ledger.ID {
+			if database.CredentialStatus != "rejected" {
+				t.Fatalf("rotated Redis credential evidence = %q", database.CredentialStatus)
+			}
+			break
+		}
+	}
+	decision(service.RecoveryAdoptDatabase, ledger.ID, strings.Fields(ledgerBefore)[0], http.StatusConflict)
+	if ledgerRedis("CONFIG SET requirepass "+olderPassword) != "OK" {
+		t.Fatal("could not reconcile the live Redis password")
+	}
+	ledgerPassword = olderPassword
 	decision(service.RecoveryAdoptDatabase, ledger.ID, strings.Fields(ledgerBefore)[0], http.StatusNoContent)
 	decision(service.RecoveryComplete, "", "", http.StatusNoContent)
 	if !api.checklist(t).State.Complete {

@@ -37,11 +37,12 @@ export function useUpgrade() {
 
 const upgradePollMs = 2_000;
 
-/** Upgrades to the newest Release found; Pantalan answers that the Upgrade is under way. */
+/** Request the confirmed Release, not an offer that may have changed since then. */
 export function useRequestUpgrade() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: () => request<Upgrade>(upgradePath, { method: "POST" }),
+    mutationFn: (release: string) =>
+      request<Upgrade>(upgradePath, { method: "POST", json: { release } }),
     onSuccess: (upgrade) => client.setQueryData(key, upgrade),
     onError: () => refreshUpgrade(client),
   });

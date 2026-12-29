@@ -519,8 +519,9 @@ publication does not depend on running the v1.0.0 qualification against it.
   (`self-hosted`, `Linux`, `ARM64`). GitHub-hosted arm64 without KVM is not
   equivalent. Provision QEMU aarch64, ARM UEFI/EDK2 firmware, `virsh`,
   `virt-install`, `qemu-img`, `cloud-localds`, `jq`, usable `/dev/kvm`,
-  libvirt's active default NAT network, and a directory under
-  `/var/lib/libvirt/images` writable by the runner and reachable by
+  libvirt's active default NAT network, Node.js, and Playwright Chromium
+  with its system libraries for the Dashboard confirmation. Provision a
+  directory under `/var/lib/libvirt/images` writable by the runner and reachable by
   libvirt/QEMU. The VMs need outbound cloud-image, OS, Docker and asset
   access. Use an ephemeral trusted release runner, not one that also runs
   untrusted PRs. Native arm64 KVM hosts outside CI can reproduce the
@@ -542,7 +543,14 @@ publication does not depend on running the v1.0.0 qualification against it.
     >\"$DISTRO-$(go env GOHOSTARCH).json\"
   ```
 
-- The fault matrix uses an unavailable download endpoint, corrupt download,
+- The drill checks an unsupported jump unchanged and drives the Dashboard,
+  API, direct SSH, and automatic Upgrade paths with the exact installers.
+  The scheduler uses a shorter tick against the drill's Release endpoint;
+  it verifies a suspended daily check and a successful Upgrade after
+  explicit resumption. The bootstrap's installer tier tests every
+  declared published starting Release.
+- The fault matrix uses an unavailable download endpoint, a killed installer
+  during a stalled transfer followed by a VM reboot, corrupt download,
   real ENOSPC, a killed installer after atomic binary replacement but
   before Dashboard startup, a real SQLite migration failure, and a
   Dashboard bind failure after successful migration. The migration fault

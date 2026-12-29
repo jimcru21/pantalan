@@ -238,7 +238,7 @@ func (s *UpgradeService) running() bool {
 // builds or starts and no Backup or restore runs: until then it waits,
 // and Deployments queue behind it. It returns domain.ErrConflict when it
 // can't start or wait.
-func (s *UpgradeService) RequestUpgrade(ctx context.Context) error {
+func (s *UpgradeService) RequestUpgrade(ctx context.Context, confirmed string) error {
 	switch s.cantUpgrade() {
 	case domain.CantUpgradeDevel:
 		return fmt.Errorf("%w: a development build can't be Upgraded", domain.ErrConflict)
@@ -246,6 +246,9 @@ func (s *UpgradeService) RequestUpgrade(ctx context.Context) error {
 		return fmt.Errorf("%w: this install can't Upgrade from the Dashboard until the installer runs once by hand", domain.ErrConflict)
 	}
 	check := s.checkedRelease()
+	if confirmed != "" && (len(check.Path) == 0 || check.Latest != confirmed) {
+		return &UpgradeBlocker{Reason: UpgradePathBlocker, Message: "The next supported Upgrade step changed. Review the current Release and confirm it again."}
+	}
 	if blocker := s.prerequisite(ctx, check); blocker != nil {
 		return blocker
 	}
@@ -321,6 +324,8 @@ func (s *UpgradeService) queueUpgrade(ctx context.Context, release string, autom
 // CheckReleases finds the supported path now. A failed check keeps the
 // previous answer and notifies no one.
 func (s *UpgradeService) CheckReleases(ctx context.Context) ReleaseCheck {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
 	releases, err := s.releases.PublishedReleases(ctx, s.version)
 	var check ReleaseCheck
 	if err == nil {
@@ -357,11 +362,13 @@ func findUpgradePath(running string, releases []Release) ReleaseCheck {
 	}
 	reachable := map[string]hop{running: {}}
 	var latest, target string
+	var policyUnavailable bool
 	for _, r := range releases {
 		latest = r.Tag
 		if !domain.NewerRelease(r.Tag, running) {
 			continue
 		}
+		policyUnavailable = policyUnavailable || r.PolicyUnavailable
 		best := hop{}
 		for _, from := range r.From {
 			prev, ok := reachable[from]
@@ -387,6 +394,9 @@ func findUpgradePath(running string, releases []Release) ReleaseCheck {
 		check.Latest = check.Path[0]
 	} else if domain.NewerRelease(latest, running) {
 		check.NoPath = fmt.Sprintf("No supported Upgrade path from %s to a newer Release. Read the Release notes for %s before attempting an Upgrade.", running, latest)
+		if policyUnavailable {
+			check.NoPath += " Some Release policies could not be verified; check Releases again later."
+		}
 	}
 	return check
 }

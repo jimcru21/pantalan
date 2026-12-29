@@ -46,7 +46,7 @@ func TestQualificationGateRejectsIncompleteEvidence(t *testing.T) {
 	sourceDir, sourceDigest := assets(source)
 	targetDir, targetDigest := assets(target)
 	scenarios := map[string]string{}
-	for _, s := range strings.Fields("reboot populated-upgrade download-failure checksum-failure low-space interrupted-replacement failed-migration dashboard-failure mixed-agents missing-corrupt-points interrupted-recovery delayed-rollback offline-ssh retry-suspension fenced-clean-node ipv6-firewall") {
+	for _, s := range strings.Fields("reboot populated-upgrade dashboard-upgrade api-upgrade automatic-upgrade unsupported-jump download-failure interrupted-download checksum-failure low-space interrupted-replacement failed-migration dashboard-failure live-capture-retention mixed-agents missing-corrupt-points interrupted-recovery delayed-rollback offline-ssh retry-suspension fenced-clean-node ipv6-firewall") {
 		scenarios[s] = "pass"
 	}
 	rows := map[string]any{"source": source, "target": target, "source_assets": sourceDigest, "target_assets": targetDigest, "substrate": "kvm", "scenarios": scenarios}

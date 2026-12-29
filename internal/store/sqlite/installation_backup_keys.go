@@ -6,6 +6,7 @@ import (
 	"errors"
 
 	"github.com/pantalan/pantalan/internal/domain"
+	"github.com/pantalan/pantalan/internal/installationstate"
 )
 
 func (s *Store) InstallationBackupKeyRecord(ctx context.Context) (domain.InstallationBackupKeyRecord, error) {
@@ -18,6 +19,11 @@ func (s *Store) InstallationBackupKeyRecord(ctx context.Context) (domain.Install
 }
 
 func (s *Store) ReplaceInstallationBackupRecipient(ctx context.Context, previous string, keys domain.InstallationBackupKeyRecord) error {
+	release, err := installationstate.Lock(ctx, s.dir)
+	if err != nil {
+		return err
+	}
+	defer release()
 	if previous == "" {
 		return changedInstallationBackupKeys(s.db.ExecContext(ctx, `INSERT INTO installation_backup_keys (id, installation_id, signing_seed, recipient, revision, confirmed) VALUES (1, ?, ?, ?, ?, 0) ON CONFLICT(id) DO NOTHING`, keys.InstallationID, keys.SigningSeed, keys.Recipient, keys.Revision))
 	}
@@ -25,6 +31,11 @@ func (s *Store) ReplaceInstallationBackupRecipient(ctx context.Context, previous
 }
 
 func (s *Store) ConfirmInstallationBackupRecipient(ctx context.Context, revision string) error {
+	release, err := installationstate.Lock(ctx, s.dir)
+	if err != nil {
+		return err
+	}
+	defer release()
 	return changedInstallationBackupKeys(s.db.ExecContext(ctx, `UPDATE installation_backup_keys SET confirmed = 1 WHERE id = 1 AND revision = ?`, revision))
 }
 

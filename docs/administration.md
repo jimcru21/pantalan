@@ -586,17 +586,12 @@ An unmet prerequisite makes an `upgrade_deferred` Notification once
 while the condition persists. Automatic Upgrades stay enabled, check
 again each day and proceed once eligible.
 
-A failed automatic Upgrade makes an `upgrade_failed` Notification,
-sent to the Notification Webhook too, saying from and to which Release,
-the installer step it failed at and why. Pantalan reads how the Upgrade
-ended as soon as the root runner is done with it, after the restart or,
-when the failure left it running, while still up; the next daily check
-then tries the Upgrade again. A failed
-Upgrade you started yourself makes no Notification: you are watching it.
-An Upgrade that leaves Pantalan down makes no Notification either, since
-nothing is left running to send one: as with a manual upgrade, see
-[Rolling back](installation.md#rolling-back) and the installer's log,
-`/var/log/pantalan-install.log`.
+A failed Upgrade suspends automatic Upgrades, even if you started it
+yourself over SSH or in the Dashboard. When Pantalan can run, it
+notifies you of the suspension and its reason. The next daily check
+does not retry until you [explicitly resume automatic Upgrades](installation.md#rolling-back).
+If the Dashboard is down, see [Rolling back](installation.md#rolling-back)
+and the installer log, `/var/log/pantalan-install.log`.
 
 ## SSH sign-in settings
 

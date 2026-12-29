@@ -11,6 +11,24 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// TryUpgradeWork shares the installed configuration directory's flock with
+// other work. The root installer takes it exclusively before final eligibility
+// and keeps it through the service restart.
+func TryUpgradeWork() (func(), error) {
+	dir, err := os.OpenFile("/etc/pantalan", os.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW, 0)
+	if err != nil {
+		return nil, err
+	}
+	if err := unix.Flock(int(dir.Fd()), unix.LOCK_SH|unix.LOCK_NB); err != nil {
+		dir.Close()
+		if errors.Is(err, unix.EWOULDBLOCK) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return func() { dir.Close() }, nil
+}
+
 // Lock acquires the exclusive advisory flock on the existing data directory
 // itself. All participants must keep the directory inode in place while
 // publishing changes. Call release once the local operation is complete.

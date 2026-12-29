@@ -66,6 +66,14 @@ jobs:
         with:
           name: release-assets
           path: ${{ runner.temp }}/release
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: web/app/.nvmrc
+      - name: Provision Chromium for the Dashboard drill
+        working-directory: web/app
+        run: |
+          npm ci --ignore-scripts
+          npx playwright install --with-deps chromium
       - name: Run and record the exact-asset drill
         run: |
           export INSTALLTEST_QUALIFICATION_BASELINE_DIR="$RUNNER_TEMP/baseline"

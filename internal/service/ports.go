@@ -920,9 +920,10 @@ type Releases interface {
 
 // Release is a published Pantalan Release and its supported starting Releases.
 type Release struct {
-	Tag       string
-	From      []string
-	Bootstrap bool // this target is the designated bootstrap Release
+	Tag               string
+	From              []string
+	Bootstrap         bool // this target is the designated bootstrap Release
+	PolicyUnavailable bool // a missing or invalid policy supplies no edges
 }
 
 // UpgradeRunner is the handoff to the root runner (ADR 0013).

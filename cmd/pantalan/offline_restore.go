@@ -22,30 +22,32 @@ func offlineRestore(ctx context.Context, args []string, stdio Stdio) int {
 		return fail(fmt.Errorf("Local recovery requires root"))
 	}
 	show := func(p localrecovery.Point) {
-		fmt.Fprintf(stdio.Out, "%s  %s  %s\n", p.ID, p.Release, p.CapturedAt.Format(time.RFC3339Nano))
+		note := ""
+		if p.BootstrapTarget != "" {
+			note = " (fenced legacy recovery; retry " + p.BootstrapTarget + " to reconcile)"
+		}
+		fmt.Fprintf(stdio.Out, "%s  %s  %s%s\n", p.ID, p.Release, p.CapturedAt.Format(time.RFC3339Nano), note)
 	}
 	switch {
+	case len(args) == 2 && args[0] == "check-bootstrap-retry":
+		if err := localrecovery.CheckBootstrapRetry(ctx, args[1]); err != nil {
+			return fail(err)
+		}
+		return 0
 	case len(args) == 1 && args[0] == "list":
 		points, err := localrecovery.List(ctx)
 		if err != nil {
 			return fail(fmt.Errorf("cannot list Local recovery points: %w\n%s", err, cleanNodeRecovery))
 		}
-		usable := false
 		for _, point := range points {
-			if localrecovery.CheckRestore(ctx, point) == nil {
-				show(point)
-				usable = true
-			}
+			show(point)
 		}
-		if !usable {
+		if len(points) == 0 {
 			fmt.Fprintln(stdio.Out, "No usable Local recovery points. "+cleanNodeRecovery)
 		}
 		return 0
 	case len(args) == 2 && args[0] == "restore":
 		point, err := localrecovery.Validate(ctx, args[1])
-		if err == nil {
-			err = localrecovery.CheckRestore(ctx, point)
-		}
 		if err != nil {
 			return fail(fmt.Errorf("Local recovery point is unusable: %w\n%s", err, cleanNodeRecovery))
 		}
@@ -63,7 +65,11 @@ func offlineRestore(ctx context.Context, args []string, stdio Stdio) int {
 		if err := localrecovery.Restore(ctx, point.ID); err != nil {
 			return fail(fmt.Errorf("could not restore %s: %w\nCorrect the error and retry the same point. %s", point.ID, err, cleanNodeRecovery))
 		}
-		fmt.Fprintln(stdio.Out, "Pantalan is in Recovery Mode. Sign in with the restored Admin credentials, review surviving workloads, and rotate any revived credentials. Automatic Upgrades are suspended.")
+		if point.BootstrapTarget != "" {
+			fmt.Fprintf(stdio.Out, "Restored %s and fenced its service. It cannot run the Recovery checklist. Correct the Upgrade failure and run the verified %s installer to open Recovery Mode. Do not start the older service. Automatic Upgrades are suspended.\n", point.Release, point.BootstrapTarget)
+		} else {
+			fmt.Fprintln(stdio.Out, "Pantalan is in Recovery Mode. Sign in with the restored Admin credentials, review surviving workloads, and rotate any revived credentials. Automatic Upgrades are suspended.")
+		}
 		return 0
 	default:
 		fmt.Fprintln(stdio.Err, "Usage: sudo pantalan-recover list | restore <point-id>")

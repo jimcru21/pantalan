@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -44,6 +45,7 @@ type Turns struct {
 	// upgradeRuns and upgradeAfter are FollowUpgrades's.
 	upgradeRuns  func() bool
 	upgradeAfter func(time.Duration) <-chan time.Time
+	upgradeWork  func() (func(), error)
 }
 
 // wholeGate is the weight of a Node's gate: work that runs alone takes all
@@ -60,6 +62,7 @@ func NewTurns(now func() time.Time, after func(time.Duration) <-chan time.Time) 
 		images:         map[string]map[string]int{},
 		upgradeStarted: make(chan struct{}),
 		upgradeRuns:    func() bool { return false },
+		upgradeAfter:   time.After,
 	}
 }
 
@@ -97,6 +100,11 @@ func (t *Turns) FollowUpgrades(running func() bool, after func(time.Duration) <-
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.upgradeRuns, t.upgradeAfter = running, after
+}
+
+// UseUpgradeWorkGate shares this service's work with direct SSH Upgrades.
+func (t *Turns) UseUpgradeWorkGate(gate func() (func(), error)) {
+	t.upgradeWork = gate
 }
 
 // Upgrade has start ask for an Upgrade once no work it waits for is under
@@ -148,8 +156,11 @@ func (t *Turns) BuildAndStart(ctx context.Context, logs io.Writer) (done func(),
 	for said := false; ; said = true {
 		t.mu.Lock()
 		if t.upgradeState() == domain.UpgradeIdle {
-			defer t.mu.Unlock()
-			return t.begin(workBuild), nil
+			done, err := t.begin(workBuild)
+			if !errors.Is(err, errUpgrading) {
+				t.mu.Unlock()
+				return done, err
+			}
 		}
 		started, after := t.upgradeStarted, t.upgradeAfter
 		t.mu.Unlock()
@@ -168,11 +179,25 @@ func (t *Turns) BuildAndStart(ctx context.Context, logs io.Writer) (done func(),
 // begin counts work k as under way until done, which starts a waiting
 // Upgrade if k was the last work it waited for. t.mu must be held, and not
 // by done's caller.
-func (t *Turns) begin(k work) (done func()) {
+func (t *Turns) begin(k work) (func(), error) {
+	var unlock func()
+	if t.upgradeWork != nil {
+		var err error
+		unlock, err = t.upgradeWork()
+		if err != nil {
+			return nil, fmt.Errorf("check the Upgrade work lock: %w", err)
+		}
+		if unlock == nil {
+			return nil, errUpgrading
+		}
+	}
 	*t.work.count(k)++
 	return func() {
 		t.mu.Lock()
 		defer t.mu.Unlock()
+		if unlock != nil {
+			unlock()
+		}
 		*t.work.count(k)--
 		if t.startUpgrade == nil || t.work != (UpgradeWork{}) {
 			return
@@ -182,7 +207,7 @@ func (t *Turns) begin(k work) (done func()) {
 		start()
 		close(t.upgradeStarted)
 		t.upgradeStarted = make(chan struct{})
-	}
+	}, nil
 }
 
 // Alone runs f alone on Node id: once the work there has ended, holding or
@@ -262,7 +287,7 @@ func (t *Turns) startCountedWork(k work) (func(), error) {
 	if t.upgradeState() == domain.UpgradeRunning {
 		return nil, errUpgrading
 	}
-	return t.begin(k), nil
+	return t.begin(k)
 }
 
 // share takes a share of the gate of Node id, what, until done. While other

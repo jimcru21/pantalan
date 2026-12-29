@@ -68,16 +68,19 @@ type RecoveryAppInspection struct {
 	RestoredStopped     bool                        `json:"restored_stopped,omitempty"`
 	SavedStopped        bool                        `json:"saved_stopped,omitempty"`
 	Idle                bool                        `json:"idle,omitempty"`
+	BlockedNodeID       string                      `json:"blocked_node_id,omitempty"`
 }
 
 type RecoveryDatabaseInspection struct {
-	DatabaseID    string                      `json:"database_id"`
-	NodeID        string                      `json:"node_id"`
-	Status        RecoveryInventoryStatus     `json:"status"`
-	Observed      []RecoveryObservedContainer `json:"observed"`
-	VolumeName    string                      `json:"volume_name,omitempty"`
-	VolumePresent bool                        `json:"volume_present"`
-	SavedStopped  bool                        `json:"saved_stopped,omitempty"`
+	DatabaseID       string                      `json:"database_id"`
+	NodeID           string                      `json:"node_id"`
+	Status           RecoveryInventoryStatus     `json:"status"`
+	Observed         []RecoveryObservedContainer `json:"observed"`
+	VolumeName       string                      `json:"volume_name,omitempty"`
+	VolumePresent    bool                        `json:"volume_present"`
+	SavedStopped     bool                        `json:"saved_stopped,omitempty"`
+	BlockedNodeID    string                      `json:"blocked_node_id,omitempty"`
+	CredentialStatus string                      `json:"credential_status,omitempty"`
 }
 
 // InspectRecovery compares saved placement and identities to read-only

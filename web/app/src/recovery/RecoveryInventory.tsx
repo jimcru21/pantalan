@@ -132,7 +132,7 @@ export function RecoveryNodes({
         const canReconcile =
           state.activated &&
           (mismatched || acknowledged) &&
-          (id === FirstNodeID ? connected : !!node.agent_release);
+          (id === FirstNodeID || !restoredRelease ? connected : !!node.agent_release);
         const canPublish =
           id !== FirstNodeID &&
           node.role === NodeRoleApp &&
@@ -280,18 +280,18 @@ export function AppRecovery({
   app,
   state,
   disabled,
+  local,
 }: {
   app: RecoveryAppInspection;
   state: RecoveryState;
   disabled: boolean;
+  local: boolean;
 }) {
   const id = app.app_id;
   const resolution = appResolution(state, id);
-  const verified = appVerified(app, state);
+  const nodeHeld = !!app.blocked_node_id;
+  const verified = !nodeHeld && appVerified(app, state);
   const acknowledged = appAcknowledged(app, state);
-  const nodeHeld =
-    nodeResolution(state, app.node_id) === RecoveryAcknowledged ||
-    (!!app.saved_node_id && nodeResolution(state, app.saved_node_id) === RecoveryAcknowledged);
   const absent =
     !nodeHeld &&
     !app.idle &&
@@ -337,6 +337,7 @@ export function AppRecovery({
           .
         </p>
       )}
+      {app.blocked_node_id && <BlockedWorkloadNode id={app.blocked_node_id} />}
       <Evidence heading="Observed containers" observed={app.observed} />
       {!!missing.length && (
         <p className="m-0">
@@ -367,7 +368,7 @@ export function AppRecovery({
           Verify the restored files independently before authorizing a Deployment.
         </p>
       )}
-      {app.status === RecoveryMissing && !absent && (
+      {app.status === RecoveryMissing && !absent && !nodeHeld && (
         <p className="m-0">
           Saved and assigned Nodes differ. Review both Nodes before authorizing a Deployment.
         </p>
@@ -406,6 +407,17 @@ export function AppRecovery({
                     : app.saved_stopped
                       ? "Adopt stopped App"
                       : "Adopt observed App",
+                  ...(local && !app.idle
+                    ? {
+                        credentials_reviewed: true,
+                        confirmation: {
+                          title: "Adopt this App?",
+                          detail:
+                            "Compare its live credentials with the restored settings and review any differences. Pantalan cannot verify these credentials.",
+                          label: "Credentials reviewed; adopt App",
+                        },
+                      }
+                    : {}),
                 },
               ]
             : []),
@@ -461,7 +473,7 @@ export function DatabaseRecovery({
 }) {
   const id = db.database_id;
   const container = db.observed.length === 1 ? db.observed[0]?.container : undefined;
-  const nodeHeld = nodeResolution(state, db.node_id) === RecoveryAcknowledged;
+  const nodeHeld = !!db.blocked_node_id;
   const canAdopt =
     !nodeHeld &&
     db.status === RecoveryUnverified &&
@@ -494,6 +506,16 @@ export function DatabaseRecovery({
       <p className="m-0">
         <NodeName id={db.node_id} /> · {inventoryMessage[db.status]}
       </p>
+      {db.blocked_node_id && <BlockedWorkloadNode id={db.blocked_node_id} />}
+      {db.credential_status && (
+        <p className="m-0">
+          {db.credential_status === "accepted"
+            ? "Redis accepted the restored password."
+            : db.credential_status === "rejected"
+              ? "Redis rejected the restored password. Reconcile the live and restored credentials before adoption."
+              : "Pantalan could not verify the live credentials. Review them independently."}
+        </p>
+      )}
       <Evidence heading="Observed containers" observed={db.observed} />
       {db.volume_name && (
         <p className="m-0">
@@ -530,6 +552,17 @@ export function DatabaseRecovery({
                   id,
                   token: container.id,
                   label: db.saved_stopped ? "Adopt stopped Database" : "Adopt observed Database",
+                  ...(db.credential_status
+                    ? {
+                        credentials_reviewed: true,
+                        confirmation: {
+                          title: "Adopt this Database?",
+                          detail:
+                            "Compare its live credentials with the restored settings and review any differences before allowing Pantalan to use it.",
+                          label: "Credentials reviewed; adopt Database",
+                        },
+                      }
+                    : {}),
                 },
               ]
             : []),
@@ -565,6 +598,15 @@ export function DatabaseRecovery({
         ]}
       />
     </Row>
+  );
+}
+
+function BlockedWorkloadNode({ id }: { id: string }) {
+  return (
+    <p className="m-0">
+      Reconcile <NodeName id={id} /> in <a href="#node-connectivity">Node connectivity</a> before
+      changing this workload.
+    </p>
   );
 }
 

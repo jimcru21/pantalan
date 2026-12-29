@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/pantalan/pantalan/internal/domain"
 )
@@ -42,6 +43,24 @@ func (r *RecoveryMode) Checklist(ctx context.Context) (RecoveryChecklist, error)
 	domains, err := r.domains(ctx)
 	if state.Resolutions == nil {
 		state.Resolutions = map[string]string{}
+	}
+	for n := range inventory.Apps {
+		a := &inventory.Apps[n]
+		a.BlockedNodeID = r.blockedAppNode(state, inventory, *a)
+	}
+	probe, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	for n := range inventory.Databases {
+		d := &inventory.Databases[n]
+		if r.protectedNode(state, inventory, d.NodeID) {
+			d.BlockedNodeID = d.NodeID
+		}
+		if r.localPoint != "" && len(d.Observed) != 0 {
+			d.CredentialStatus = "unverified"
+			if d.BlockedNodeID == "" && adoptableDatabase(*d) && !d.SavedStopped && probe.Err() == nil {
+				d.CredentialStatus = r.inspectDatabaseCredentials(probe, *d)
+			}
+		}
 	}
 	check := RecoveryChecklist{
 		State: state, Inventory: inventory, Domains: domains,
@@ -85,6 +104,41 @@ func (r *RecoveryMode) protectedNode(s domain.RecoveryState, i RecoveryInspectio
 	return heldNode(s, id) || !slices.ContainsFunc(i.Nodes, func(n RecoveryNodeInspection) bool {
 		return n.NodeID == id && r.nodeReady(n)
 	})
+}
+
+func (r *RecoveryMode) blockedAppNode(s domain.RecoveryState, i RecoveryInspection, a RecoveryAppInspection) string {
+	switch {
+	case r.protectedNode(s, i, a.NodeID):
+		return a.NodeID
+	case heldNode(s, a.SavedNodeID):
+		return a.SavedNodeID
+	default:
+		return ""
+	}
+}
+
+func (r *RecoveryMode) inspectDatabaseCredentials(ctx context.Context, d RecoveryDatabaseInspection) string {
+	db, err := r.store.GetDatabase(ctx, d.DatabaseID)
+	if err != nil || db.Engine != domain.EngineRedis || db.Password == "" {
+		return "unverified"
+	}
+	rt, err := r.databases.runtimeOf(ctx, db)
+	if err != nil {
+		return "unverified"
+	}
+	var reply strings.Builder
+	_, stderr, err := rt.ExecStream(ctx, d.Observed[0].ID, []string{"redis-cli", "--raw", "-x", "AUTH"}, strings.NewReader(db.Password), &reply)
+	if err != nil {
+		return "unverified"
+	}
+	switch out := strings.TrimSpace(reply.String() + stderr); {
+	case out == "OK":
+		return "accepted"
+	case strings.Contains(out, "WRONGPASS"), strings.Contains(out, "without any password configured"):
+		return "rejected"
+	default:
+		return "unverified"
+	}
 }
 
 func (r *RecoveryMode) domains(ctx context.Context) ([]RecoveryDomain, error) {
@@ -228,7 +282,7 @@ func (r *RecoveryMode) reconcileNodeAgent(ctx context.Context, state *domain.Rec
 	if n.State != domain.NodeReady {
 		return recoveryBlocked("the Node registration is not ready")
 	}
-	if !domain.IsFirstNode(d.ID) {
+	if !domain.IsFirstNode(d.ID) && r.localPoint != "" {
 		same, err := r.nodes.nodes.reconcileRecoveryAgent(d.ID, d.Token)
 		if err != nil || !same {
 			return err // review the link again after the replacement has connected
@@ -261,8 +315,11 @@ func (r *RecoveryMode) resolveApp(ctx context.Context, state *domain.RecoverySta
 		return err
 	}
 	a := inspectedApp(i, d.ID)
-	if r.protectedNode(*state, i, a.NodeID) || a.SavedNodeID != "" && heldNode(*state, a.SavedNodeID) {
+	if r.blockedAppNode(*state, i, a) != "" {
 		return recoveryBlocked("reconcile this App's Nodes first")
+	}
+	if r.localPoint != "" && d.Action == RecoveryAdoptApp && !a.Idle && !d.CredentialsReviewed {
+		return recoveryBlocked("review this App's live credentials and acknowledge discrepancies before adopting")
 	}
 	var grant string
 	switch {
@@ -413,6 +470,9 @@ func (r *RecoveryMode) resolveDatabase(ctx context.Context, s *domain.RecoverySt
 		}
 		persistent := check.VolumeName != ""
 		if d.Action == RecoveryAdoptDatabase && adoptableDatabase(check) && d.Token == check.Observed[0].ID {
+			if r.localPoint != "" && !d.CredentialsReviewed {
+				return recoveryBlocked("review this Database's live credentials and acknowledge discrepancies before adopting")
+			}
 			if !check.SavedStopped {
 				if err := r.databases.adoptRecoveryDatabase(ctx, db, check.Observed[0].ID); err != nil {
 					return err

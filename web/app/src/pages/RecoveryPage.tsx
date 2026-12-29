@@ -134,7 +134,7 @@ export function RecoveryPage() {
             </div>
           </Panel>
           <Panel title="Node connectivity">
-            <div className={body}>
+            <div id="node-connectivity" className={body}>
               <p className={guidance}>
                 If the Dashboard address changed, update only the{" "}
                 <code className="font-mono">server=</code> endpoint in{" "}
@@ -171,7 +171,13 @@ export function RecoveryPage() {
             {(!!inventory.apps.length || !!inventory.databases.length) && (
               <Rows>
                 {inventory.apps.map((app) => (
-                  <AppRecovery key={app.app_id} app={app} state={state} disabled={disabled} />
+                  <AppRecovery
+                    key={app.app_id}
+                    app={app}
+                    state={state}
+                    disabled={disabled}
+                    local={!!localPoint}
+                  />
                 ))}
                 {inventory.databases.map((database) => (
                   <DatabaseRecovery

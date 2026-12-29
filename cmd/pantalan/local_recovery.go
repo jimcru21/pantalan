@@ -12,6 +12,10 @@ import (
 )
 
 func localRecoveryCmd(ctx context.Context, inv invocation) int {
+	if len(inv.args) == 1 && inv.args[0] == "work-lock" {
+		fmt.Fprintln(inv.stdio.Out, "pantalan-upgrade-lock-v1")
+		return 0
+	}
 	// The child inherits only an output descriptor into the private point.
 	// Open live SQLite as its owner, so even SQLite's WAL sidecar handling
 	// cannot leave a root-owned file in the service's data directory.
@@ -36,7 +40,14 @@ func localRecoveryCmd(ctx context.Context, inv invocation) int {
 	var result any
 	var err error
 	switch {
-	case len(inv.args) == 3 && inv.args[0] == "capture":
+	case (len(inv.args) == 3 || len(inv.args) == 4) && inv.args[0] == "capture":
+		var bootstrapTarget string
+		if len(inv.args) == 4 {
+			bootstrapTarget = inv.args[3]
+			if bootstrapTarget != buildInfo().Version {
+				return fail(inv, fmt.Errorf("the bootstrap target must match this Release"))
+			}
+		}
 		// The candidate is in the installer's private download directory.
 		// Pass the executable by fd and never open that directory to the
 		// service user. The child drops privilege before reading SQLite.
@@ -45,7 +56,7 @@ func localRecoveryCmd(ctx context.Context, inv invocation) int {
 			return fail(inv, err)
 		}
 		defer self.Close()
-		point, err := localrecovery.Capture(ctx, inv.args[1], inv.args[2], func(out *os.File) error {
+		point, err := localrecovery.Capture(ctx, inv.args[1], inv.args[2], bootstrapTarget, func(out *os.File) error {
 			child := exec.CommandContext(ctx, "/proc/self/fd/3", "local-recovery", "snapshot")
 			child.ExtraFiles = []*os.File{self}
 			child.Stdout, child.Stderr = out, inv.stdio.Err

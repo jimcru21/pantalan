@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 
 	"github.com/pantalan/pantalan/internal/domain"
+	"github.com/pantalan/pantalan/internal/installationstate"
 	"github.com/pantalan/pantalan/internal/service"
 )
 
@@ -26,6 +27,11 @@ func (s *Store) InstallationBackupVerification(ctx context.Context) (service.Ins
 }
 
 func (s *Store) ReplaceInstallationBackupVerifier(ctx context.Context, previous int, keyRevision string, public []byte) error {
+	release, err := installationstate.Lock(ctx, s.dir)
+	if err != nil {
+		return err
+	}
+	defer release()
 	return changedInstallationBackupVerification(s.db.ExecContext(ctx, `UPDATE installation_backup_verification
 		SET verifier_public_key = coalesce(?, X''), verifier_revision = verifier_revision + 1, receipt = ''
 		WHERE id = 1 AND verifier_revision = ?
@@ -37,6 +43,11 @@ func (s *Store) SaveInstallationBackupReceipt(ctx context.Context, verifierRevis
 	if err != nil {
 		return err
 	}
+	release, err := installationstate.Lock(ctx, s.dir)
+	if err != nil {
+		return err
+	}
+	defer release()
 	return changedInstallationBackupVerification(s.db.ExecContext(ctx, `UPDATE installation_backup_verification SET receipt = ?
 		WHERE id = 1 AND verifier_revision = ?
 		AND (SELECT revision FROM installation_backup_keys WHERE id = 1) = ?`, string(data), verifierRevision, keyRevision))

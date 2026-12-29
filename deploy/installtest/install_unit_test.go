@@ -45,6 +45,15 @@ listening_tcp() { :; }
 docker_responds() { return 1; }
 docker_has_buildx() { return 1; }
 docker_firewall_backend() { :; }
+systemctl() {
+	case "$*" in
+	show-environment) :;;
+	"show -p MainPID --value pantalan.service") echo 0;;
+	"show pantalan.service "*) printf '%s\n' "FragmentPath=$UNIT_FILE" "NeedDaemonReload=no" \
+		"EnvironmentFiles=$ENV_FILE (ignore_errors=no)" "ExecStart={ path=$BIN ; argv[]=$BIN serve ; }";;
+	*) echo "not stubbed: systemctl $*" >&2; exit 97;;
+	esac
+}
 running_containers() { :; }
 unit_active() { return 1; }
 unit_enabled() { return 1; }
@@ -157,6 +166,8 @@ func TestInstallerLocksConfigurationAndBinaryWritesButNotAdminStartup(t *testing
 DATA_DIR=$HOST_ROOT/data
 CONFIG_DIR=$HOST_ROOT/etc
 ENV_FILE=$CONFIG_DIR/pantalan.env
+RETAINED_RELEASE=$CONFIG_DIR/uninstalled-release
+RECOVERY_BIN=$HOST_ROOT/pantalan-recover
 BIN=$HOST_ROOT/pantalan
 RAILPACK_BIN=$HOST_ROOT/railpack
 NEW_BIN=$HOST_ROOT/in/pantalan
@@ -323,11 +334,13 @@ main
 	}
 }
 
-func TestInstallerRechecksReceiptAfterDownloadBeforeLocalRecoveryCapture(t *testing.T) {
+func TestInstallerRechecksReceiptAfterPreparationBeforeLocalRecoveryCapture(t *testing.T) {
 	r := runSourced(t, map[string]string{
+		"/etc/pantalan/pantalan.env": "PANTALAN_DASHBOARD_ADDR=:8443\n",
 		"/usr/local/bin/pantalan": `#!/bin/sh
 case "$*" in
 version) echo v0.9.4;;
+'local-recovery work-lock') echo pantalan-upgrade-lock-v1;;
 'installation-backup require-receipt')
 	if [ -e "$0.revoked" ]; then
 		echo "The verifier was revoked." >&2
@@ -342,19 +355,144 @@ RELEASE_POLICY='v1.0.0 v0.9.4 v0.9.4'
 require_root() { :; }
 lock_installer() { :; }
 refuse_ordinary_restore() { :; }
-mktemp() { mkdir "$HOST_ROOT/work"; echo "$HOST_ROOT/work"; }
-preflight() { echo "read-only preflight completed"; }
-download_release() { touch "$HOST_ROOT$BIN.revoked"; echo "target binary verified"; }
-download_railpack() { echo "passed the verified download boundary"; }
-collect_inputs() { echo "passed the verified download boundary"; }
+mktemp() { /usr/bin/mktemp "$@"; }
+preflight() { DOCKER_STATE=ok; echo "read-only preflight completed"; }
+pkg_installed() { :; }
+download_release() { echo "target binary verified"; }
+download_railpack() { echo "Railpack verified"; }
+collect_inputs() { echo "Admin checked"; }
+fetch_prior_checksum() { echo "previous checksum obtained"; }
+lock_upgrade_work() { echo "builds, Backups and restores drained"; }
+lock_installation_state() { touch "$HOST_ROOT$BIN.revoked"; echo "state lock acquired"; }
 capture_recovery_point() { echo "passed the verified download boundary"; }
 restore_clean_work() { echo "passed the verified download boundary"; }
 start_log() { echo "passed the verified download boundary"; exit 0; }
 main
 `)
-	assertDecision(t, r, 43, "read-only preflight completed", "target binary verified", "The verifier was revoked", "Nothing was changed")
+	assertDecision(t, r, 43, "read-only preflight completed", "target binary verified", "Railpack verified", "state lock acquired", "The verifier was revoked", "Nothing was changed")
 	if strings.Contains(r.Output(), "passed the verified download boundary") || strings.Contains(r.Output(), "failed during") {
 		t.Fatalf("the installer did not defer before capture and mutation:\n%s", r.Output())
+	}
+}
+
+func TestInstallerLeavesDurableAttemptWhenKilledDuringDownload(t *testing.T) {
+	for _, tc := range []struct{ name, version string }{
+		{"target binary", "v1.0.0"},
+		{"delegated installer", "v1.1.0"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const policy = "v1.0.0 v0.9.4 v0.9.4\n"
+			r := runSourced(t, map[string]string{
+				"/upgrade-path":              policy,
+				"/SHA256SUMS":                fmt.Sprintf("%x  upgrade-path\n", sha256.Sum256([]byte(policy))),
+				"/etc/pantalan/pantalan.env": "PANTALAN_DASHBOARD_ADDR=:8443\n",
+				"/usr/local/bin/pantalan": `#!/bin/sh
+case "$*" in
+version) echo v0.9.4;;
+'installation-backup require-receipt') exit 0;;
+'local-recovery work-lock') echo pantalan-upgrade-lock-v1;;
+*) exit 99;;
+esac
+`,
+			}, `
+DEFAULT_VERSION=`+tc.version+`
+RELEASE_POLICY='v1.0.0 v0.9.4 v0.9.4'
+require_root() { :; }
+INSTALLER_LOCK=$HOST_ROOT/installer.lock
+refuse_ordinary_restore() { :; }
+check_tools() { :; }
+mktemp() {
+	if [ "$1" = -d ]; then /usr/bin/mktemp -d "$HOST_ROOT/work.XXXXXX"; else /usr/bin/mktemp "$@"; fi
+}
+preflight() { DOCKER_STATE=ok; }
+pkg_installed() { :; }
+blocked_download() {
+	printf 'marker: %s\n' "$HOST_ROOT$UPGRADE_SUSPENSION.attempt"
+	kill -KILL "$$"
+}
+download_release() { blocked_download; }
+fetch() {
+	case "$1" in
+	*/install.sh) blocked_download;;
+	*) cp "$HOST_ROOT/${1##*/}" "$2";;
+	esac
+}
+main --version v1.0.0
+`)
+			assertDecision(t, r, -1, "v1.0.0")
+			_, marker, ok := strings.Cut(strings.TrimSpace(r.Stdout), "marker: ")
+			if !ok {
+				t.Fatal("installer never reached the download")
+			}
+			state, err := os.ReadFile(marker)
+			if err != nil || !strings.Contains(string(state), "v0.9.4 to v1.0.0 was interrupted") {
+				t.Fatalf("durable attempt after SIGKILL: %q, %v", state, err)
+			}
+			if err := exec.Command("flock", "-n", marker, "true").Run(); err != nil {
+				t.Fatalf("interrupted attempt is not available to the next service: %v", err)
+			}
+		})
+	}
+}
+
+func TestInstallerRefusesUnverifiedEffectiveDataDirectory(t *testing.T) {
+	for _, c := range []struct {
+		name, unit, file, problem string
+	}{
+		{"unit override", "Environment=PANTALAN_DATA_DIR=/srv/pantalan", "", "custom systemd data directory"},
+		{"extra environment file", "EnvironmentFiles=/srv/other.env (ignore_errors=no)", "", "cannot verify pantalan.service"},
+		{"environment file override", "", " PANTALAN_DATA_DIR = '/srv/pantalan'\n", "custom data directory"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := runSourced(t, map[string]string{
+				"etc/pantalan/pantalan.env":     c.file,
+				"var/lib/pantalan/pantalan.db":  "old complete tree with otherwise usable evidence",
+				"var/lib/pantalan/tls/key.pem":  "previous key",
+				"var/lib/pantalan/tls/cert.pem": "previous certificate",
+				"srv/pantalan/pantalan.db":      "active installation",
+				"usr/local/bin/pantalan": `#!/bin/sh
+if [ "$1" = version ]; then echo v0.9.4; else echo "checked the stale tree"; fi
+`,
+			}, `
+VERSION=v1.0.0
+RELEASE_POLICY='v1.0.0 v0.9.4 v0.9.4'
+systemctl() {
+	case "$*" in
+	show-environment) :;;
+	"show pantalan.service "*) printf '%s\n' "FragmentPath=$UNIT_FILE" "NeedDaemonReload=no" \
+		"EnvironmentFiles=$ENV_FILE (ignore_errors=no)" "ExecStart={ path=$BIN ; argv[]=$BIN serve ; }" \
+		`+fmt.Sprintf("%q", c.unit)+`;;
+	*) echo "not stubbed: systemctl $*" >&2; exit 97;;
+	esac
+}
+compare_installed_version
+`)
+			assertDecision(t, r, 42, c.problem, "Nothing was changed")
+			if strings.Contains(r.Output(), "checked the stale tree") {
+				t.Fatal("the stale default state was consulted")
+			}
+		})
+	}
+}
+
+func TestRetainedInstallationCannotBeUpgradedAsFresh(t *testing.T) {
+	for _, c := range []struct {
+		version, retained, want string
+		code                    int
+	}{
+		{"v1.0.0", "", "retained installation state has no verified Release", 1},
+		{"v1.0.0", "v0.9.4", "Reinstall v0.9.4", 42},
+		{"v0.9.4", "v0.9.4", "repairing", 0},
+	} {
+		files := map[string]string{"var/lib/pantalan/pantalan.db": "retained"}
+		if c.retained != "" {
+			files["etc/pantalan/uninstalled-release"] = c.retained + "\n"
+		}
+		r := runSourced(t, files, `
+VERSION=`+c.version+`
+RELEASE_POLICY='v1.0.0 v0.9.4 v0.9.4'
+compare_installed_version`)
+		assertDecision(t, r, c.code, c.want)
 	}
 }
 
@@ -423,7 +561,7 @@ printf 'Selected release installer: <%s>\n' "$@"
 		{name: "downloaded older installer", builtIn: "v1.1.0", want: "Selected release installer: <--version=v1.2.0>"},
 		{name: "matching release doesn't delegate", builtIn: selected, want: "local installer reached preflight", code: 97},
 		{name: "unverified installer doesn't run", builtIn: "v1.3.0", origin: "/bad", want: "checksum mismatch for install.sh", code: 1},
-		{name: "legacy installer cannot receive a newer-version request", builtIn: "v1.3.0", installed: "v1.0.0", want: "no declared Upgrade policy. Nothing was changed.", code: 1},
+		{name: "legacy installer cannot receive a newer-version request", builtIn: "v1.3.0", installed: "v1.0.0", want: "no declared Upgrade policy. Nothing was changed.", code: 42},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -627,24 +765,16 @@ func TestTheInstalledVersionMakesARunAnUpgradeARepairOrARefusal(t *testing.T) {
 		{name: "a missing binary with the service still installed", files: map[string]string{"etc/systemd/system/pantalan.service": "[Service]"}, code: 1, want: []string{
 			"the binary is missing or not executable", "Nothing was changed",
 		}},
-		{name: "downgrade with no snapshot", files: reports("v1.10.0"), code: 1, want: []string{
+		{name: "downgrade", files: reports("v1.10.0"), code: 1, want: []string{
 			"Pantalan v1.10.0 is installed, and v1.2.0 is older. Nothing was changed.",
-			"(here: none)",
-			"--uninstall",
-			"--version v1.2.0",
-		}},
-		{name: "downgrade with snapshots", files: map[string]string{
-			bin:                                  "#!/bin/sh\necho v1.3.0\n",
-			"var/lib/pantalan/pantalan.db.bak-3": "",
-			"var/lib/pantalan/pantalan.db.bak-4": "",
-		}, code: 1, want: []string{
-			"(here: pantalan.db.bak-3, pantalan.db.bak-4)",
+			"pantalan-recover list",
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := runSourced(t, c.files, `
 				VERSION=v1.2.0
 				RELEASE_POLICY='v1.2.0 v0.10.3 v1.1.9 v0.10.3'
+				check_upgrade_receipt() { :; }
 				compare_installed_version
 				echo "UPGRADED_FROM=$UPGRADED_FROM"`)
 			assertDecision(t, r, c.code, c.want...)
@@ -747,14 +877,20 @@ func TestAnAppNodeIsRefusedBeforeItsDockerWhileItsPortsAreInUseOrLiveRestoreIsOf
 		want                          string
 	}{
 		{name: "free", role: "app", want: docker},
-		{name: "port 80 in use", role: "app", stubs: `port_holder() { [ "$1" != 80 ] || echo nginx; }`, code: 1,
-			want: "pantalan-install: port 80 is in use by nginx, and an App Node's proxy needs it"},
-		{name: "port 443 in use", role: "app", stubs: `port_holder() { [ "$1" != 443 ] || echo caddy; }`, code: 1,
-			want: "pantalan-install: port 443 is in use by caddy, and an App Node's proxy needs it"},
+		{
+			name: "port 80 in use", role: "app", stubs: `port_holder() { [ "$1" != 80 ] || echo nginx; }`, code: 1,
+			want: "pantalan-install: port 80 is in use by nginx, and an App Node's proxy needs it",
+		},
+		{
+			name: "port 443 in use", role: "app", stubs: `port_holder() { [ "$1" != 443 ] || echo caddy; }`, code: 1,
+			want: "pantalan-install: port 443 is in use by caddy, and an App Node's proxy needs it",
+		},
 		{name: "port 80 held by Pantalan's Node agent", role: "app", stubs: `port_holder() { [ "$1" != 80 ] || echo pantalan; }`, want: docker},
 		{name: "a daemon.json without live-restore", role: "app", daemonJSON: "{\"log-driver\": \"local\"}\n", want: docker},
-		{name: "a daemon.json turning live-restore off", role: "app", daemonJSON: "{\"live-restore\":false}\n", code: 1,
-			want: "pantalan-install: /etc/docker/daemon.json turns live-restore off"},
+		{
+			name: "a daemon.json turning live-restore off", role: "app", daemonJSON: "{\"live-restore\":false}\n", code: 1,
+			want: "pantalan-install: /etc/docker/daemon.json turns live-restore off",
+		},
 		{name: "a daemon.json with live-restore", role: "app", daemonJSON: "{\n  \"live-restore\" : true\n}\n", want: docker},
 		{name: "a Build Node", role: "build", stubs: `port_holder() { echo nginx; }`, daemonJSON: "{}\n", want: docker},
 	} {
@@ -816,10 +952,14 @@ func TestTheStoredFirewallModeWinsAndNoFirewallSetsItOnce(t *testing.T) {
 		{name: "stored ufw", stored: "ufw", code: 0, want: "FIREWALL_MODE=ufw"},
 		{name: "stored off", stored: "off", code: 0, want: "FIREWALL_MODE=off"},
 		{name: "stored off with --no-firewall", stored: "off", flag: "1", code: 0, want: "FIREWALL_MODE=off"},
-		{name: "stored ufw with --no-firewall", stored: "ufw", flag: "1", code: 1,
-			want: "--no-firewall disagrees with PANTALAN_FIREWALL=ufw in /etc/pantalan/pantalan.env. Nothing was changed."},
-		{name: "stored nonsense", stored: "iptables", code: 1,
-			want: "PANTALAN_FIREWALL=iptables in /etc/pantalan/pantalan.env must be ufw or off."},
+		{
+			name: "stored ufw with --no-firewall", stored: "ufw", flag: "1", code: 1,
+			want: "--no-firewall disagrees with PANTALAN_FIREWALL=ufw in /etc/pantalan/pantalan.env. Nothing was changed.",
+		},
+		{
+			name: "stored nonsense", stored: "iptables", code: 1,
+			want: "PANTALAN_FIREWALL=iptables in /etc/pantalan/pantalan.env must be ufw or off.",
+		},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			files := map[string]string{}
@@ -845,19 +985,29 @@ func TestRiskyHostsHaveAReasonToStageUfw(t *testing.T) {
 	}{
 		{name: "nothing risky", want: ""},
 		{name: "no ufw config yet", files: map[string]string{}, want: ""},
-		{name: "MANAGE_BUILTINS", files: map[string]string{"etc/default/ufw": "IPV6=yes\nMANAGE_BUILTINS=yes\n"},
-			want: "MANAGE_BUILTINS=yes in /etc/default/ufw"},
-		{name: "IPV6=no with a global IPv6 address", files: map[string]string{"etc/default/ufw": "IPV6=\"no\"\nMANAGE_BUILTINS=no\n"},
+		{
+			name: "MANAGE_BUILTINS", files: map[string]string{"etc/default/ufw": "IPV6=yes\nMANAGE_BUILTINS=yes\n"},
+			want: "MANAGE_BUILTINS=yes in /etc/default/ufw",
+		},
+		{
+			name: "IPV6=no with a global IPv6 address", files: map[string]string{"etc/default/ufw": "IPV6=\"no\"\nMANAGE_BUILTINS=no\n"},
 			stubs: "global_ipv6() { printf '" + ipv6 + "'; }",
-			want:  "IPV6=no in /etc/default/ufw on a Node with a global IPv6 address"},
+			want:  "IPV6=no in /etc/default/ufw on a Node with a global IPv6 address",
+		},
 		{name: "IPV6=no with no global IPv6 address", files: map[string]string{"etc/default/ufw": "IPV6=no\n"}, want: ""},
-		{name: "Docker's nftables backend in daemon.json", files: map[string]string{"etc/docker/daemon.json": "{\n  \"firewall-backend\" : \"nftables\"\n}\n"},
-			want: "Docker uses its nftables firewall backend"},
-		{name: "Docker's iptables backend in daemon.json", files: map[string]string{"etc/docker/daemon.json": "{\"firewall-backend\": \"iptables\"}\n"},
+		{
+			name: "Docker's nftables backend in daemon.json", files: map[string]string{"etc/docker/daemon.json": "{\n  \"firewall-backend\" : \"nftables\"\n}\n"},
+			want: "Docker uses its nftables firewall backend",
+		},
+		{
+			name: "Docker's iptables backend in daemon.json", files: map[string]string{"etc/docker/daemon.json": "{\"firewall-backend\": \"iptables\"}\n"},
 			stubs: "docker_responds() { return 0; }; docker_firewall_backend() { echo iptables; }",
-			want:  ""},
-		{name: "Docker reporting its nftables backend", stubs: "docker_responds() { return 0; }; docker_firewall_backend() { echo nftables; }",
-			want: "Docker uses its nftables firewall backend"},
+			want:  "",
+		},
+		{
+			name: "Docker reporting its nftables backend", stubs: "docker_responds() { return 0; }; docker_firewall_backend() { echo nftables; }",
+			want: "Docker uses its nftables firewall backend",
+		},
 		{name: "no SSH", stubs: "SSH_PORTS=", want: "no SSH server found"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -882,30 +1032,50 @@ running_containers() { printf '%s\n' 'web (0.0.0.0:8080->80/tcp, [::]:8080->80/t
 		quiet    []string // nowhere in the output
 	}{
 		{name: "off", stored: "off", action: "off", want: []string{"Firewall: off (PANTALAN_FIREWALL=off): left alone."}},
-		{name: "off with a published container", stored: "off", stubs: published, action: "off",
+		{
+			name: "off with a published container", stored: "off", stubs: published, action: "off",
 			warns: []string{"these running containers publish ports on all addresses, which Docker forwards ahead of any firewall on this Node: web (0.0.0.0:8080->80/tcp, [::]:8080->80/tcp)"},
-			quiet: []string{"db (", "specific (", "idle ("}},
-		{name: "firewalld", stubs: `unit_active() { [ "$1" = firewalld.service ]; }`, action: "skip", reason: "firewalld is active",
-			want: []string{"warning: firewalld is active, so Pantalan leaves ufw alone: open 80, 443, 8443, 8444 in it"}},
-		{name: "nftables with the operator's ruleset", stubs: `unit_enabled() { [ "$1" = nftables.service ]; }`, action: "skip",
-			reason: "nftables.service is enabled with its own ruleset"},
-		{name: "nftables active but disabled with the operator's ruleset", stubs: `unit_active() { [ "$1" = nftables.service ]; }`, action: "skip",
-			reason: "nftables.service is active with its own ruleset"},
-		{name: "nftables with the stock ruleset", stubs: `unit_enabled() { [ "$1" = nftables.service ]; }; nftables_conf_is_stock() { return 0; }`,
-			action: "enable"},
-		{name: "another manager with a published container", stubs: `unit_active() { [ "$1" = firewalld.service ]; }` + "\n" + published,
-			action: "skip", reason: "firewalld is active", warns: []string{"which Docker forwards ahead of any firewall on this Node: web"}},
+			quiet: []string{"db (", "specific (", "idle ("},
+		},
+		{
+			name: "firewalld", stubs: `unit_active() { [ "$1" = firewalld.service ]; }`, action: "skip", reason: "firewalld is active",
+			want: []string{"warning: firewalld is active, so Pantalan leaves ufw alone: open 80, 443, 8443, 8444 in it"},
+		},
+		{
+			name: "nftables with the operator's ruleset", stubs: `unit_enabled() { [ "$1" = nftables.service ]; }`, action: "skip",
+			reason: "nftables.service is enabled with its own ruleset",
+		},
+		{
+			name: "nftables active but disabled with the operator's ruleset", stubs: `unit_active() { [ "$1" = nftables.service ]; }`, action: "skip",
+			reason: "nftables.service is active with its own ruleset",
+		},
+		{
+			name: "nftables with the stock ruleset", stubs: `unit_enabled() { [ "$1" = nftables.service ]; }; nftables_conf_is_stock() { return 0; }`,
+			action: "enable",
+		},
+		{
+			name: "another manager with a published container", stubs: `unit_active() { [ "$1" = firewalld.service ]; }` + "\n" + published,
+			action: "skip", reason: "firewalld is active", warns: []string{"which Docker forwards ahead of any firewall on this Node: web"},
+		},
 		{name: "inactive ufw", action: "enable"},
-		{name: "inactive ufw with a published container", stubs: published, action: "enable",
-			warns: []string{"these running containers publish ports on all addresses, which bypass ufw: web"}},
+		{
+			name: "inactive ufw with a published container", stubs: published, action: "enable",
+			warns: []string{"these running containers publish ports on all addresses, which bypass ufw: web"},
+		},
 		{name: "active ufw denying", stubs: "ufw_active() { return 0; }", action: "add", quiet: []string{"incoming policy"}},
-		{name: "active ufw rejecting", stubs: "ufw_active() { return 0; }; ufw_incoming_policy() { echo reject; }", action: "add",
-			quiet: []string{"incoming policy"}},
-		{name: "active ufw allowing", stubs: "ufw_active() { return 0; }; ufw_incoming_policy() { echo allow; }", action: "add",
+		{
+			name: "active ufw rejecting", stubs: "ufw_active() { return 0; }; ufw_incoming_policy() { echo reject; }", action: "add",
+			quiet: []string{"incoming policy"},
+		},
+		{
+			name: "active ufw allowing", stubs: "ufw_active() { return 0; }; ufw_incoming_policy() { echo allow; }", action: "add",
 			want:  []string{"warning: ufw's default incoming policy is allow: ports with no rule are open too"},
-			warns: []string{"ufw's default incoming policy is allow, so ports with no rule are open too. Pantalan leaves your policy as it is; `sudo ufw default deny incoming` changes it."}},
-		{name: "risky host", stubs: "SSH_PORTS=", action: "stage", reason: "no SSH server found",
-			want: []string{"warning: ufw won't be enabled (no SSH server found): its rules will be staged for you to enable after checking SSH"}},
+			warns: []string{"ufw's default incoming policy is allow, so ports with no rule are open too. Pantalan leaves your policy as it is; `sudo ufw default deny incoming` changes it."},
+		},
+		{
+			name: "risky host", stubs: "SSH_PORTS=", action: "stage", reason: "no SSH server found",
+			want: []string{"warning: ufw won't be enabled (no SSH server found): its rules will be staged for you to enable after checking SSH"},
+		},
 		{name: "failed install run again", stored: "ufw", action: "enable"},
 		{name: "re-run with ufw off", stored: "ufw", finished: true, action: "leave", want: []string{"Firewall: ufw is off: leaving it off."}},
 		{name: "re-run with ufw off on a risky host", stored: "ufw", finished: true, stubs: "SSH_PORTS=", action: "leave", quiet: []string{"staged"}},
@@ -972,51 +1142,95 @@ func TestTheFirewallPlanAndItsSummaryLine(t *testing.T) {
 		plan string
 	}{
 		{name: "off", action: "off", line: "off (PANTALAN_FIREWALL=off)"},
-		{name: "skipped", action: "skip", reason: "firewalld is active",
-			line: "skipped: firewalld is active; open 80, 443, 8443, 8444 in it"},
-		{name: "enabled fresh", action: "enable",
-			line: "ufw enabled: allows SSH 22, 80, 443, 8443, 8444", plan: "80 443 8443 8444|22|"},
-		{name: "enabled again unchanged", action: "enable", rules: earlierRun,
-			line: "ufw enabled: allows SSH 22, 80, 443, 8443, 8444; unchanged", plan: "||"},
-		{name: "enabled again on a new Dashboard port", action: "enable", dashboard: "9443", rules: earlierRun,
-			line: "ufw enabled: allows SSH 22, 80, 443, 8444, 9443; added 9443, removed 8443", plan: "9443||8443"},
-		{name: "enabled again with a new SSH port", action: "enable", ssh: "22 2222", rules: earlierRun,
-			line: "ufw enabled: allows SSH 22, 2222, 80, 443, 8443, 8444; added SSH 2222", plan: "|2222|"},
-		{name: "active again", action: "add", rules: operators + earlierRun,
-			line: "ufw active: allows SSH 22, 80, 443, 8443, 8444; unchanged", plan: "||"},
-		{name: "active again with changes", action: "add", dashboard: "9443", ssh: "22 2222", rules: earlierRun,
-			line: "ufw active: allows SSH 22, 2222, 80, 443, 8444, 9443; added 9443 and SSH 2222, removed 8443", plan: "9443|2222|8443"},
-		{name: "already active, one port taken", action: "add", rules: operators,
-			line: "ufw already active: added 80, 8443, 8444 and SSH 22 (443 was already allowed); your existing rules are unchanged", plan: "80 8443 8444|22|"},
-		{name: "already active, ports taken", action: "add", rules: "ufw allow 22/tcp\nufw allow 80/tcp comment 'web'\nufw allow 443/tcp\n",
-			line: "ufw already active: added 8443, 8444 (80, 443 were already allowed); your existing rules are unchanged", plan: "8443 8444||"},
-		{name: "already active, nothing taken", action: "add", rules: "ufw allow 22/tcp\n",
-			line: "ufw already active: added 80, 443, 8443, 8444; your existing rules are unchanged", plan: "80 443 8443 8444||"},
-		{name: "already active, all allowed", action: "add", rules: "ufw allow 22/tcp\nufw allow 80/tcp\nufw allow 443/tcp\nufw allow 8443/tcp\nufw allow 8444/tcp\n",
-			line: "ufw already active: your rules already allow SSH 22, 80, 443, 8443, 8444, and are unchanged", plan: "||"},
-		{name: "staged fresh", action: "stage", reason: "no SSH server found", noSSH: true,
-			line: "ufw NOT enabled (no SSH server found): rules are staged; check SSH, then run: ufw --force enable", plan: "80 443 8443 8444||"},
-		{name: "staged again unchanged", action: "stage", reason: "MANAGE_BUILTINS=yes in /etc/default/ufw", rules: earlierRun,
-			line: "ufw NOT enabled (MANAGE_BUILTINS=yes in /etc/default/ufw): rules are staged (unchanged); check SSH, then run: ufw --force enable", plan: "||"},
-		{name: "staged again with changes", action: "stage", reason: "Docker uses its nftables firewall backend", dashboard: "9443", rules: earlierRun,
-			line: "ufw NOT enabled (Docker uses its nftables firewall backend): rules are staged (added 9443, removed 8443); check SSH, then run: ufw --force enable", plan: "9443||8443"},
-		{name: "re-run unchanged", action: "add", finished: true, rules: earlierRun,
-			line: "ufw active: allows SSH 22, 80, 443, 8443, 8444; unchanged", plan: "||"},
-		{name: "re-run with SSH closed", action: "add", finished: true, rules: withoutSSH,
-			line: "ufw active: allows 80, 443, 8443, 8444; unchanged", plan: "||"},
-		{name: "re-run with SSH limited, on a new Dashboard port", action: "add", finished: true, dashboard: "9443",
+		{
+			name: "skipped", action: "skip", reason: "firewalld is active",
+			line: "skipped: firewalld is active; open 80, 443, 8443, 8444 in it",
+		},
+		{
+			name: "enabled fresh", action: "enable",
+			line: "ufw enabled: allows SSH 22, 80, 443, 8443, 8444", plan: "80 443 8443 8444|22|",
+		},
+		{
+			name: "enabled again unchanged", action: "enable", rules: earlierRun,
+			line: "ufw enabled: allows SSH 22, 80, 443, 8443, 8444; unchanged", plan: "||",
+		},
+		{
+			name: "enabled again on a new Dashboard port", action: "enable", dashboard: "9443", rules: earlierRun,
+			line: "ufw enabled: allows SSH 22, 80, 443, 8444, 9443; added 9443, removed 8443", plan: "9443||8443",
+		},
+		{
+			name: "enabled again with a new SSH port", action: "enable", ssh: "22 2222", rules: earlierRun,
+			line: "ufw enabled: allows SSH 22, 2222, 80, 443, 8443, 8444; added SSH 2222", plan: "|2222|",
+		},
+		{
+			name: "active again", action: "add", rules: operators + earlierRun,
+			line: "ufw active: allows SSH 22, 80, 443, 8443, 8444; unchanged", plan: "||",
+		},
+		{
+			name: "active again with changes", action: "add", dashboard: "9443", ssh: "22 2222", rules: earlierRun,
+			line: "ufw active: allows SSH 22, 2222, 80, 443, 8444, 9443; added 9443 and SSH 2222, removed 8443", plan: "9443|2222|8443",
+		},
+		{
+			name: "already active, one port taken", action: "add", rules: operators,
+			line: "ufw already active: added 80, 8443, 8444 and SSH 22 (443 was already allowed); your existing rules are unchanged", plan: "80 8443 8444|22|",
+		},
+		{
+			name: "already active, ports taken", action: "add", rules: "ufw allow 22/tcp\nufw allow 80/tcp comment 'web'\nufw allow 443/tcp\n",
+			line: "ufw already active: added 8443, 8444 (80, 443 were already allowed); your existing rules are unchanged", plan: "8443 8444||",
+		},
+		{
+			name: "already active, nothing taken", action: "add", rules: "ufw allow 22/tcp\n",
+			line: "ufw already active: added 80, 443, 8443, 8444; your existing rules are unchanged", plan: "80 443 8443 8444||",
+		},
+		{
+			name: "already active, all allowed", action: "add", rules: "ufw allow 22/tcp\nufw allow 80/tcp\nufw allow 443/tcp\nufw allow 8443/tcp\nufw allow 8444/tcp\n",
+			line: "ufw already active: your rules already allow SSH 22, 80, 443, 8443, 8444, and are unchanged", plan: "||",
+		},
+		{
+			name: "staged fresh", action: "stage", reason: "no SSH server found", noSSH: true,
+			line: "ufw NOT enabled (no SSH server found): rules are staged; check SSH, then run: ufw --force enable", plan: "80 443 8443 8444||",
+		},
+		{
+			name: "staged again unchanged", action: "stage", reason: "MANAGE_BUILTINS=yes in /etc/default/ufw", rules: earlierRun,
+			line: "ufw NOT enabled (MANAGE_BUILTINS=yes in /etc/default/ufw): rules are staged (unchanged); check SSH, then run: ufw --force enable", plan: "||",
+		},
+		{
+			name: "staged again with changes", action: "stage", reason: "Docker uses its nftables firewall backend", dashboard: "9443", rules: earlierRun,
+			line: "ufw NOT enabled (Docker uses its nftables firewall backend): rules are staged (added 9443, removed 8443); check SSH, then run: ufw --force enable", plan: "9443||8443",
+		},
+		{
+			name: "re-run unchanged", action: "add", finished: true, rules: earlierRun,
+			line: "ufw active: allows SSH 22, 80, 443, 8443, 8444; unchanged", plan: "||",
+		},
+		{
+			name: "re-run with SSH closed", action: "add", finished: true, rules: withoutSSH,
+			line: "ufw active: allows 80, 443, 8443, 8444; unchanged", plan: "||",
+		},
+		{
+			name: "re-run with SSH limited, on a new Dashboard port", action: "add", finished: true, dashboard: "9443",
 			rules: withoutSSH + "ufw allow from 192.0.2.1 to any port 22 proto tcp comment 'pantalan-ssh'\n",
-			line:  "ufw active: allows 80, 443, 8444, 9443; added 9443, removed 8443", plan: "9443||8443"},
-		{name: "re-run with SSH moved", action: "add", finished: true, ssh: "22 2222", rules: earlierRun,
-			line: "ufw active: allows SSH 22, 80, 443, 8443, 8444; unchanged", plan: "||"},
-		{name: "re-run with SSH on the old Dashboard port", action: "add", finished: true, dashboard: "9443", ssh: "8443", rules: earlierRun,
-			line: "ufw active: allows SSH 8443, 80, 443, 8444, 9443; added 9443", plan: "9443||"},
-		{name: "re-run with ufw off", action: "leave", finished: true, rules: earlierRun,
-			line: "off, and left so (ufw is inactive); rules unchanged", plan: "||"},
-		{name: "re-run with ufw off and SSH closed, on a new Dashboard port", action: "leave", finished: true, dashboard: "9443", rules: withoutSSH,
-			line: "off, and left so (ufw is inactive); added 9443, removed 8443", plan: "9443||8443"},
-		{name: "re-run without ufw", action: "leave", finished: true, noUfw: true,
-			line: "off, and left so (ufw isn't installed)", plan: "||"},
+			line:  "ufw active: allows 80, 443, 8444, 9443; added 9443, removed 8443", plan: "9443||8443",
+		},
+		{
+			name: "re-run with SSH moved", action: "add", finished: true, ssh: "22 2222", rules: earlierRun,
+			line: "ufw active: allows SSH 22, 80, 443, 8443, 8444; unchanged", plan: "||",
+		},
+		{
+			name: "re-run with SSH on the old Dashboard port", action: "add", finished: true, dashboard: "9443", ssh: "8443", rules: earlierRun,
+			line: "ufw active: allows SSH 8443, 80, 443, 8444, 9443; added 9443", plan: "9443||",
+		},
+		{
+			name: "re-run with ufw off", action: "leave", finished: true, rules: earlierRun,
+			line: "off, and left so (ufw is inactive); rules unchanged", plan: "||",
+		},
+		{
+			name: "re-run with ufw off and SSH closed, on a new Dashboard port", action: "leave", finished: true, dashboard: "9443", rules: withoutSSH,
+			line: "off, and left so (ufw is inactive); added 9443, removed 8443", plan: "9443||8443",
+		},
+		{
+			name: "re-run without ufw", action: "leave", finished: true, noUfw: true,
+			line: "off, and left so (ufw isn't installed)", plan: "||",
+		},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			dashboard, ssh := c.dashboard, c.ssh

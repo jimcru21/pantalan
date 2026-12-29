@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Link } from "react-router";
 import { CantUpgradeDevel, CantUpgradeNoUnit, UpgradeIdle } from "@/api/generated/domain";
 import type { Upgrade } from "@/api/generated/httpapi";
@@ -303,29 +303,33 @@ function AutomaticUpgrades({ upgrade }: { upgrade: Upgrade }) {
 // Upgrade, confirmed in a dialog that links the Release's changelog.
 function UpgradeButton({ upgrade, label }: { upgrade: Upgrade; label: string }) {
   const request = useRequestUpgrade();
+  const [release, setRelease] = useState(upgrade.latest);
   return (
     <Dialog
       label={label}
       openerClass={buttonClass.primary}
       width="md"
       described
-      onOpen={() => request.reset()}
+      onOpen={() => {
+        setRelease(upgrade.latest);
+        request.reset();
+      }}
     >
       {({ titleId, descriptionId, close }) => (
         <div className="grid gap-4 p-5">
           <h2 id={titleId} className="m-0 text-base font-semibold">
-            Upgrade to <Release name={upgrade.latest} />?
+            Upgrade to <Release name={release} />?
           </h2>
           <div id={descriptionId} className="grid gap-2 text-meta">
             <p className="m-0">
-              Pantalan runs <Release name={upgrade.latest} />
+              Pantalan runs <Release name={release} />
               's installer as root. The Dashboard restarts and reloads on its own. Nothing is rolled
               back if it fails.
             </p>
             <p className="m-0">
               Read{" "}
-              <a href={`${releases}/tag/${upgrade.latest}`} target="_blank" rel="noreferrer">
-                <Release name={upgrade.latest} />
+              <a href={`${releases}/tag/${release}`} target="_blank" rel="noreferrer">
+                <Release name={release} />
                 's changelog
               </a>{" "}
               first, and any "Upgrading from" steps in it.
@@ -342,7 +346,7 @@ function UpgradeButton({ upgrade, label }: { upgrade: Upgrade; label: string }) 
             </button>
             <button
               type="button"
-              onClick={() => request.mutate(undefined, { onSuccess: close })}
+              onClick={() => request.mutate(release, { onSuccess: close })}
               disabled={request.isPending}
               className={buttonClass.primary}
             >

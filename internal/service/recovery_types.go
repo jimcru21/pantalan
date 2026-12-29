@@ -54,8 +54,9 @@ const (
 )
 
 type RecoveryDecision struct {
-	Action   string `json:"action"`
-	ID       string `json:"id,omitempty"`
-	PublicIP string `json:"public_ip,omitempty"`
-	Token    string `json:"token,omitempty"`
+	Action              string `json:"action"`
+	ID                  string `json:"id,omitempty"`
+	PublicIP            string `json:"public_ip,omitempty"`
+	Token               string `json:"token,omitempty"`
+	CredentialsReviewed bool   `json:"credentials_reviewed,omitempty"`
 }

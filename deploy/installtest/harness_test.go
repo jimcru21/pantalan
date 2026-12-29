@@ -27,6 +27,7 @@ var (
 	// previousTag is the newest published Release accepted by the exact
 	// candidate, or the declared published predecessor of a fixture.
 	previousTag, noPreviousReason string
+	exactUpgradeSources           []string
 )
 
 func TestMain(m *testing.M) {
@@ -128,17 +129,16 @@ func TestMain(m *testing.M) {
 				return 1
 			}
 			bootstrapTag = fields[1]
-			var publishedSources []string
-			for _, from := range fields[2:] {
-				if slices.Contains(publishedTags, from) {
-					publishedSources = append(publishedSources, from)
+			if publishedKnown {
+				for _, from := range fields[2:] {
+					if !slices.Contains(publishedTags, from) {
+						fmt.Fprintf(os.Stderr, "installtest: declared source %s for %s is not published\n", from, tag)
+						return 1
+					}
+					exactUpgradeSources = append(exactUpgradeSources, from)
 				}
 			}
-			previousTag = previousRelease(publishedSources, tag)
-			if publishedKnown && len(fields) > 2 && previousTag == "" {
-				fmt.Fprintln(os.Stderr, "installtest: no starting Release declared by the exact candidate is published")
-				return 1
-			}
+			previousTag = previousRelease(exactUpgradeSources, tag)
 		}
 		switch {
 		case !publishedKnown:

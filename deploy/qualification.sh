@@ -22,7 +22,7 @@ assets() (
 	sha256sum "$@" | jq -Rn '[inputs | split("  ") | {(.[1]): .[0]}] | add'
 )
 
-required='["reboot","populated-upgrade","download-failure","checksum-failure","low-space","interrupted-replacement","failed-migration","dashboard-failure","mixed-agents","missing-corrupt-points","interrupted-recovery","delayed-rollback","offline-ssh","retry-suspension","fenced-clean-node","ipv6-firewall"]'
+required='["reboot","populated-upgrade","dashboard-upgrade","api-upgrade","automatic-upgrade","unsupported-jump","download-failure","interrupted-download","checksum-failure","low-space","interrupted-replacement","failed-migration","dashboard-failure","live-capture-retention","mixed-agents","missing-corrupt-points","interrupted-recovery","delayed-rollback","offline-ssh","retry-suspension","fenced-clean-node","ipv6-firewall"]'
 # These variables belong to jq, not the shell.
 # shellcheck disable=SC2016
 platform_required='def required: $required + (if $distro == "ubuntu-24.04" then ["snap-docker"] else [] end);'

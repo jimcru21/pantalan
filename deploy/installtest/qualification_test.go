@@ -42,6 +42,7 @@ func TestVMReleaseQualification(t *testing.T) {
 		if !t.Run("ssh-recovery", func(t *testing.T) { runOfflineRecoveryDrill(t, d, Bare, baseline, tag) }) {
 			return
 		}
+		t.Run("unsupported-jump", func(t *testing.T) { qualifyUnsupportedJump(t, d, baseline) })
 		t.Run("ipv6-firewall", func(t *testing.T) {
 			checkVMIPv6StagesFirewall(t, d)
 			t.Log("qualification-pass: ipv6-firewall")
@@ -53,6 +54,32 @@ func TestVMReleaseQualification(t *testing.T) {
 			})
 		}
 	})
+}
+
+func qualifyUnsupportedJump(t *testing.T, d Distro, baseline string) {
+	t.Helper()
+	policy, err := os.ReadFile(filepath.Join(os.Getenv("INSTALLTEST_QUALIFICATION_BASELINE_DIR"), "upgrade-path"))
+	fields := strings.Fields(string(policy))
+	if err != nil || len(fields) < 3 || fields[0] != baseline || fields[1] != baseline {
+		t.Fatal("the bootstrap policy must name a supported older Release")
+	}
+	source := fields[2]
+	n := substrate.Boot(t, d, Bare)
+	r := (installer{published: source}).run(t, n, "--admin-user", "alice", "--no-firewall")
+	if r.Code != 0 {
+		t.Fatalf("published source %s could not install", source)
+	}
+	first := parseSummary(t, r.Output())
+	before := localRecoverySource(t, n)
+	assertFailedNaming(t, (installer{}).run(t, n), "Cannot Upgrade directly", source, tag, baseline, "Nothing was changed")
+	if got := localRecoverySource(t, n); got != before {
+		t.Fatal("unsupported jump changed the source")
+	}
+	assertServiceRunning(t, n)
+	assertAdminSignsIn(t, net.JoinHostPort(n.Addr(), "8443"), installed{
+		AdminUser: "alice", AdminPassword: first.AdminPassword, Fingerprint: first.Fingerprint,
+	})
+	t.Log("qualification-pass: unsupported-jump")
 }
 
 func installQualificationBaseline(t *testing.T, d Distro, baseline string) (*vm, drillAPI, summary) {
@@ -266,7 +293,11 @@ func qualifyPopulated(t *testing.T, d Distro, baseline string) {
 	api.request(t, "POST", "/api/v1/upgrade/check", nil, nil, 200)
 	api.request(t, "POST", "/api/v1/upgrade", nil, nil, 409)
 	backup := makeQualificationBackup(t, n, api, baseline)
-	api.request(t, "POST", "/api/v1/upgrade", nil, nil, 202)
+	browserRecovery(t, map[string]string{
+		"phase": "upgrade", "origin": "https://" + api.addr,
+		"password": first.AdminPassword, "target": tag,
+	})
+	t.Log("qualification-pass: dashboard-upgrade")
 	awaitRecovery(t, "exact candidate serves the Dashboard without repair", func() bool {
 		status, body := apiStatusOnNode(t, n)
 		var u httpapi.Upgrade
@@ -415,6 +446,28 @@ func qualifyFencedFallback(t *testing.T, d Distro, n *vm, build Node, buildID st
 	if len(localRecoveryPoints(t, n)) != 0 {
 		t.Fatal("corrupt Local recovery point is still usable")
 	}
+	// Reconcile the mixed Build Node in Local recovery. The existing
+	// clean-Node recovery path only needs to reconnect that same Release.
+	buildState := func(api drillAPI) service.RecoveryNodeInspection {
+		t.Helper()
+		for _, inspection := range api.checklist(t).Inventory.Nodes {
+			if inspection.NodeID == buildID {
+				return inspection
+			}
+		}
+		t.Fatal("restore lost the Build Node registration")
+		return service.RecoveryNodeInspection{}
+	}
+	original.request(t, "POST", "/api/v1/recovery/actions", service.RecoveryDecision{Action: service.RecoveryReviewAccess}, nil, 204)
+	original.request(t, "POST", "/api/v1/recovery/actions", service.RecoveryDecision{Action: service.RecoveryActivate}, nil, 204)
+	awaitRecovery(t, "Build Node reconnects to the restored controller", func() bool {
+		state := buildState(original)
+		return state.AgentRelease == tag && state.Status != service.RecoveryUnreachable
+	})
+	original.request(t, "POST", "/api/v1/recovery/actions", service.RecoveryDecision{
+		Action: service.RecoveryReconcileNodeAgent, ID: buildID, Token: tag,
+	}, nil, 204)
+	awaitRecovery(t, "Build Node serves the restored Release", func() bool { return buildState(original).AgentRelease == baseline })
 	if _, err := virsh(t.Context(), "destroy", n.spec.Name); err != nil {
 		t.Fatal("could not fence original VM: ", err)
 	}
@@ -429,7 +482,7 @@ func qualifyFencedFallback(t *testing.T, d Distro, n *vm, build Node, buildID st
 	putRecoveryInput(t, dest, "/tmp/qual.kit", backup.kit)
 	putRecoveryInput(t, dest, "/tmp/qual.key", backup.key)
 	sh(t, dest, `umask 077; base64 -d /tmp/qual.b64 >/tmp/qual.backup; rm /tmp/qual.b64`)
-	if r := (installer{release: baseline}).run(t, dest, "--restore", "/tmp/qual.backup", "--recovery-kit", "/tmp/qual.kit", "--recovery-key", "/tmp/qual.key", "--no-firewall"); r.Code != 0 {
+	if r := (installer{release: baseline}).run(t, dest, "--restore", "/tmp/qual.backup", "--recovery-kit", "/tmp/qual.kit", "--recovery-key", "/tmp/qual.key"); r.Code != 0 {
 		t.Fatal("fenced clean-Node restore failed")
 	}
 	sh(t, dest, "rm /tmp/qual.backup /tmp/qual.kit /tmp/qual.key")
@@ -449,24 +502,10 @@ func qualifyFencedFallback(t *testing.T, d Distro, n *vm, build Node, buildID st
 	act(service.RecoveryActivate, "", 204)
 	// Re-point the recorded Build Node's existing enrollment only after fencing.
 	shEnv(t, build, `sed -i "s/^server=.*/server=$SERVER/" /etc/pantalan/agent.conf && systemctl restart pantalan-agent.service`, "SERVER="+api.addr)
-	buildState := func() service.RecoveryNodeInspection {
-		t.Helper()
-		for _, inspection := range api.checklist(t).Inventory.Nodes {
-			if inspection.NodeID == buildID {
-				return inspection
-			}
-		}
-		t.Fatal("restore lost the Build Node registration")
-		return service.RecoveryNodeInspection{}
-	}
 	awaitRecovery(t, "Build Node reconnects to the clean Node", func() bool {
-		state := buildState()
-		return state.AgentRelease != "" && state.Status != service.RecoveryUnreachable
+		state := buildState(api)
+		return state.AgentRelease == baseline && state.Status != service.RecoveryUnreachable
 	})
-	api.request(t, "POST", "/api/v1/recovery/actions", service.RecoveryDecision{
-		Action: service.RecoveryReconcileNodeAgent, ID: buildID, Token: buildState().AgentRelease,
-	}, nil, 204)
-	awaitRecovery(t, "Build Node serves the restored Release", func() bool { return buildState().AgentRelease == baseline })
 	makeDrillRepo(t, dest)
 	act(service.RecoveryDeployStateless, strings.TrimPrefix(probe, "/api/v1/apps/"), 204)
 	deployment := api.deploy(t, probe)

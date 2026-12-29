@@ -13,14 +13,14 @@ try {
   await page.getByLabel("Password").fill(input.password);
   const button = (name, scope = page) => scope.getByRole("button", { name, exact: true });
   await button("Sign in").click();
+  const upgrading = input.phase === "upgrade";
   const appVolumePhase = input.phase.startsWith("volume-");
-  if (appVolumePhase) {
+  if (upgrading || appVolumePhase) {
     await page.waitForURL((url) => !url.pathname.startsWith("/login"));
   }
   if (
-    !appVolumePhase ||
-    input.phase === "volume-activate" ||
-    input.phase.startsWith("volume-dns")
+    !upgrading &&
+    (!appVolumePhase || input.phase === "volume-activate" || input.phase.startsWith("volume-dns"))
   ) {
     await page.getByRole("link", { name: "Open recovery checklist" }).click();
     await expect(page.getByRole("heading", { name: "Recovery checklist" })).toBeVisible();
@@ -65,6 +65,23 @@ try {
   }
 
   switch (input.phase) {
+    case "upgrade": {
+      await page.goto(`${input.origin}/settings`);
+      const panel = page.getByRole("region", { name: "Upgrades", exact: true });
+      await button("Check now", panel).click();
+      await button(`Upgrade to ${input.target}`, panel).click();
+      const dialog = page.getByRole("dialog", { name: `Upgrade to ${input.target}?` });
+      const [response] = await Promise.all([
+        page.waitForResponse(
+          (r) => new URL(r.url()).pathname === "/api/v1/upgrade" && r.request().method() === "POST",
+          { timeout: 30_000 },
+        ),
+        button("Upgrade", dialog).click(),
+      ]);
+      expect(response.status()).toBe(202);
+      expect(response.request().postDataJSON()).toEqual({ release: input.target });
+      break;
+    }
     case "volume-activate":
       await expect(button("Activate resolved resources")).toBeDisabled();
       await decide("Mark access reviewed");

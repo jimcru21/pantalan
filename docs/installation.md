@@ -218,7 +218,13 @@ The unit file is rewritten on every run; your own changes in
    and the Admin access you will check afterwards. Allow free space for
    the verified downloads and a complete Local recovery point without
    deleting existing points. Schedule a window without active builds,
-   Backups or restores.
+   Backups or restores. For a direct SSH hop into the bootstrap Release
+   from a source without the work lock, finish that work and stop
+   `pantalan.service` before running the installer. Docker workloads
+   continue running. Later Releases drain the work before replacing Pantalan.
+   The installer refuses a custom `PANTALAN_DATA_DIR`, additional
+   systemd Environment files, or a mount override it cannot preserve as
+   part of a Local recovery point, even when the default directory still exists.
 3. [Make and retrieve an Installation Backup](administration.md#create-and-verify-an-installation-backup)
    off the Node. Check that you can retrieve it and use the matching
    Recovery Kit. [Verify and submit a fresh receipt](administration.md#submit-a-verification-receipt)
@@ -359,8 +365,14 @@ anything. The command restores the matching Release, service, settings,
 identity and SQLite state, not Volume files or Database contents.
 
 If interrupted, run the same `restore` command with the same point ID.
-Pantalan cannot start normally while replacement is incomplete. After
-recovery, sign in with the restored Admin credentials: old Dashboard sessions
+Pantalan cannot start normally while replacement is incomplete. A legacy
+bootstrap source without Recovery Mode is restored offline and stays fenced.
+Correct the cause of the failed Upgrade, then retry the exact bootstrap
+installer named by the recovery command. It starts the Recovery checklist,
+not ordinary startup. Do not start the older service or remove the fence.
+If the bootstrap still cannot run, leave the original fenced.
+
+Once the Dashboard is in Recovery Mode, sign in with the restored Admin credentials: old Dashboard sessions
 are no longer valid. Review Admin access, Node trust, workload credentials
 and external connections before acknowledging the credential risk. Rotate
 revived credentials with the affected clients and providers; a newer workload
@@ -410,9 +422,12 @@ Upgrade's and the Firewall's root helper's too) and `/usr/local/bin/pantalan`. I
 database, TLS certificate and builds), your `pantalan.service.d/` drop-ins,
 the app containers (`label=pantalan.app`, which listen only on loopback),
 the Project networks (`label=pantalan.project`), the `pantalan/*` images
-and the `pantalan` user. Running the install command
-again brings it all back as it was: the same Admin and password, Admin
-Token, certificate and apps, with no `--admin-user` needed.
+and the `pantalan` user. Reinstall the **same Release** to bring it back,
+with the same Admin and password, Admin Token, certificate and Apps.
+Then take the supported Upgrade path if you want to move to a newer
+Release. If an earlier uninstall did not record its Release, the installer
+refuses to open the retained state as a fresh installation; identify and
+recover its originating Release before trying an Upgrade.
 
 ```sh
 sudo sh install.sh --purge

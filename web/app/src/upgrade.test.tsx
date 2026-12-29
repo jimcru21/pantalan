@@ -273,7 +273,8 @@ describe("Upgrading from the Upgrades panel", () => {
       api: {
         ...upgradeApi(newer()),
         "GET /api/v1/upgrade": () => json<Upgrade>(upgrading ? running() : newer()),
-        "POST /api/v1/upgrade": () => {
+        "POST /api/v1/upgrade": async (request) => {
+          expect(await request.json()).toEqual({ release: "v1.3.0" });
           upgrading = true;
           return json<Upgrade>(running(), { status: 202 });
         },

@@ -99,6 +99,11 @@ func (c *Client) InstallationToken(ctx context.Context, appID int64, privateKey 
 func (c *Client) PublishedReleases(ctx context.Context, running string) ([]service.Release, error) {
 	const path = "/repos/jimcru21/pantalan/releases"
 	var releases []service.Release
+	type policy struct {
+		index int
+		url   string
+	}
+	var policies []policy
 	for page := 1; ; page++ {
 		var out []struct {
 			Tag        string `json:"tag_name"`
@@ -118,13 +123,10 @@ func (c *Client) PublishedReleases(ctx context.Context, running string) ([]servi
 			}
 			release := service.Release{Tag: r.Tag}
 			if domain.NewerRelease(r.Tag, running) {
+				release.PolicyUnavailable = true
 				for _, asset := range r.Assets {
 					if asset.Name == "upgrade-path" {
-						var err error
-						release.From, release.Bootstrap, err = c.releaseSources(ctx, r.Tag, asset.URL)
-						if err != nil {
-							return nil, fmt.Errorf("%w: read Upgrade policy for %s: %w", service.ErrGitHub, r.Tag, err)
-						}
+						policies = append(policies, policy{len(releases), asset.URL})
 						break
 					}
 				}
@@ -132,9 +134,32 @@ func (c *Client) PublishedReleases(ctx context.Context, running string) ([]servi
 			releases = append(releases, release)
 		}
 		if len(out) < perPage {
-			return releases, nil
+			break
 		}
 	}
+	// Verify lower hops first so a slow later policy cannot hide the entry hop.
+	slices.SortFunc(policies, func(a, b policy) int {
+		if domain.NewerRelease(releases[a.index].Tag, releases[b.index].Tag) {
+			return 1
+		}
+		if domain.NewerRelease(releases[b.index].Tag, releases[a.index].Tag) {
+			return -1
+		}
+		return 0
+	})
+	for _, p := range policies {
+		if ctx.Err() != nil {
+			break
+		}
+		release := &releases[p.index]
+		query, cancel := context.WithTimeout(ctx, 3*time.Second)
+		from, bootstrap, err := c.releaseSources(query, release.Tag, p.url)
+		cancel()
+		if err == nil {
+			release.From, release.Bootstrap, release.PolicyUnavailable = from, bootstrap, false
+		}
+	}
+	return releases, nil
 }
 
 // A policy is one line: target, designated bootstrap, then accepted sources.

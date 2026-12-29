@@ -204,65 +204,107 @@ func TestUpgradeFromThePreviousRelease(t *testing.T) {
 	if previousTag == "" {
 		t.Skip(noPreviousReason)
 	}
+	sources := exactUpgradeSources
+	if len(sources) == 0 {
+		sources = []string{previousTag}
+	}
 	forEachDistro(t, func(t *testing.T, d Distro) {
-		n := substrate.Boot(t, d, Bare)
-		r := installer{published: previousTag}.run(t, n, "--admin-user", "alice")
-		if r.Code != 0 {
-			t.Fatalf("installing the published %s exited %d", previousTag, r.Code)
+		for _, from := range sources {
+			t.Run(from, func(t *testing.T) { upgradeFromPublished(t, d, from) })
 		}
-		first := parseSummary(t, r.Output())
-		if newerTag != "" {
-			r := (installer{release: newerTag}).run(t, n)
-			assertFailedNaming(t, r, "Cannot Upgrade directly", previousTag, newerTag, tag, "Nothing was changed")
-			sh(t, n, "test \"$(pantalan version)\" = "+shellQuote(previousTag))
-			assertServiceRunning(t, n)
-			sh(t, n, "test \"$(pantalan admin show)\" = alice")
-			assertAdminSignsIn(t, net.JoinHostPort(n.Addr(), "8443"), installed{
-				AdminUser: "alice", AdminPassword: first.AdminPassword,
-				Fingerprint: first.Fingerprint,
-			})
-		}
-		// Not assertBinaryVersion: a release before the Railpack pin installs no railpack.
-		if got := sh(t, n, "/usr/local/bin/pantalan version"); got != previousTag {
-			t.Errorf("pantalan version = %q, want the published %q", got, previousTag)
-		}
-		// shortcut: no planted App, since v0.1.0 has no Projects API and migration
-		// 0003 drops its Apps by design; plant one again once the previous release has Projects.
+	})
+}
 
-		sh(t, n, `ufw disable
+func upgradeFromPublished(t *testing.T, d Distro, previousTag string) {
+	t.Helper()
+	n := substrate.Boot(t, d, Bare)
+	r := installer{published: previousTag}.run(t, n, "--admin-user", "alice")
+	if r.Code != 0 {
+		t.Fatalf("installing the published %s exited %d", previousTag, r.Code)
+	}
+	first := parseSummary(t, r.Output())
+	if newerTag != "" {
+		r := (installer{release: newerTag}).run(t, n)
+		assertFailedNaming(t, r, "Cannot Upgrade directly", previousTag, newerTag, tag, "Nothing was changed")
+		sh(t, n, "test \"$(pantalan version)\" = "+shellQuote(previousTag))
+		assertServiceRunning(t, n)
+		sh(t, n, "test \"$(pantalan admin show)\" = alice")
+		assertAdminSignsIn(t, net.JoinHostPort(n.Addr(), "8443"), installed{
+			AdminUser: "alice", AdminPassword: first.AdminPassword,
+			Fingerprint: first.Fingerprint,
+		})
+	}
+	// Not assertBinaryVersion: a release before the Railpack pin installs no railpack.
+	if got := sh(t, n, "/usr/local/bin/pantalan version"); got != previousTag {
+		t.Errorf("pantalan version = %q, want the published %q", got, previousTag)
+	}
+	// shortcut: no planted App, since v0.1.0 has no Projects API and migration
+	// 0003 drops its Apps by design; plant one again once the previous release has Projects.
+
+	sh(t, n, `ufw disable
 			ufw delete allow 22/tcp
 			ufw allow from 192.0.2.1 to any port 22 proto tcp comment office`)
-		before := operatorRules(t, n)
-		if tag != bootstrapTag {
-			prepareVerifiedUpgrade(t, n)
+	before := operatorRules(t, n)
+	if tag != bootstrapTag {
+		prepareVerifiedUpgrade(t, n)
+	}
+	previous := localRecoverySource(t, n)
+	legacy := false
+	if tag == bootstrapTag {
+		gate := n.Run(t, Cmd{Script: "pantalan local-recovery work-lock"})
+		legacy = gate.Code != 0 || strings.TrimSpace(gate.Stdout) != "pantalan-upgrade-lock-v1"
+		if legacy {
+			assertFailedNaming(t, installer{}.run(t, n), "stop pantalan.service", "Nothing was changed")
+			assertServiceRunning(t, n)
+			sh(t, n, "systemctl stop pantalan.service")
 		}
-		previous := localRecoverySource(t, n)
+	}
 
-		r = installer{}.run(t, n)
-		if r.Code != 0 {
-			t.Fatalf("upgrade from %s exited %d", previousTag, r.Code)
-		}
-		if from, to := parseUpgradeSummary(t, r.Output()); from != previousTag || to != tag {
-			t.Errorf("the summary says Upgraded %s → %s, want %s → %s", from, to, previousTag, tag)
-		}
-		if line := summaryField(t, r.Output(), "firewall"); !strings.HasPrefix(line, "off, and left so (ufw is inactive); ") {
-			t.Errorf("the summary does not say ufw was left off: %q", line)
-		}
-		if after := operatorRules(t, n); after != before {
-			t.Errorf("the Upgrade changed the Admin's rules from\n%s\nto\n%s", before, after)
-		}
-		assertLocalRecoveryPoint(t, n, previousTag, previous)
-		t.Logf("SQLite migration snapshots after the Upgrade: %s", sh(t, n,
-			`find /var/lib/pantalan -maxdepth 1 -name 'pantalan.db.bak-*' -printf '%f\n'`))
-		assertInstalled(t, n, installed{
-			Version:       tag,
-			DashboardPort: 8443,
-			Fingerprint:   first.Fingerprint,
-			AdminUser:     "alice",
-			AdminPassword: first.AdminPassword,
-			Firewall:      firewall{State: ufwStaged, SSH: []int{}},
-		})
+	r = installer{}.run(t, n)
+	if r.Code != 0 {
+		t.Fatalf("upgrade from %s exited %d", previousTag, r.Code)
+	}
+	if from, to := parseUpgradeSummary(t, r.Output()); from != previousTag || to != tag {
+		t.Errorf("the summary says Upgraded %s → %s, want %s → %s", from, to, previousTag, tag)
+	}
+	if line := summaryField(t, r.Output(), "firewall"); !strings.HasPrefix(line, "off, and left so (ufw is inactive); ") {
+		t.Errorf("the summary does not say ufw was left off: %q", line)
+	}
+	if after := operatorRules(t, n); after != before {
+		t.Errorf("the Upgrade changed the Admin's rules from\n%s\nto\n%s", before, after)
+	}
+	point := assertLocalRecoveryPoint(t, n, previousTag, previous)
+	t.Logf("SQLite migration snapshots after the Upgrade: %s", sh(t, n,
+		`find /var/lib/pantalan -maxdepth 1 -name 'pantalan.db.bak-*' -printf '%f\n'`))
+	assertInstalled(t, n, installed{
+		Version:       tag,
+		DashboardPort: 8443,
+		Fingerprint:   first.Fingerprint,
+		AdminUser:     "alice",
+		AdminPassword: first.AdminPassword,
+		Firewall:      firewall{State: ufwStaged, SSH: []int{}},
 	})
+	if legacy {
+		shEnv(t, n, `set -eu
+ printf '%s\n' "$POINT" | unshare -n /usr/local/sbin/pantalan-recover restore "$POINT"
+ ! systemctl is-active --quiet pantalan.service
+ test "$(pantalan version)" = "$SOURCE"`, "POINT="+point.ID, "SOURCE="+previousTag)
+		if got := localRecoverySource(t, n); got != previous {
+			t.Fatal("offline legacy recovery did not restore the exact source")
+		}
+		if vm, ok := n.(*vm); ok {
+			vm.Reboot(t)
+			sh(t, n, "! systemctl is-active --quiet pantalan.service")
+		}
+		r := installer{}.run(t, n)
+		if r.Code != 0 || !strings.Contains(r.Output(), "Pantalan is in Recovery Mode") {
+			t.Fatalf("retrying the designated bootstrap did not start Recovery Mode: %s", r.Output())
+		}
+		status, body := api(t, n, "GET", "/api/v1/recovery")
+		if status != 200 || !strings.Contains(body, `"recovery_mode":true`) {
+			t.Fatal("the bootstrap retry entered ordinary startup")
+		}
+	}
 }
 
 // assertUfwRulesLoaded: ufw is running and its user rules for ports are in

@@ -29,7 +29,8 @@ var embedded embed.FS
 // Store implements service.AppRepository, service.ProjectRepository,
 // service.DeploymentRepository and service.Credentials.
 type Store struct {
-	db *sql.DB
+	db  *sql.DB
+	dir string
 }
 
 // Open opens the database in dataDir, creating the directory (0750) and the
@@ -69,7 +70,7 @@ func open(ctx context.Context, dataDir string, migrations fs.FS) (*Store, error)
 		db.Close()
 		return nil, fmt.Errorf("migrate %s: %w", path, err)
 	}
-	return &Store{db: db}, nil
+	return &Store{db: db, dir: dataDir}, nil
 }
 
 // OpenCurrent opens an existing database for writes without applying migrations.
@@ -101,7 +102,7 @@ func OpenCurrent(ctx context.Context, dataDir string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
-	return &Store{db: db}, nil
+	return &Store{db: db, dir: dataDir}, nil
 }
 
 // OpenReadOnly opens the database in dataDir only to read it: it creates

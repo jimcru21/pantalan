@@ -115,6 +115,7 @@ export interface RecoveryAppInspection {
   restored_stopped?: boolean;
   saved_stopped?: boolean;
   idle?: boolean;
+  blocked_node_id?: string;
 }
 export interface RecoveryDatabaseInspection {
   database_id: string;
@@ -124,6 +125,8 @@ export interface RecoveryDatabaseInspection {
   volume_name?: string;
   volume_present: boolean;
   saved_stopped?: boolean;
+  blocked_node_id?: string;
+  credential_status?: string;
 }
 
 //////////
@@ -177,6 +180,7 @@ export interface RecoveryDecision {
   id?: string;
   public_ip?: string;
   token?: string;
+  credentials_reviewed?: boolean;
 }
 
 //////////
