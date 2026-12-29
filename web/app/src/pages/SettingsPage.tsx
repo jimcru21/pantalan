@@ -11,6 +11,7 @@ import { CloudflareConnectionPanel } from "@/settings/CloudflareConnectionPanel"
 import { DashboardDomainPanel } from "@/settings/DashboardDomainPanel";
 import { InstallationBackupKeysPanel } from "@/settings/InstallationBackupKeysPanel";
 import { InstallationBackupsPanel } from "@/settings/InstallationBackupsPanel";
+import { InstallationBackupVerificationPanel } from "@/settings/InstallationBackupVerificationPanel";
 import { PasswordPanel } from "@/settings/PasswordPanel";
 import { SettingsDraftGuard } from "@/settings/SettingsDraftGuard";
 import { UpgradesPanel } from "@/settings/UpgradesPanel";
@@ -74,6 +75,7 @@ export function SettingsPage() {
                 <BackupDestinationPanel />
                 <InstallationBackupKeysPanel />
                 <InstallationBackupsPanel />
+                <InstallationBackupVerificationPanel />
               </>
             )}
           </SettingsGroup>

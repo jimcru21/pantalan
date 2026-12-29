@@ -935,6 +935,97 @@ or choose another retained copy, and check Release compatibility. Do not
 bypass verification. A successful verification does not test a recovery
 or prove that any workload data is recoverable.
 
+### Submit a Verification receipt
+
+A Verification receipt records successful full verification of one
+retrieved off-Node copy. It is not an upload confirmation. It does not
+prove the copy is still available, that restoration succeeds, or that
+separate Database Backups and Volume Backups exist.
+
+1. On a trusted machine **other than the installation Node**, create a
+   dedicated Ed25519 verifier key, separate from the Recovery Key and
+   the installation signing key. Keep the private file protected:
+
+   ```sh
+   umask 077
+   openssl genpkey -algorithm ED25519 -out verifier-private.pem
+   openssl pkey -in verifier-private.pem -pubout -out verifier-public.pem
+   ```
+
+2. In **Settings → System → Installation Backup verification**, register
+   `verifier-public.pem`. The displayed fingerprint is the SHA-256 digest
+   of the 32-byte Ed25519 public key. Compare it with the output of
+   `openssl pkey -pubin -in verifier-public.pem -outform DER | tail -c 32 | openssl dgst -sha256`
+   on the trusted machine. SSH administrators can instead transfer
+   **only the public key** and run:
+
+   ```sh
+   sudo pantalan installation-backup set-verifier verifier-public.pem
+   ```
+
+3. Retrieve the exact manual or S3 copy from independent storage as
+   described [above](#create-and-verify-an-installation-backup). On the
+   trusted machine, run full verification with the private verifier key
+   and the independent Recovery Kit. For an external recipient, append
+   its `age-key.txt` as with ordinary verification.
+
+   ```sh
+   pantalan installation-backup verify --verifier-key verifier-private.pem \
+     node.pantalan-backup pantalan-recovery.txt > receipt.json
+   ```
+
+   A failed verification writes no receipt. Do not copy the Recovery Kit,
+   Recovery Key or verifier private key to Pantalan. Keep both machines'
+   clocks accurate.
+
+4. Import **only** `receipt.json` in **Installation Backup verification**,
+   or copy the receipt to the installation Node and use SSH:
+
+   ```sh
+   sudo pantalan installation-backup import-receipt receipt.json
+   sudo pantalan installation-backup receipt-status
+   ```
+
+   A receipt binds the artifact's SHA-256 digest, installation ID,
+   originating Release, Recovery Kit recipient, signed capture time and
+   verification time. Pantalan checks both times against its own clock:
+   neither may be in the future, neither can be more than 24 hours old,
+   and capture cannot be later than verification. Reverification or
+   re-import cannot renew an old capture. Capture and verify a new backup
+   if the current one is too old or predates the installed Release or
+   current Recovery Kit.
+
+To retire or replace a verifier, use **Revoke verifier** or register a
+replacement public key in the same section. SSH administrators can use
+`pantalan installation-backup revoke-verifier` or `set-verifier` again.
+Revocation and replacement clear the imported receipt; they do not
+rotate the Recovery Kit or change encrypted copies. Generate a new
+verifier key if the old private key is lost or compromised. After recovery
+from older installation state, review the restored verifier trust along
+with restored credentials.
+
+**Automation.** On the trusted verifier, use the same retrieval and
+verification procedure. Give the submission client access to the signed
+JSON only. With the Admin Token and a trusted HTTPS connection, use:
+
+```sh
+curl --fail-with-body --request POST \
+  --header "Authorization: Bearer $PANTALAN_ADMIN_TOKEN" \
+  --header 'Content-Type: application/json' --data-binary @receipt.json \
+  "$PANTALAN_URL/api/v1/installation-backup-verification"
+```
+
+`GET` on that path reads the same status without accepting new evidence.
+A successful response is `200` with `valid`, `verifier_revision`, and,
+when present, `verifier_fingerprint`, the imported `receipt` claims, or a
+`reason` and actionable `message`. An invalid submission returns `400`
+with `field: "receipt"` and does not replace the current receipt.
+`PUT /api/v1/installation-backup-verification/verifier` takes
+`{"previous_revision": 0, "public_key": "<PUBLIC KEY PEM>"}` to enroll
+the first key. Use the revision from the current status for replacements
+or send an explicitly empty `public_key` to revoke. Reload status if it
+returns `409` because the verifier or Recovery Kit changed.
+
 ### Restore on a clean Node
 
 1. **Prepare the replacement and fence the original.** Keep the

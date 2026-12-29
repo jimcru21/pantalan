@@ -8,6 +8,7 @@ import {
   useInstallationBackupKeys,
 } from "@/api/installation-backup-keys";
 import { refreshInstallationBackups } from "@/api/installation-backups";
+import { refreshInstallationBackupVerification } from "@/api/installation-backup-verification";
 import { installationBackupKeysPath } from "@/api/paths";
 import { Modal } from "@/components/dialog";
 import { FormAlert } from "@/components/form";
@@ -65,6 +66,7 @@ export function InstallationBackupKeysPanel() {
       await Promise.all([
         client.invalidateQueries({ queryKey: installationBackupKeysQuery }),
         refreshInstallationBackups(client),
+        refreshInstallationBackupVerification(client),
       ]);
       setBusy(false);
     }

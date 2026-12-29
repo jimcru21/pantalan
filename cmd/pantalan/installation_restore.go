@@ -27,7 +27,7 @@ func stageInstallationRestore(ctx context.Context, inv invocation) error {
 	dir := inv.args[1]
 	digest := sha256.New()
 	inv.args = inv.args[1:]
-	verified, err := verifyInstallationBackup(ctx, inv, installationBackupState(), digest)
+	verified, err := verifyInstallationBackup(ctx, inv, installationBackupState(), digest, "")
 	if err != nil {
 		return err
 	}

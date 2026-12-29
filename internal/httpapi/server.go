@@ -39,6 +39,7 @@ type Deps struct {
 	// Databases runs the Projects' Databases.
 	Databases              *service.DatabaseService
 	InstallationBackupKeys *service.InstallationBackupKeyService
+	BackupVerification     *service.InstallationBackupVerificationService
 	InstallationBackups    *service.InstallationBackupService
 	VolumeRestore          *service.VolumeRestorePreparer
 	Deployer               *service.Deployer
@@ -267,6 +268,9 @@ func NewHandler(deps Deps) http.Handler {
 	api.HandleFunc("GET /api/v1/installation-backup-keys", h.installationBackupKeys)
 	api.HandleFunc("POST /api/v1/installation-backup-keys", h.generateRecoveryKit)
 	api.HandleFunc("POST /api/v1/installation-backup-keys/confirm", h.confirmRecoveryKit)
+	api.HandleFunc("GET /api/v1/installation-backup-verification", h.installationBackupVerification)
+	api.HandleFunc("POST /api/v1/installation-backup-verification", h.importInstallationBackupReceipt)
+	api.HandleFunc("PUT /api/v1/installation-backup-verification/verifier", h.setInstallationBackupVerifier)
 	api.HandleFunc("GET /api/v1/installation-backups", h.installationBackupStatus)
 	api.HandleFunc("POST /api/v1/installation-backups", h.createInstallationBackup)
 	api.HandleFunc("PUT /api/v1/installation-backups/schedule", h.setInstallationBackupSchedule)

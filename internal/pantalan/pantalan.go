@@ -43,6 +43,7 @@ type Store interface {
 	service.CloudflareConnections
 	service.BackupDestinations
 	service.InstallationBackupKeyStore
+	service.InstallationBackupVerificationStore
 	service.InstallationBackupStore
 	service.ImageCleanupStore
 	service.SSHBanStore
@@ -406,6 +407,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	}
 	builders := nodes.Builders(e.Builders, e.BuildNodeBuilders, e.BuildNodeRegistry, r.BuildNodeRegistryRelay)
 	backupKeys := service.NewInstallationBackupKeyService(store, store)
+	backupVerification := service.NewInstallationBackupVerificationService(store, e.Version, e.Now)
 	deployer := service.NewDeployer(service.DeployerDeps{
 		Recovery:              recovery,
 		VolumeCaptures:        store,
@@ -563,6 +565,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		DashboardPort:          e.DashboardPort,
 		Databases:              databases,
 		InstallationBackupKeys: backupKeys,
+		BackupVerification:     backupVerification,
 		InstallationBackups:    installationBackups,
 		VolumeRestore:          r.VolumeRestore,
 		Deployer:               deployer,

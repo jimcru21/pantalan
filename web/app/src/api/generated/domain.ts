@@ -1129,6 +1129,40 @@ export interface InstallationBackupKeyRecord {
 }
 
 //////////
+// source: installation_backup_receipt.go
+
+/**
+ * VerificationReceiptPayload is the public evidence signed by the independent verifier.
+ */
+export interface VerificationReceiptPayload {
+  version: number /* int */;
+  artifact_digest: string;
+  installation_id: string;
+  release: string;
+  recipient_fingerprint: string;
+  captured_at: string /* RFC 3339 */;
+  verified_at: string /* RFC 3339 */;
+}
+/**
+ * VerificationReceipt is the versioned off-Node evidence. Signature is base64 Ed25519.
+ */
+export interface VerificationReceipt {
+  payload: VerificationReceiptPayload;
+  signature: string;
+}
+/**
+ * InstallationBackupVerification is evaluated against current trust and time on every read.
+ */
+export interface InstallationBackupVerification {
+  verifier_revision: number /* int */;
+  verifier_fingerprint?: string;
+  receipt?: VerificationReceiptPayload;
+  valid: boolean;
+  reason?: string;
+  message?: string;
+}
+
+//////////
 // source: local_image.go
 
 /**
