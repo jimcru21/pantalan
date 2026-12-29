@@ -49,8 +49,10 @@ systemctl() {
 	case "$*" in
 	show-environment) :;;
 	"show -p MainPID --value pantalan.service") echo 0;;
-	"show pantalan.service "*) printf '%s\n' "FragmentPath=$UNIT_FILE" "NeedDaemonReload=no" \
-		"EnvironmentFiles=$ENV_FILE (ignore_errors=no)" "ExecStart={ path=$BIN ; argv[]=$BIN serve ; }";;
+	"show pantalan.service "*)
+		path_present "$HOST_ROOT$UNIT_FILE" || path_present "$HOST_ROOT$BIN" || return 0
+		printf '%s\n' "FragmentPath=$UNIT_FILE" "NeedDaemonReload=no" \
+			"EnvironmentFiles=$ENV_FILE (ignore_errors=no)" "ExecStart={ path=$BIN ; argv[]=$BIN serve ; }";;
 	*) echo "not stubbed: systemctl $*" >&2; exit 97;;
 	esac
 }
@@ -746,6 +748,13 @@ func TestTheInstalledVersionMakesARunAnUpgradeARepairOrARefusal(t *testing.T) {
 		upgraded string
 	}{
 		{name: "nothing installed", code: 0},
+		{name: "a drop-in prepared before first install", files: map[string]string{
+			"etc/systemd/system/pantalan.service.d/override.conf": "[Service]\nRestartSec=10s\n",
+		}, code: 0},
+		{name: "a drop-in pointing to retained relocated state", files: map[string]string{
+			"etc/systemd/system/pantalan.service.d/override.conf": "[Service]\nEnvironment=PANTALAN_DATA_DIR=/srv/pantalan\n",
+			"srv/pantalan/pantalan.db":                            "retained",
+		}, code: 1, want: []string{"retained installation state has no verified Release"}},
 		{name: "same version", files: reports("v1.2.0"), code: 0, want: []string{
 			"Pantalan v1.2.0 is installed: repairing anything missing.",
 		}},
