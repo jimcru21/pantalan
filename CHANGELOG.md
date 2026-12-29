@@ -7,9 +7,75 @@ a minor release may break the API.
 
 ## [Unreleased]
 
+## [0.22.0] - 2026-12-29
+
+### Upgrading from 0.21.0
+
+- **v0.21.0 is the only supported direct Upgrade source.** Follow the
+  [Upgrade runbook](docs/installation.md#prepare-and-validate-an-upgrade)
+  and use the verified v0.22.0 installer. Finish builds, Backups and
+  restores, then stop `pantalan.service` before running the installer
+  over SSH from v0.21.0. Docker workloads keep their running or stopped
+  state; the Dashboard and proxy can briefly be unavailable.
+- Only **v0.21.0 → v0.22.0** can omit a Verification receipt. That
+  exemption is not a backup: before the hop, use your existing backup
+  procedure and check that you can retrieve and restore the copies
+  independently of the Node. Keep installation state, Database Backups
+  and App Volume Backups separately; Redis needs its own backup plan.
+  Once on v0.22.0, [create and verify an Installation Backup](docs/administration.md#create-and-verify-an-installation-backup)
+  retrieved from independent storage and keep the matching Recovery Kit
+  and verifier private key off the Node. An Installation Backup does not
+  contain Database contents or Volume files.
+- v1.0.0 accepts only v0.22.0 and requires a fresh Verification receipt.
+  A direct v0.21.0 → v1.0.0 Upgrade is unsupported. Exact-asset v1.0.0
+  qualification remains open in [#659](https://github.com/jimcru21/pantalan/issues/659).
+
+### Added
+
+- Create signed, encrypted Installation Backups, download them or schedule
+  daily S3 uploads, and verify retrieved copies on a trusted machine.
+  [Restore on a clean Node](docs/administration.md#restore-on-a-clean-node)
+  with the original fenced, then review and activate resources in
+  Recovery Mode. This does not recreate lost workload data.
+- [Back up and restore an App's complete Volume set](docs/administration.md#recover-app-volumes)
+  with S3, manually or on a daily backup schedule. Capture needs a
+  graceful App stop; it is not a live snapshot. Restore on the same Node
+  with the prior files retained, or on a clean replacement after fencing
+  the source. Verify the files before explicitly starting the App.
+- [Restore PostgreSQL or MariaDB Backups from an exact S3 object](docs/administration.md#restore-a-database-backup-from-s3)
+  using separate read credentials. Pantalan takes a safety Backup
+  before replacing data.
+- Configure an App's [Deployment health check](docs/administration.md#app-deployment-health-checks)
+  path, timeout and grace period. A configured path requires a direct
+  `2xx`; a failed replacement leaves the previous Deployment serving.
 - Roll back a Git App to a successful Deployment's exact image without
   rebuilding. Pantalan protects five distinct Git-built images per App
-  from automatic Local image cleanup.
+  from automatic Local image cleanup. [Rollback](docs/administration.md#roll-back-a-git-app)
+  uses current App settings and does not restore workload data; the
+  exact image must still be available.
+
+### Changed
+
+- The Dashboard and API show the supported next Upgrade and blockers.
+  Unmet prerequisites defer the Upgrade; an attempted failure or Local
+  recovery suspends automatic Upgrades until an Admin explicitly resumes
+  them after review.
+- Before replacement, the installer captures a validated Local recovery
+  point. The root-only `pantalan-recover` command works offline over SSH,
+  even if Pantalan cannot start. It restores the matching Release,
+  settings, identity and SQLite state, losing later installation changes
+  and potentially reviving older credentials. It does not roll back
+  workload data. Points contain plaintext credentials, share the Node's
+  failure risk and have a 256 MiB SQLite image limit. See
+  [Rolling back](docs/installation.md#rolling-back) for the fenced
+  v0.21.0 recovery procedure and the clean-Node fallback.
+
+### Fixed
+
+- Interrupted Template Setups resume provisioning and first Deployments
+  in the saved plan order.
+- On App Node reconnect, Pantalan refreshes the address of the Deployment
+  actually serving each route, including the source route during an App move.
 
 ## [0.21.0] - 2026-12-25
 
@@ -1020,7 +1086,8 @@ Admin account and HTTPS Dashboard, Apps built from git and deployed with
 zero downtime through the API, push to deploy from GitHub, and the Node's
 health in the Dashboard.
 
-[Unreleased]: https://github.com/jimcru21/pantalan/compare/v0.21.0...HEAD
+[Unreleased]: https://github.com/jimcru21/pantalan/compare/v0.22.0...HEAD
+[0.22.0]: https://github.com/jimcru21/pantalan/compare/v0.21.0...v0.22.0
 [0.21.0]: https://github.com/jimcru21/pantalan/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/jimcru21/pantalan/compare/v0.19.1...v0.20.0
 [0.19.1]: https://github.com/jimcru21/pantalan/compare/v0.19.0...v0.19.1
