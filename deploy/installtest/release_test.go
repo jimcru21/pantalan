@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 )
@@ -62,7 +63,7 @@ func (s *releaseServer) baseURL(origin string) string {
 //
 // Shared fixtures are served as downloaded. Otherwise build the working
 // tree locally, or serve only the exact candidate from the Release gate.
-func startReleaseServer(root, listenIP, fixtureOrigin string, tags []string, previous string) (*releaseServer, []string, error) {
+func startReleaseServer(root, listenIP, fixtureOrigin string, tags []string, previous string, publishedTags []string) (*releaseServer, []string, error) {
 	goodDir := fixtureOrigin
 	if goodDir == "" {
 		goodDir = filepath.Join(root, goodOrigin)
@@ -78,8 +79,14 @@ func startReleaseServer(root, listenIP, fixtureOrigin string, tags []string, pre
 			return nil, nil, err
 		}
 	}
-	if err := corruptRelease(filepath.Join(goodDir, tags[0]), filepath.Join(root, corruptOrigin, tags[0]), tags[0]); err != nil {
-		return nil, nil, err
+	corruptTags := tags[:1]
+	if len(tags) == 4 { // the retention drill faults the first Upgrade, not the fresh install
+		corruptTags = tags[:2]
+	}
+	for _, tag := range corruptTags {
+		if err := corruptRelease(filepath.Join(goodDir, tag), filepath.Join(root, corruptOrigin, tag), tag); err != nil {
+			return nil, nil, err
+		}
 	}
 
 	ln, err := net.Listen("tcp", net.JoinHostPort(listenIP, "0"))
@@ -88,6 +95,12 @@ func startReleaseServer(root, listenIP, fixtureOrigin string, tags []string, pre
 	}
 	mux := http.NewServeMux()
 	mux.Handle("/", http.FileServer(http.Dir(root)))
+	for _, published := range publishedTags {
+		if _, ok := releaseVersion(published); ok && !slices.Contains(tags, published) {
+			asset := "/" + published + "/SHA256SUMS"
+			mux.Handle("/"+goodOrigin+asset, http.RedirectHandler(publishedReleases+asset, http.StatusTemporaryRedirect))
+		}
+	}
 	mux.HandleFunc("GET /api/repos/jimcru21/pantalan/releases", func(w http.ResponseWriter, r *http.Request) {
 		type asset struct {
 			Name string `json:"name"`

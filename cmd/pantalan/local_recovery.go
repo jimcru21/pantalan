@@ -1,0 +1,74 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+
+	"github.com/pantalan/pantalan/internal/localrecovery"
+	"github.com/pantalan/pantalan/internal/store/sqlite"
+)
+
+func localRecoveryCmd(ctx context.Context, inv invocation) int {
+	// The child inherits only an output descriptor into the private point.
+	// Open live SQLite as its owner, so even SQLite's WAL sidecar handling
+	// cannot leave a root-owned file in the service's data directory.
+	if len(inv.args) == 1 && inv.args[0] == "snapshot" {
+		if err := becomeDataDirOwner(localrecovery.DataDir); err != nil {
+			return fail(inv, err)
+		}
+		// shortcut: the existing in-memory capture is capped at 256 MiB;
+		// switch to a streaming SQLite backup when supporting larger images.
+		image, err := sqlite.CaptureInstallation(ctx, localrecovery.DataDir)
+		if err == nil {
+			_, err = inv.stdio.Out.Write(image)
+		}
+		if err != nil {
+			return fail(inv, err)
+		}
+		return 0
+	}
+	if os.Geteuid() != 0 {
+		return fail(inv, fmt.Errorf("Local recovery points may only be accessed by root"))
+	}
+	var result any
+	var err error
+	switch {
+	case len(inv.args) == 3 && inv.args[0] == "capture":
+		// The candidate is in the installer's private download directory.
+		// Pass the executable by fd and never open that directory to the
+		// service user. The child drops privilege before reading SQLite.
+		self, err := os.Open("/proc/self/exe")
+		if err != nil {
+			return fail(inv, err)
+		}
+		defer self.Close()
+		point, err := localrecovery.Capture(ctx, inv.args[1], inv.args[2], func(out *os.File) error {
+			child := exec.CommandContext(ctx, "/proc/self/fd/3", "local-recovery", "snapshot")
+			child.ExtraFiles = []*os.File{self}
+			child.Stdout, child.Stderr = out, inv.stdio.Err
+			return child.Run()
+		})
+		if err != nil {
+			return fail(inv, err)
+		}
+		fmt.Fprintf(inv.stdio.Out, "Captured Local recovery point %s.\n", point.ID)
+		return 0
+	case len(inv.args) == 1 && inv.args[0] == "list":
+		result, err = localrecovery.List(ctx)
+	case len(inv.args) == 2 && inv.args[0] == "validate":
+		result, err = localrecovery.Validate(ctx, inv.args[1])
+	default:
+		fmt.Fprintln(inv.stdio.Err, "Usage: pantalan local-recovery list | validate <point-id>")
+		return 2
+	}
+	if err == nil {
+		err = json.NewEncoder(inv.stdio.Out).Encode(result)
+	}
+	if err != nil {
+		return fail(inv, err)
+	}
+	return 0
+}

@@ -277,6 +277,52 @@ them every path skips:
 INSTALLTEST_VM_DIR=/var/lib/libvirt/images/pantalan-installtest make installtest-vm
 ```
 
+### Qualify Local recovery point capture
+
+```sh
+INSTALLTEST_LOCAL_RECOVERY=1 INSTALLTEST_VM_REQUIRED=1 INSTALLTEST_SUBSTRATE=vm \
+INSTALLTEST_DISTROS=debian-12 go test -tags installtest -count=1 -v -timeout 15m \
+  ./deploy/installtest/ -run '^TestVMLocalRecoveryCapture$'
+```
+
+This uses four local fixture Releases to exercise live SQLite writes,
+interruption, low space, three successful captures, retention and
+integrity. It supplements `TestUpgradeFromThePreviousRelease`, which
+uses the published predecessor and the candidate Release assets.
+
+An Upgrade downloads the originating Release's `SHA256SUMS`, not its
+binary, to check the installed binary before replacing anything. Local
+recovery points are under `/var/lib/pantalan-recovery`, separate from
+`pantalan.db.bak-*`. Keep that directory private: points contain plaintext
+credentials. The installer will not prune a usable point to make space.
+`--uninstall` retains the points; `--purge` deletes them.
+
+The offline inventory convention for recovery tooling is:
+
+- `pantalan local-recovery list` returns a JSON array, newest usable point
+  first; `pantalan local-recovery validate <point-id>` returns the selected
+  point's JSON or fails. Both require root. A recovery launcher must use its
+  own trusted, independent executable, not the active installation's
+  `pantalan`.
+- Each completed directory has `manifest.json` (format 1, ID, Release,
+  UTC `capturedAt`, architecture and `files`), `manifest.sha256` and a
+  `files/` tree.
+  Manifest file keys are absolute installation paths without the leading
+  slash. Values give SHA-256, permission bits, UID and GID to restore;
+  stored copies themselves stay root-only. Optional managed files absent
+  from the manifest were absent from the source. Never restore an entire
+  directory such as `/var/lib/pantalan`; only the validated members.
+- Validation checks the saved binary, standalone SQLite state and
+  compatibility, required settings, Dashboard TLS identity and all
+  inventory digests. `.capture-*` directories are never usable points.
+  Before replacement, validate the selected ID again while holding
+  `/run/pantalan-installer.lock`. Do not reuse the active database's
+  `-wal` or `-shm` sidecars.
+- Capture supports the installer's fixed paths and uses the same 256 MiB
+  consistent SQLite image limit as Installation Backup capture. Workload
+  storage, Database Backup dumps, Volume Backups, and arbitrary paths
+  referenced from custom systemd overrides are not captured.
+
 ### Drill a clean-Node recovery
 
 Run on a disposable Linux Docker host with the installer prerequisites above,

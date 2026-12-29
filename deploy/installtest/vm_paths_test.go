@@ -69,6 +69,7 @@ func TestVMInstallRebootUpgradeUninstallPurge(t *testing.T) {
 			}},
 			{"upgrade", func(t *testing.T) {
 				needNewerRelease(t) // the release gate upgrades from the previous release instead
+				previous := localRecoverySource(t, n)
 				r := installer{release: newerTag}.run(t, n)
 				if r.Code != 0 {
 					t.Fatalf("upgrade exited %d", r.Code)
@@ -76,6 +77,7 @@ func TestVMInstallRebootUpgradeUninstallPurge(t *testing.T) {
 				if from, to := parseUpgradeSummary(t, r.Output()); from != tag || to != newerTag {
 					t.Errorf("the summary says Upgraded %s → %s, want %s → %s", from, to, tag, newerTag)
 				}
+				assertLocalRecoveryPoint(t, n, tag, previous)
 				want.Version = newerTag
 				assertInstalled(t, n, want)
 				if got := openDashboard(t, dashboard, want.Fingerprint, session); got != http.StatusOK {
@@ -222,6 +224,7 @@ func TestUpgradeFromThePreviousRelease(t *testing.T) {
 			ufw delete allow 22/tcp
 			ufw allow from 192.0.2.1 to any port 22 proto tcp comment office`)
 		before := operatorRules(t, n)
+		previous := localRecoverySource(t, n)
 
 		r = installer{}.run(t, n)
 		if r.Code != 0 {
@@ -236,6 +239,9 @@ func TestUpgradeFromThePreviousRelease(t *testing.T) {
 		if after := operatorRules(t, n); after != before {
 			t.Errorf("the Upgrade changed the Admin's rules from\n%s\nto\n%s", before, after)
 		}
+		assertLocalRecoveryPoint(t, n, previousTag, previous)
+		t.Logf("SQLite migration snapshots after the Upgrade: %s", sh(t, n,
+			`find /var/lib/pantalan -maxdepth 1 -name 'pantalan.db.bak-*' -printf '%f\n'`))
 		assertInstalled(t, n, installed{
 			Version:       tag,
 			DashboardPort: 8443,

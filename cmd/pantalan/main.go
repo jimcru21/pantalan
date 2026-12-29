@@ -121,6 +121,7 @@ var commands = map[string]command{
 	"tls":                      {opensDataDir: true, run: tlsCmd},
 	"installation-backup-keys": {opensDataDir: true, run: installationBackupKeysCmd},
 	"installation-backup":      {run: installationBackupCmd},
+	"local-recovery":           {run: localRecoveryCmd}, // the installer's root-only Local recovery inventory
 	// Stays root: it runs the installer (ADR 0013).
 	"upgrade": {run: upgradeCmd},
 	"version": {run: versionCmd},
@@ -170,6 +171,7 @@ Commands:
   installation-backup       create or verify an Installation Backup; manage Verification receipts
   upgrade   run the requested Upgrade (what pantalan-upgrade.service runs)
   version   print the version
+  local-recovery            list or validate Local recovery points as root
 `
 
 // usage refuses to guess: a bare or mistyped command must never start a

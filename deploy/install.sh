@@ -38,6 +38,7 @@ ENV_FILE=$CONFIG_DIR/pantalan.env
 # env file is there earlier, so it doesn't tell a finished install.
 FINISHED_FILE=$CONFIG_DIR/installed
 DATA_DIR=/var/lib/pantalan
+LOCAL_RECOVERY_DIR=/var/lib/pantalan-recovery
 UNIT_FILE=/etc/systemd/system/pantalan.service
 DROPIN_DIR=$UNIT_FILE.d
 # The root runner of Upgrades from the Dashboard (ADR 0013): the path unit
@@ -276,9 +277,19 @@ install_finished() {
 # installed_version: what the installed binary says its version is, or
 # that it fails to run. It fails when no binary is installed.
 installed_version() {
-	[ -x "$HOST_ROOT$BIN" ] || return 1
+	if [ ! -x "$HOST_ROOT$BIN" ]; then
+		# An uninstall removes both; a lost binary alone is not a fresh install.
+		path_present "$HOST_ROOT$BIN" || path_present "$HOST_ROOT$UNIT_FILE" || return 1
+		printf '%s\n' "nothing: the binary is missing or not executable"
+		return 0
+	fi
 	iv_version=$("$HOST_ROOT$BIN" version 2>/dev/null) || iv_version="nothing: it fails to run"
 	printf '%s\n' "$iv_version"
+}
+
+require_release_binary() {
+	is_release_tag "$1" ||
+		die "the installed $BIN reports $1, not a Release version. The installer cannot verify a Local recovery point from it. Use Local recovery instead of replacing it. Nothing was changed."
 }
 
 # db_snapshots: the names of the pantalan.db.bak-* snapshots in DATA_DIR,
@@ -571,10 +582,7 @@ resolve_version() {
 # --uninstall) there is nothing to compare.
 compare_installed_version() {
 	cv_installed=$(installed_version) || return 0
-	if ! is_release_tag "$cv_installed"; then
-		warn "the installed $BIN reports $cv_installed, not a release version; replacing it with $VERSION"
-		return 0
-	fi
+	require_release_binary "$cv_installed"
 	if [ "$cv_installed" = "$VERSION" ]; then
 		say "Pantalan $VERSION is installed: repairing anything missing."
 		return 0
@@ -829,10 +837,13 @@ run_release_installer() (
 		die "checksum mismatch for install.sh in $VERSION. Nothing was installed."
 	grep -Fxq "DEFAULT_VERSION=$VERSION" "$ri_dir/install.sh" ||
 		die "install.sh from $VERSION doesn't declare that release. Nothing was installed."
-	if ri_installed=$(installed_version) && is_release_tag "$ri_installed" && [ "$ri_installed" != "$VERSION" ] &&
-		[ "$(printf '%s\n%s\n' "$ri_installed" "$VERSION" | LC_ALL=C sort -V | tail -n 1)" = "$VERSION" ]; then
-		awk -v prefix="RELEASE_POLICY='$VERSION " 'index($0, prefix) == 1 { found = 1 } END { exit !found }' "$ri_dir/install.sh" ||
-			die "$VERSION has no declared Upgrade policy. Nothing was changed."
+	if ri_installed=$(installed_version); then
+		require_release_binary "$ri_installed"
+		if [ "$ri_installed" != "$VERSION" ] &&
+			[ "$(printf '%s\n%s\n' "$ri_installed" "$VERSION" | LC_ALL=C sort -V | tail -n 1)" = "$VERSION" ]; then
+			awk -v prefix="RELEASE_POLICY='$VERSION " 'index($0, prefix) == 1 { found = 1 } END { exit !found }' "$ri_dir/install.sh" ||
+				die "$VERSION has no declared Upgrade policy. Nothing was changed."
+		fi
 	fi
 	# Use stdin so the script doesn't suggest retrying from our temporary file.
 	sh -s -- "$@" <"$ri_dir/install.sh"
@@ -925,8 +936,23 @@ admin_exists() {
 	esac
 }
 
+# Capture the originating Release after the target downloads and every
+# eligibility/refusal check, but before changing the installed service.
+capture_recovery_point() (
+	cr_asset=pantalan_${UPGRADED_FROM}_linux_${ARCH}
+	fetch "$RELEASE_BASE_URL/$UPGRADED_FROM/SHA256SUMS" "$TMP_DIR/prior-sums"
+	cr_sum=$(awk -v asset="$cr_asset" '
+		$2 == asset || $2 == "*" asset { sum = $1; matches++ }
+		END { if (matches == 1) print sum; else exit 1 }
+	' "$TMP_DIR/prior-sums") || die "could not verify the installed $UPGRADED_FROM binary: SHA256SUMS must list $cr_asset exactly once"
+	lock_installation_state
+	refuse_recovery_install
+	"$NEW_BIN" local-recovery capture "$UPGRADED_FROM" "$cr_sum" ||
+		die "could not capture and validate a Local recovery point. The installed Release was not changed; check the error above and retry."
+)
+
 # ---------------------------------------------------------------------------
-# Step 4: packages. The first change to the host.
+# Step 4: packages.
 
 install_packages() {
 	ip_missing=
@@ -1982,7 +2008,7 @@ purge_preflight() {
 	{
 		say "--purge deletes, for good: $CONFIG_DIR (with the Admin Token), $DATA_DIR (the"
 		say "database, the TLS certificate and builds), $DROPIN_DIR, Pantalan's app"
-		say "containers, Project networks and pantalan/* images, and the $SERVICE_USER user."
+		say "containers, Project networks and pantalan/* images, all Local recovery points, and the $SERVICE_USER user."
 	} >/dev/tty
 	pp_answer=$(ask "Type purge to delete all of it: ")
 	[ "$pp_answer" = purge ] || die "the purge wasn't confirmed (typed \"$pp_answer\", not purge). Nothing was changed."
@@ -2015,7 +2041,7 @@ remove_apps() {
 
 remove_files() (
 	[ ! -d "$DATA_DIR" ] || lock_installation_state
-	for rf_path in "$DROPIN_DIR" "$CONFIG_DIR" "$DATA_DIR" "$VOLUME_CAPTURE_STATE_DIR"; do
+	for rf_path in "$DROPIN_DIR" "$CONFIG_DIR" "$DATA_DIR" "$VOLUME_CAPTURE_STATE_DIR" "$LOCAL_RECOVERY_DIR"; do
 		[ -e "$rf_path" ] || continue
 		rm -rf "$rf_path"
 		say "Removed $rf_path."
@@ -2037,7 +2063,7 @@ remove_service_user() {
 print_purged() {
 	say ""
 	say "Pantalan is purged: its service, binary, config, data, unit drop-ins, app"
-	say "containers, Project networks, pantalan/* images and the $SERVICE_USER user are gone."
+	say "containers, Project networks, pantalan/* images, Local recovery points and the $SERVICE_USER user are gone."
 	say "Docker, ufw and git are left as they are: the installer never removes them."
 	print_kept_ssh_rules
 	say "  Install log      $LOG_FILE"
@@ -2186,7 +2212,7 @@ restore_check_destination() {
 	[ -z "$rc_dropins" ] || restore_occupied "pantalan.service overrides"
 	rc_receipt=$HOST_ROOT$RESTORE_DIR
 	if ! path_present "$rc_receipt"; then
-		for rc_path in "$DATA_DIR" "$CONFIG_DIR" "$CONFIG_DIR.restore" "$BIN" "$UNIT_FILE" \
+		for rc_path in "$DATA_DIR" "$CONFIG_DIR" "$CONFIG_DIR.restore" "$BIN" "$UNIT_FILE" "$LOCAL_RECOVERY_DIR" \
 			"$VOLUME_CAPTURE_SOCKET_UNIT" "$VOLUME_CAPTURE_UNIT"; do
 			! path_present "$HOST_ROOT$rc_path" || restore_occupied "$rc_path"
 		done
@@ -2440,16 +2466,17 @@ main() {
 		fi
 		compare_installed_version
 	fi
-	restore_clean_work
-	start_log "$@"
 	trap on_exit EXIT
 	trap 'exit 130' INT
 	trap 'exit 143' TERM
 	if [ -n "$OPT_UNINSTALL$OPT_PURGE" ]; then
+		restore_clean_work
+		start_log "$@"
 		remove_pantalan
 		return 0
 	fi
 
+	TMP_DIR=$(mktemp -d /tmp/pantalan-install.XXXXXX)
 	step "Checking this Node"
 	preflight
 	step "Downloading Pantalan $VERSION"
@@ -2460,6 +2487,12 @@ main() {
 	download_railpack
 	step "Checking the Admin username"
 	collect_inputs
+	if [ -n "$UPGRADED_FROM" ]; then
+		step "Capturing a Local recovery point"
+		capture_recovery_point
+	fi
+	restore_clean_work
+	start_log "$@"
 	step "Installing packages"
 	install_packages
 	step "Setting up files"
