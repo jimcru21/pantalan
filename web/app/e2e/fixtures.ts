@@ -1,7 +1,7 @@
 // The smoke tests' `test`: its baseURL is the binary global-setup.ts
 // started, `admin` is the Admin it created, and every test fails when the
 // browser's console reports a Content Security Policy violation.
-import { test as base, expect, request, type APIRequestContext } from "@playwright/test";
+import { test as base, expect, request, type APIRequestContext, type Page } from "@playwright/test";
 import { serverFromEnv } from "./server";
 
 type Fixtures = {
@@ -52,5 +52,17 @@ export const test = base.extend<Fixtures>({
     { auto: true },
   ],
 });
+
+export async function gotoAfterDockerChange(page: Page, path: string) {
+  try {
+    await page.goto(path);
+  } catch (error) {
+    // Docker can change the host's network while Chromium is navigating.
+    if (!(error instanceof Error) || !error.message.includes("net::ERR_NETWORK_CHANGED")) {
+      throw error;
+    }
+    await page.goto(path);
+  }
+}
 
 export { expect };
