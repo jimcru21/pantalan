@@ -6,6 +6,7 @@ import { CertificateFailed, CertificateIssued } from "@/api/generated/domain";
 import { useUpgrade } from "@/api/upgrade";
 import { Release } from "@/components/release";
 import { useFocusAnchor } from "@/lib/focus-anchor";
+import { AuthenticatorPanel } from "@/settings/AuthenticatorPanel";
 import { BackupDestinationPanel } from "@/settings/BackupDestinationPanel";
 import { CloudflareConnectionPanel } from "@/settings/CloudflareConnectionPanel";
 import { DashboardDomainPanel } from "@/settings/DashboardDomainPanel";
@@ -68,7 +69,10 @@ export function SettingsPage() {
                 <CloudflareConnectionPanel />
               </>
             ) : onAccount ? (
-              <PasswordPanel />
+              <>
+                <PasswordPanel />
+                <AuthenticatorPanel />
+              </>
             ) : (
               <>
                 <UpgradesPanel />

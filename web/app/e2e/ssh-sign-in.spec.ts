@@ -30,9 +30,7 @@ test("shares the fresh-login controls for a password restriction change", async 
   });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/security/ssh");
-  await page.getByLabel("Username").fill(admin.username);
-  await page.getByLabel("Password").fill(admin.password);
-  await page.getByRole("button", { name: "Sign in" }).click();
+  await admin.signIn(page);
   await expect(page).toHaveURL("/security/ssh");
   const ssh = page.getByRole("region", { name: "SSH sign-in settings" });
   await expect(ssh.getByText("2222")).toBeVisible();
@@ -127,9 +125,7 @@ test("lists and lifts only the local SSH ban selected with the keyboard", async 
   });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/security/ssh");
-  await page.getByLabel("Username").fill(admin.username);
-  await page.getByLabel("Password").fill(admin.password);
-  await page.getByRole("button", { name: "Sign in" }).click();
+  await admin.signIn(page);
   await expect(page).toHaveURL("/security/ssh");
   await expect(page.getByRole("button", { name: "Disable protection" })).toBeVisible();
   await expect(page.getByText(ip, { exact: true })).toHaveCount(0);
@@ -249,9 +245,7 @@ test("shows fleet SSH enforcement and queues a keyboard lift from a Node", async
   });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/security/bans");
-  await page.getByLabel("Username").fill(admin.username);
-  await page.getByLabel("Password").fill(admin.password);
-  await page.getByRole("button", { name: "Sign in" }).click();
+  await admin.signIn(page);
   const panel = page.getByRole("region", { name: "Active bans" });
   await expect(panel.getByText(ip, { exact: true })).toHaveCount(1);
   await expect(panel.getByText("Confirmed")).toBeVisible();
@@ -297,9 +291,7 @@ test("explains an MFA refusal without reporting that passwords were disabled", a
     return route.fulfill({ status: 409, json: { error: reason } });
   });
   await page.goto("/security/ssh");
-  await page.getByLabel("Username").fill(admin.username);
-  await page.getByLabel("Password").fill(admin.password);
-  await page.getByRole("button", { name: "Sign in" }).click();
+  await admin.signIn(page);
   await expect(page).toHaveURL("/security/ssh");
   const ssh = page.getByRole("region", { name: "SSH sign-in settings" });
   await ssh.getByRole("button", { name: "Disable password sign-in" }).press("Enter");

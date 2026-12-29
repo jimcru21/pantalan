@@ -13,9 +13,7 @@ const run = promisify(execFile);
 test("creates a Project, then an App in it", async ({ page, admin, api }) => {
   const suffix = randomBytes(4).toString("hex");
   await page.goto("/projects");
-  await page.getByLabel("Username").fill(admin.username);
-  await page.getByLabel("Password").fill(admin.password);
-  await page.getByRole("button", { name: "Sign in" }).click();
+  await admin.signIn(page);
 
   await page.getByRole("button", { name: "New Project" }).click();
   const dialog = page.getByRole("dialog", { name: "New Project" });
@@ -98,9 +96,7 @@ test("configures and resets an App health check without deploying", async ({
   const { id: projectId } = (await project.json()) as Project;
 
   await page.goto(`/projects/${projectId}`);
-  await page.getByLabel("Username").fill(admin.username);
-  await page.getByLabel("Password").fill(admin.password);
-  await page.getByRole("button", { name: "Sign in" }).click();
+  await admin.signIn(page);
   await page.getByRole("button", { name: "Add" }).click();
   await page.getByRole("button", { name: "GitHub repository" }).click();
   const dialog = page.getByRole("dialog", { name: "New App" });
@@ -161,9 +157,7 @@ test("saves and disables an App's public rate limit without deploying", async ({
     appId = ((await created.json()) as App).id;
 
     await page.goto(`/apps/${appId}/settings#rate-limit`);
-    await page.getByLabel("Username").fill(admin.username);
-    await page.getByLabel("Password").fill(admin.password);
-    await page.getByRole("button", { name: "Sign in" }).click();
+    await admin.signIn(page);
     const settings = page.getByRole("region", { name: "Rate limit" });
     const enabled = settings.getByRole("checkbox", { name: "Enable rate limiting" });
     const rate = settings.getByLabel("Requests per second");
@@ -234,9 +228,7 @@ test("switches Apps from the breadcrumb row without bypassing Settings drafts", 
     const nginx = await createApp("sample-nginx");
     const worker = await createApp("sample-worker");
     await page.goto(`/apps/${nginx.id}/settings`);
-    await page.getByLabel("Username").fill(admin.username);
-    await page.getByLabel("Password").fill(admin.password);
-    await page.getByRole("button", { name: "Sign in" }).click();
+    await admin.signIn(page);
 
     const breadcrumb = page.getByRole("navigation", { name: "Breadcrumb" });
     await expect(breadcrumb.getByRole("link", { name })).toHaveAttribute("href", `/projects/${id}`);
@@ -323,9 +315,7 @@ test("moves an App to another Project", async ({ page, admin, api }) => {
       `pantalan-${to.id}`,
     ]);
     await page.goto(`/apps/${app.id}/settings`);
-    await page.getByLabel("Username").fill(admin.username);
-    await page.getByLabel("Password").fill(admin.password);
-    await page.getByRole("button", { name: "Sign in" }).click();
+    await admin.signIn(page);
 
     const general = page.getByRole("region", { name: "General" });
     await general.getByLabel("Project").selectOption({ label: to.name });

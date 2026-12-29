@@ -50,9 +50,7 @@ test("shows cached Markdown and an isolated SVG under the Dashboard CSP", async 
     expect(login?.headers()["content-security-policy"]).toContain(
       "script-src 'self'; style-src 'self'; img-src 'self' data:",
     );
-    await page.getByLabel("Username").fill(admin.username);
-    await page.getByLabel("Password").fill(admin.password);
-    await page.getByRole("button", { name: "Sign in" }).click();
+    await admin.signIn(page);
 
     const add = page.getByRole("button", { name: "Add" });
     await expect(add).toBeVisible();

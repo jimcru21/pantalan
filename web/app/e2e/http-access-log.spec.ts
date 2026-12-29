@@ -71,9 +71,7 @@ CMD ["httpd", "-f", "-p", "8080", "-h", "/tmp"]
       if (new URL(r.url()).pathname === `${appPath}/http-access-log`) requests.push(r.method());
     });
     await page.goto(logsURL);
-    await page.getByLabel("Username").fill(admin.username);
-    await page.getByLabel("Password").fill(admin.password);
-    await page.getByRole("button", { name: "Sign in" }).press("Enter");
+    await admin.signIn(page, true);
     const tabs = page.getByRole("navigation", { name: "Logs" });
     const appLog = tabs.getByRole("link", { name: "App Log", exact: true });
     const httpLog = tabs.getByRole("link", { name: "HTTP Access Log", exact: true });

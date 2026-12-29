@@ -80,9 +80,7 @@ test("reopens persisted recovery from other pages and requires keyboard confirma
     await route.fulfill({ status: 204 });
   });
   await page.goto("/");
-  await page.getByLabel("Username").fill(admin.username);
-  await page.getByLabel("Password").fill(admin.password);
-  await page.getByRole("button", { name: "Sign in" }).click();
+  await admin.signIn(page);
   const banner = page.getByRole("complementary", { name: "Recovery Mode" });
   await expect(banner).toContainText("Partial completion saved");
   const entry = banner.getByRole("link", { name: "Open recovery checklist" });

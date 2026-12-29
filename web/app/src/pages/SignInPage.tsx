@@ -1,14 +1,28 @@
 import { useState, type FormEvent, type ReactNode } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Lock } from "lucide-react";
 import { useLocation, useNavigate, useNavigation } from "react-router";
-import { ApiError } from "@/api/client";
-import { fetchLoginInfo, signIn } from "@/api/sessions";
-import { buttonClass, focusRing, FormAlert, inputClass } from "@/components/form";
+import { ApiError, isRetryLater } from "@/api/client";
+import type { AuthenticatorSetupResponse } from "@/api/generated/httpapi";
+import {
+  authorizeSetup,
+  confirmAuthenticator,
+  fetchLoginInfo,
+  signIn,
+  verifyAuthenticator,
+} from "@/api/sessions";
+import { useAuthAction } from "@/api/use-auth-action";
+import {
+  AuthCodeField,
+  authFieldError,
+  AuthenticatorKey,
+  AuthWait,
+  RecoveryCodes,
+} from "@/components/authenticator";
+import { buttonClass, focusFieldOf, focusRing, FormAlert, inputClass } from "@/components/form";
 import { Spinner } from "@/components/spinner";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { returnPath } from "@/lib/return-to";
-import { formatWait, useCountdown } from "@/use-countdown";
 import { useTheme } from "@/use-theme";
 import favicon from "@/favicon.svg";
 
@@ -61,9 +75,18 @@ export function SignInPage() {
               <Code>sudo pantalan tls fingerprint</Code> prints on the server.
             </p>
             <p>
-              Forgot the password? Run <Code>sudo pantalan admin reset-password</Code> on the
-              server.
+              Forgot the password? Run <Code>sudo pantalan admin reset-password</Code> on the Node
+              Pantalan is installed on.
             </p>
+            <details>
+              <summary className="cursor-pointer">Lost access to your authenticator?</summary>
+              <p className="mt-1">
+                Use a sign-in recovery code with your password to set up a new authenticator. If you
+                have no codes, run <Code>sudo pantalan admin reset-mfa</Code> on the Node to revoke
+                the old authenticator, recovery codes and all sessions and get an Enrollment code.
+                If you lost both, reset the password first.
+              </p>
+            </details>
           </div>
         </div>
       </div>
@@ -71,88 +94,223 @@ export function SignInPage() {
   );
 }
 
+type Step =
+  | { kind: "password" }
+  | { kind: "totp" | "enrollment" | "recovery"; challenge: string }
+  | { kind: "setup"; setup: AuthenticatorSetupResponse }
+  | { kind: "codes"; challenge: string; codes: string[] };
+
 function SignInForm({ onNoAdmin }: { onNoAdmin: () => void }) {
   const navigate = useNavigate();
   const location = useLocation();
   const opening = useNavigation().state === "loading";
   const queryClient = useQueryClient();
   const [username, setUsername] = useState("");
-  const [password, setPassword] = useState("");
-  const [throttledFor, throttle] = useCountdown();
+  const [step, setStep] = useState<Step>({ kind: "password" });
+  const [setupComplete, setSetupComplete] = useState(false);
+  const action = useAuthAction();
+  const blocked = action.pending || opening || action.wait > 0;
 
-  const mutation = useMutation({
-    mutationFn: signIn,
-    onError: (err) => {
-      setPassword("");
-      if (isThrottled(err)) throttle(err.retryAfter ?? 60);
-      if (err instanceof ApiError && err.status === 403) onNoAdmin();
-    },
-    onSuccess: () => {
-      // Forget what the pages cached before the session ended.
-      queryClient.removeQueries({ predicate: (q) => q.getObserversCount() === 0 });
-      return navigate(returnPath(location.search), { replace: true });
-    },
-  });
-
-  function submit(event: FormEvent) {
-    event.preventDefault();
-    if (!mutation.isPending && !opening && throttledFor === 0)
-      mutation.mutate({ username, password });
+  function beginAgain() {
+    if (!action.wait) action.clearError();
+    setSetupComplete(false);
+    setStep({ kind: "password" });
   }
 
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (blocked) return;
+    const form = event.currentTarget;
+    const values = new FormData(form);
+    const onCodeError = (error: Error) => {
+      restartIfStale(error);
+      focusFieldOf(form, error);
+    };
+    const code = String(values.get("code") ?? "");
+    if (step.kind === "password") {
+      const password = String(values.get("password") ?? "");
+      const field = event.currentTarget.elements.namedItem("password");
+      if (field instanceof HTMLInputElement) field.value = "";
+      setSetupComplete(false);
+      action.run(
+        (signal) => signIn({ username, password }, signal),
+        ({ challenge, next }) => {
+          if (next !== "totp" && next !== "enrollment") throw new Error("Unexpected sign-in step");
+          setStep({ kind: next, challenge });
+        },
+        (error) => {
+          if (error instanceof ApiError && error.status === 403) onNoAdmin();
+        },
+      );
+      return;
+    }
+
+    if (step.kind === "enrollment" || step.kind === "recovery") {
+      const { challenge, kind: method } = step;
+      action.run(
+        (signal) => authorizeSetup({ challenge, method, code }, signal),
+        (setup) => setStep({ kind: "setup", setup }),
+        onCodeError,
+      );
+    } else if (step.kind === "totp" || step.kind === "setup") {
+      const challenge = step.kind === "setup" ? step.setup.challenge : step.challenge;
+      action.run(
+        (signal) => verifyAuthenticator({ challenge, code }, signal),
+        (result) => {
+          if (step.kind === "setup") {
+            if (!result?.challenge) throw new Error("Missing setup confirmation");
+            setStep({ kind: "codes", challenge: result.challenge, codes: result.codes });
+          } else if (!result) {
+            // Forget what the pages cached before the session ended.
+            queryClient.removeQueries({ predicate: (q) => q.getObserversCount() === 0 });
+            void navigate(returnPath(location.search), { replace: true });
+          } else {
+            throw new Error("Unexpected sign-in response");
+          }
+        },
+        onCodeError,
+      );
+    }
+  }
+
+  function restartIfStale(error: Error) {
+    if (error instanceof ApiError && error.status === 409) setStep({ kind: "password" });
+  }
+
+  const error = action.error;
+  const fieldError = authFieldError(error, "code");
+  const waiting = isRetryLater(error) && action.wait > 0;
+  const message = error && !fieldError && failureMessage(error, step.kind);
+  const enrollment = step.kind === "enrollment";
+  const recovery = step.kind === "recovery";
   return (
-    <form className="grid gap-4" method="post" onSubmit={submit}>
-      {throttledFor > 0 ? (
-        <FormAlert>
-          Too many attempts. Try again in {formatWait(throttledFor)}, or run{" "}
-          <Code>sudo pantalan admin reset-password</Code> on the server.
-        </FormAlert>
+    <div className="grid gap-4" data-sentry-block="">
+      {waiting ? (
+        <AuthWait error={error} wait={action.wait}>
+          {step.kind === "password" && error.status === 429 ? (
+            <>
+              , or run <Code>sudo pantalan admin reset-password</Code> on the Node.
+            </>
+          ) : (
+            "."
+          )}
+        </AuthWait>
       ) : (
-        mutation.error &&
-        !isThrottled(mutation.error) && <FormAlert>{failureMessage(mutation.error)}</FormAlert>
+        message && <FormAlert>{message}</FormAlert>
       )}
-      <Field label="Username" htmlFor="username">
-        <input
-          id="username"
-          name="username"
-          className={inputClass}
-          autoComplete="username"
-          autoCapitalize="none"
-          spellCheck={false}
-          required
-          autoFocus
-          disabled={opening}
-          value={username}
-          onChange={(e) => setUsername(e.target.value)}
-        />
-      </Field>
-      <Field label="Password" htmlFor="password">
-        <input
-          id="password"
-          name="password"
-          type="password"
-          className={inputClass}
-          autoComplete="current-password"
-          required
-          disabled={opening}
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-        />
-      </Field>
-      <button
-        type="submit"
-        disabled={mutation.isPending || opening || throttledFor > 0}
-        className={`${buttonClass.primary} min-h-11`}
-      >
-        {mutation.isPending && <Spinner />}
-        Sign in
-      </button>
-      {opening && (
-        <p role="status" className="text-meta text-muted-foreground">
-          Opening the Dashboard…
+      {setupComplete && (
+        <p role="status" className="text-meta">
+          Authenticator set up. Sign in with your password and a fresh authenticator code.
         </p>
       )}
-    </form>
+      {step.kind === "codes" ? (
+        <RecoveryCodes
+          codes={step.codes}
+          pending={action.pending}
+          disabled={blocked}
+          onSaved={() =>
+            action.run(
+              (signal) => confirmAuthenticator({ challenge: step.challenge, saved: true }, signal),
+              () => {
+                setStep({ kind: "password" });
+                setSetupComplete(true);
+              },
+              restartIfStale,
+            )
+          }
+        />
+      ) : (
+        <form key={step.kind} className="grid gap-4" method="post" onSubmit={submit}>
+          {step.kind === "password" ? (
+            <>
+              <Field label="Username" htmlFor="username">
+                <input
+                  id="username"
+                  name="username"
+                  className={inputClass}
+                  autoComplete="username"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  required
+                  autoFocus
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
+                />
+              </Field>
+              <Field label="Password" htmlFor="password">
+                <input
+                  id="password"
+                  name="password"
+                  type="password"
+                  className={inputClass}
+                  autoComplete="current-password"
+                  required
+                />
+              </Field>
+            </>
+          ) : (
+            <>
+              {enrollment && (
+                <p className="text-meta">
+                  Set up two-factor sign-in. On the Node Pantalan is installed on, run{" "}
+                  <Code>sudo pantalan admin enrollment-code</Code>. Use the code it prints within 15
+                  minutes.
+                </p>
+              )}
+              {recovery && (
+                <p className="text-meta">
+                  A sign-in recovery code can only set up a new authenticator, not sign you in.
+                  Using it spends it. Finishing setup signs out all sessions and replaces all
+                  existing recovery codes.
+                </p>
+              )}
+              {step.kind === "setup" && <AuthenticatorKey setup={step.setup} />}
+              <AuthCodeField
+                label={
+                  enrollment ? "Enrollment code" : recovery ? "Sign-in recovery code" : undefined
+                }
+                sixDigits={!enrollment && !recovery}
+                autoFocus
+                disabled={opening}
+                error={fieldError}
+              />
+            </>
+          )}
+          <button type="submit" disabled={blocked} className={`${buttonClass.primary} min-h-11`}>
+            {action.pending && <Spinner />}
+            {step.kind === "password" ? "Sign in" : "Verify code"}
+          </button>
+          {opening && (
+            <p role="status" className="text-meta">
+              Opening the Dashboard…
+            </p>
+          )}
+        </form>
+      )}
+      {step.kind === "totp" && (
+        <button
+          type="button"
+          className={buttonClass.secondary}
+          disabled={blocked}
+          onClick={() => {
+            action.clearError();
+            setStep({ kind: "recovery", challenge: step.challenge });
+          }}
+        >
+          Use a sign-in recovery code
+        </button>
+      )}
+      {step.kind !== "password" && (
+        <button
+          type="button"
+          className={buttonClass.secondary}
+          disabled={action.pending || opening}
+          onClick={beginAgain}
+        >
+          Start over
+        </button>
+      )}
+    </div>
   );
 }
 
@@ -177,18 +335,15 @@ function ThemeToggle() {
   );
 }
 
-function isThrottled(err: Error): err is ApiError {
-  return err instanceof ApiError && err.status === 429;
-}
-
-// What a refused sign-in says. Any wrong username or password gets the one
-// message, so nobody can probe which usernames exist.
-function failureMessage(err: Error): string {
-  if (err instanceof ApiError && err.status === 401) return "Incorrect username or password.";
-  if (err instanceof ApiError && err.status === 503) {
-    return "The Node is busy checking other sign-ins. Try again in a few seconds.";
+function failureMessage(err: Error, step: Step["kind"]): string | null {
+  if (err instanceof ApiError) {
+    if (err.status === 409) return "This sign-in or setup expired or was superseded. Start again.";
+    if (err.status === 401 && step === "password") return "Incorrect username or password.";
+    if (err.status === 429 || (err.status === 503 && err.retryAfter !== undefined)) return null;
+    if (err.status === 503)
+      return "The Node could not complete sign-in or setup. Try again or check the Node.";
   }
-  return "Sign-in failed. Try again.";
+  return "Sign-in or setup failed. Try again.";
 }
 
 function Field({

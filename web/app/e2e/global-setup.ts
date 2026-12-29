@@ -106,6 +106,7 @@ export default async function globalSetup() {
       PANTALAN_SMOKE_PROXY_URL: `http://127.0.0.1:${proxyPort}`,
       PANTALAN_SMOKE_PROXY_TLS_URL: `https://127.0.0.1:${proxyTLSPort}`,
       PANTALAN_SMOKE_DATA_DIR: dataDir,
+      PANTALAN_SMOKE_BIN: bin,
     },
   );
   return stop;

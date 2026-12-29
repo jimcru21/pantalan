@@ -68,9 +68,7 @@ test("Open pgAdmin lands in pgAdmin, logged in to the Database", async ({
       await page.goto(`/databases/${db!.id}`);
       await expect(username.or(heading)).toBeVisible({ timeout: 5_000 });
       if (await username.isVisible()) {
-        await username.fill(admin.username);
-        await page.getByLabel("Password").fill(admin.password);
-        await page.getByRole("button", { name: "Sign in" }).click();
+        await admin.signIn(page);
       }
       await expect(heading).toBeVisible({ timeout: 5_000 });
     }).toPass({ timeout: 60_000 });

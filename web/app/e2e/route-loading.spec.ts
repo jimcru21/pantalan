@@ -7,12 +7,6 @@ const overviewChunk = /\/assets\/OverviewPage-[^/]+\.js$/;
 const projectsChunk = /\/assets\/ProjectsPage-[^/]+\.js$/;
 const chartMarker = "recharts-wrapper";
 
-async function submitSignIn(page: Page, admin: { username: string; password: string }) {
-  await page.getByLabel("Username").fill(admin.username);
-  await page.getByLabel("Password").fill(admin.password);
-  await page.getByRole("button", { name: "Sign in" }).click();
-}
-
 async function skipToPendingPage(page: Page, title: string) {
   const skip = page.getByRole("link", { name: "Skip to content" });
   await skip.focus();
@@ -48,11 +42,11 @@ test("fetches page and chart code only after sign-in", async ({ page, admin }) =
   });
   const requested = page.waitForRequest(overviewChunk);
   try {
-    await submitSignIn(page, admin);
+    await admin.signIn(page);
     await requested;
     await expect(page.getByRole("status")).toContainText("Opening the Dashboard");
-    await expect(page.getByRole("button", { name: "Sign in" })).toBeDisabled();
-    await expect(page.getByLabel("Password")).toBeDisabled();
+    await expect(page.getByRole("button", { name: "Verify code" })).toBeDisabled();
+    await expect(page.getByLabel("Authenticator code")).toBeDisabled();
   } finally {
     finish();
   }
@@ -64,7 +58,7 @@ test("fetches page and chart code only after sign-in", async ({ page, admin }) =
 
 test("keeps navigation usable while a Dashboard page downloads", async ({ page, admin }) => {
   await page.goto("/login");
-  await submitSignIn(page, admin);
+  await admin.signIn(page);
   await expect(page.getByRole("heading", { name: "Overview", level: 1 })).toBeVisible();
 
   const { promise: download, resolve: finish } = Promise.withResolvers<void>();
@@ -96,7 +90,7 @@ test("keeps the Projects title visible through refresh and the first data load",
 }, testInfo) => {
   const { promise: download, resolve: finish } = Promise.withResolvers<void>();
   await page.goto("/projects");
-  await submitSignIn(page, admin);
+  await admin.signIn(page);
 
   const main = page.getByRole("main");
   const title = main.getByRole("heading", { name: "Projects", level: 1 });
@@ -151,7 +145,7 @@ test("keeps the Projects header controls reachable in the rail layout", async ({
   // Verify the empty layout independently of Projects left by earlier smoke tests.
   await page.route("**/api/v1/projects", (route) => route.fulfill({ json: [] }));
   await page.goto("/projects");
-  await submitSignIn(page, admin);
+  await admin.signIn(page);
   const title = page.getByRole("heading", { name: "Projects", level: 1 });
   const action = page.getByRole("button", { name: "New Project" });
   const connection = page.getByRole("complementary").getByRole("button", { name: /Live|Reading…/ });
@@ -224,7 +218,7 @@ test("reloads a direct link after its Dashboard page fails to download", async (
   admin,
 }) => {
   await page.goto("/nodes");
-  await submitSignIn(page, admin);
+  await admin.signIn(page);
   await expect(page).toHaveURL("/nodes");
   await expect(page.getByRole("heading", { name: "Nodes", level: 1 })).toBeVisible();
   await page.goto("/nodes#list");

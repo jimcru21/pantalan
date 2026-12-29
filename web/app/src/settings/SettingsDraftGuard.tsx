@@ -23,7 +23,9 @@ export function SettingsDraftGuard({ title, children }: { title: string; childre
   const blocker = useBlocker(
     useCallback(
       ({ currentLocation, nextLocation }) =>
-        hasDrafts && currentLocation.pathname !== nextLocation.pathname,
+        hasDrafts &&
+        nextLocation.pathname !== "/login" &&
+        currentLocation.pathname !== nextLocation.pathname,
       [hasDrafts],
     ),
   );

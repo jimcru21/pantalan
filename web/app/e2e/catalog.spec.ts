@@ -18,9 +18,7 @@ test("browses cached Templates and returns keyboard focus to Add", async ({ page
     });
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(path);
-    await page.getByLabel("Username").fill(admin.username);
-    await page.getByLabel("Password").fill(admin.password);
-    await page.getByRole("button", { name: "Sign in" }).click();
+    await admin.signIn(page);
 
     const add = page.getByRole("button", { name: "Add" });
     await add.press("Enter");

@@ -27,6 +27,7 @@ test("signs in on a narrow phone and keeps the selected theme", async ({ page, a
   await username.fill(admin.username);
   await password.fill(admin.password);
   await password.press("Enter");
+  await admin.verifySignIn(page);
 
   await expect(page).toHaveURL("/");
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
@@ -69,9 +70,7 @@ test("reviews and resumes suspended automatic Upgrades by keyboard", async ({ pa
   });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/settings#upgrades");
-  await page.getByLabel("Username").fill(admin.username);
-  await page.getByLabel("Password").fill(admin.password);
-  await page.getByRole("button", { name: "Sign in" }).click();
+  await admin.signIn(page);
   await expect(page).not.toHaveURL(/\/login/);
   await page.goto("/settings#upgrades");
 
@@ -88,9 +87,7 @@ test("reviews and resumes suspended automatic Upgrades by keyboard", async ({ pa
 
 test("shows SSH protection separately from the Firewall", async ({ page, admin }) => {
   await page.goto("/security");
-  await page.getByLabel("Username").fill(admin.username);
-  await page.getByLabel("Password").fill(admin.password);
-  await page.getByRole("button", { name: "Sign in" }).click();
+  await admin.signIn(page);
   const tabs = page.getByRole("navigation", { name: "Security" });
   const firewall = tabs.getByRole("link", { name: "Firewall" });
   const ssh = tabs.getByRole("link", { name: "SSH" });
@@ -126,9 +123,7 @@ test("shows SSH protection separately from the Firewall", async ({ page, admin }
 
 test("opens Security and completes a Firewall switch by keyboard", async ({ page, admin }) => {
   await page.goto("/security");
-  await page.getByLabel("Username").fill(admin.username);
-  await page.getByLabel("Password").fill(admin.password);
-  await page.getByRole("button", { name: "Sign in" }).click();
+  await admin.signIn(page);
   await page.getByRole("link", { name: "Security" }).click();
   await expect(page.getByRole("heading", { name: "Security", level: 1 })).toBeVisible();
   await expect(
@@ -200,9 +195,7 @@ test("operates Docker published port protection separately from UFW", async ({ p
   });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/security");
-  await page.getByLabel("Username").fill(admin.username);
-  await page.getByLabel("Password").fill(admin.password);
-  await page.getByRole("button", { name: "Sign in" }).click();
+  await admin.signIn(page);
   await page.getByRole("link", { name: "Security" }).click();
   const panel = page.getByRole("region", { name: "Ports Docker publishes" });
   const control = panel.getByRole("switch", {

@@ -35,9 +35,7 @@ test("shows historical S3 retrieval coordinates without claiming availability", 
   await page.route(`**${path}`, (route) => route.fulfill({ json: status }));
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/settings#installation-backups");
-  await page.getByLabel("Username").fill(admin.username);
-  await page.getByLabel("Password").fill(admin.password);
-  await page.getByRole("button", { name: "Sign in" }).click();
+  await admin.signIn(page);
 
   const panel = page.getByRole("region", { name: "Installation Backups", exact: true });
   const receipt = panel.getByRole("heading", { name: "Last successful off-Node copy" });

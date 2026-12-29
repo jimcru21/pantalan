@@ -2,11 +2,12 @@
 // started, `admin` is the Admin it created, and every test fails when the
 // browser's console reports a Content Security Policy violation.
 import { test as base, expect, request, type APIRequestContext, type Page } from "@playwright/test";
+import { enrolledAdmin, type SmokeAdmin } from "./authenticator";
 import { serverFromEnv } from "./server";
 
 type Fixtures = {
   /** The Admin the binary was set up with. */
-  admin: { username: string; password: string };
+  admin: SmokeAdmin;
   /** The API as automation reaches it: with the Admin Token, outside the browser. */
   api: APIRequestContext;
   /**
@@ -24,8 +25,7 @@ export const test = base.extend<Fixtures>({
 
   // eslint-disable-next-line no-empty-pattern
   admin: async ({}, use) => {
-    const { username, password } = serverFromEnv();
-    await use({ username, password });
+    await use(await enrolledAdmin());
   },
 
   // eslint-disable-next-line no-empty-pattern

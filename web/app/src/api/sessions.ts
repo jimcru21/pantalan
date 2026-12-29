@@ -1,41 +1,77 @@
-// The sign-in API (`GET /api/v1/login-info`, `POST /api/v1/sessions`,
-// `GET` and `DELETE /api/v1/sessions/current`) and the Password change
-// (`PUT /api/v1/sessions/current/password`). Every sign-in rule is the
-// server's.
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import type {
+  AuthenticatorProofRequest,
+  AuthenticatorSetupResponse,
+  AuthenticatorVerificationRequest,
   CurrentSession,
   LoginInfo,
   PasswordChangeRequest,
+  RecoveryCodesConfirmationRequest,
+  RecoveryCodesResponse,
+  SetupAuthorizationRequest,
   SignInRequest,
+  SignInResponse,
 } from "@/api/generated/httpapi";
 import { ApiError, request, requestPublic } from "@/api/client";
 
-const currentSession = "/api/v1/sessions/current";
+const sessions = "/api/v1/sessions";
+const currentSession = `${sessions}/current`;
 
 export function fetchLoginInfo(): Promise<LoginInfo> {
   return requestPublic<LoginInfo>("/api/v1/login-info");
 }
 
-/**
- * Starts a session; the server sets its cookie. Rejects with an ApiError:
- * 401 wrong username or password, 429 throttled (retryAfter), 403 no
- * Admin, 503 too many sign-ins at once.
- */
-export function signIn(credentials: SignInRequest): Promise<void> {
-  return requestPublic<void>("/api/v1/sessions", { method: "POST", json: credentials });
+export function signIn(json: SignInRequest, signal: AbortSignal) {
+  return requestPublic<SignInResponse>(sessions, { method: "POST", json, signal });
 }
 
-/**
- * A Password change by this browser's session, which stays signed in while
- * every other session is signed out. A wrong current password or a refused
- * new one fails with an ApiError on field "currentPassword" or
- * "newPassword" (a 400, never the 401 that means the session ended).
- */
-export function useChangePassword() {
-  return useMutation({
-    mutationFn: (json: PasswordChangeRequest) =>
-      request<void>(`${currentSession}/password`, { method: "PUT", json }),
+export function authorizeSetup(json: SetupAuthorizationRequest, signal: AbortSignal) {
+  return requestPublic<AuthenticatorSetupResponse>(`${sessions}/authorize`, {
+    method: "POST",
+    json,
+    signal,
+  });
+}
+
+export function verifyAuthenticator(
+  json: AuthenticatorVerificationRequest,
+  signal: AbortSignal,
+  account = false,
+) {
+  const send = account ? request : requestPublic;
+  return send<RecoveryCodesResponse | undefined>(`${sessions}/verify`, {
+    method: "POST",
+    json,
+    signal,
+  });
+}
+
+export function confirmAuthenticator(
+  json: RecoveryCodesConfirmationRequest,
+  signal: AbortSignal,
+  account = false,
+) {
+  const send = account ? request : requestPublic;
+  return send<void>(`${sessions}/confirm`, { method: "POST", json, signal });
+}
+
+export function changePassword(json: PasswordChangeRequest, signal: AbortSignal) {
+  return request<void>(`${currentSession}/password`, { method: "PUT", json, signal });
+}
+
+export function replaceAuthenticator(json: AuthenticatorProofRequest, signal: AbortSignal) {
+  return request<AuthenticatorSetupResponse>(`${currentSession}/authenticator`, {
+    method: "POST",
+    json,
+    signal,
+  });
+}
+
+export function regenerateRecoveryCodes(json: AuthenticatorProofRequest, signal: AbortSignal) {
+  return request<RecoveryCodesResponse>(`${currentSession}/recovery-codes`, {
+    method: "POST",
+    json,
+    signal,
   });
 }
 
