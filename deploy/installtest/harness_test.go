@@ -21,7 +21,8 @@ var (
 	// newerTag is the release after tag (N+1), for the upgrade and
 	// downgrade paths; empty when only one release is served (see
 	// startReleaseServer).
-	newerTag string
+	newerTag    string
+	captureTags []string // extra local-only fixture Releases for retention
 	// previousTag is the newest published Release accepted by the exact
 	// candidate, or the declared published predecessor of a fixture.
 	previousTag, noPreviousReason string
@@ -33,6 +34,9 @@ func TestMain(m *testing.M) {
 		published, publishedKnown := os.LookupEnv("INSTALLTEST_PUBLISHED_TAGS")
 		publishedTags := strings.Fields(published)
 		tags := fakeReleaseTags(publishedTags)
+		if os.Getenv("INSTALLTEST_LOCAL_RECOVERY") == "1" && os.Getenv("INSTALLTEST_RELEASE_DIR") == "" {
+			tags = append(tags, fakeReleaseTags(tags)...)
+		}
 		previousTag = previousRelease(publishedTags, tags[0])
 		fixtureDir, useFixtures := os.LookupEnv("INSTALLTEST_FIXTURES_DIR")
 		buildDir, buildFixtures := os.LookupEnv("INSTALLTEST_BUILD_FIXTURES_DIR")
@@ -93,13 +97,16 @@ func TestMain(m *testing.M) {
 		}
 		defer os.RemoveAll(root)
 		start := time.Now()
-		release, tags, err = startReleaseServer(root, substrate.HostAddr(), fixtureOrigin, tags, previousTag)
+		release, tags, err = startReleaseServer(root, substrate.HostAddr(), fixtureOrigin, tags, previousTag, publishedTags)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "installtest: fake release:", err)
 			return 1
 		}
 		defer release.Close()
 		tag = tags[0]
+		if len(tags) == 4 {
+			captureTags = tags
+		}
 		if len(tags) > 1 {
 			newerTag = tags[1]
 		}

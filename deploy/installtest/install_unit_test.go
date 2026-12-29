@@ -294,7 +294,8 @@ RELEASE_POLICY='`+c.policy+`'
 require_root() { :; }
 lock_installer() { :; }
 refuse_ordinary_restore() { :; }
-restore_clean_work() { echo "installation preflight passed"; exit 0; }
+mktemp() { echo "$HOST_ROOT"; }
+preflight() { echo "installation preflight passed"; TMP_DIR=; exit 0; }
 main
 `)
 			assertDecision(t, r, c.code, c.want...)
@@ -337,7 +338,6 @@ printf 'Selected release installer: <%s>\n' "$@"
 	stubs := t.TempDir()
 	for name, stub := range map[string]string{
 		"id":     "#!/bin/sh\necho 0\n",
-		"chown":  "#!/bin/sh\necho 'local installer reached install log' >&2\nexit 97\n",
 		"mktemp": "#!/bin/sh\nexec /usr/bin/mktemp -d \"$TEST_ROOT/pantalan-install.XXXXXX\"\n",
 	} {
 		if err := os.WriteFile(filepath.Join(stubs, name), []byte(stub), 0o755); err != nil {
@@ -353,7 +353,7 @@ printf 'Selected release installer: <%s>\n' "$@"
 		{name: "piped newer installer", builtIn: "v1.3.0", piped: true, want: "Selected release installer: <--admin-user>\nSelected release installer: <Alice>\nSelected release installer: <--version=v1.2.0>\nSelected release installer: <--no-firewall>"},
 		{name: "downloaded newer installer", builtIn: "v1.3.0", want: "Selected release installer: <--version=v1.2.0>"},
 		{name: "downloaded older installer", builtIn: "v1.1.0", want: "Selected release installer: <--version=v1.2.0>"},
-		{name: "matching release doesn't delegate", builtIn: selected, want: "local installer reached install log", code: 97},
+		{name: "matching release doesn't delegate", builtIn: selected, want: "local installer reached preflight", code: 97},
 		{name: "unverified installer doesn't run", builtIn: "v1.3.0", origin: "/bad", want: "checksum mismatch for install.sh", code: 1},
 		{name: "legacy installer cannot receive a newer-version request", builtIn: "v1.3.0", installed: "v1.0.0", want: "no declared Upgrade policy. Nothing was changed.", code: 1},
 	} {
@@ -368,7 +368,7 @@ printf 'Selected release installer: <%s>\n' "$@"
 				}
 			}
 			script = strings.Replace(script, "INSTALLER_LOCK=/run/pantalan-installer.lock", "INSTALLER_LOCK="+filepath.Join(dir, "installer.lock"), 1)
-			script = strings.Replace(script, "LOG_FILE=/var/log/pantalan-install.log", "LOG_FILE="+filepath.Join(dir, "test.log"), 1)
+			script = strings.Replace(script, "preflight() {\n", "preflight() {\necho 'local installer reached preflight'; exit 97\n", 1)
 			flags := []string{"--admin-user", "Alice", "--version=" + selected, "--no-firewall"}
 			args := []string{"-s", "--"}
 			if !c.piped {
@@ -394,7 +394,7 @@ printf 'Selected release installer: <%s>\n' "$@"
 			}
 			assertDecision(t, decisionResult{Stdout: string(out), Code: code}, c.code, c.want)
 			if c.builtIn != selected && (strings.Contains(string(out), "Selected release installer:") != (c.code == 0) ||
-				strings.Contains(string(out), "local installer reached install log")) {
+				strings.Contains(string(out), "local installer reached preflight")) {
 				t.Errorf("the wrong installer reached execution:\n%s", out)
 			}
 		})
@@ -547,14 +547,17 @@ func TestTheInstalledVersionMakesARunAnUpgradeARepairOrARefusal(t *testing.T) {
 		{name: "upgrade by version, not by string", files: reports("v0.10.3"), code: 0, upgraded: "v0.10.3", want: []string{
 			"upgrading to v1.2.0",
 		}},
-		{name: "a development build", files: reports("dev"), code: 0, want: []string{
-			"warning: the installed /usr/local/bin/pantalan reports dev, not a release version; replacing it with v1.2.0",
+		{name: "a development build", files: reports("dev"), code: 1, want: []string{
+			"the installed /usr/local/bin/pantalan reports dev, not a Release version",
 		}},
-		{name: "a pre-release", files: reports("v1.3.0-rc.1"), code: 0, want: []string{
-			"reports v1.3.0-rc.1, not a release version; replacing it with v1.2.0",
+		{name: "a pre-release", files: reports("v1.3.0-rc.1"), code: 1, want: []string{
+			"reports v1.3.0-rc.1, not a Release version",
 		}},
-		{name: "a binary that fails to run", files: map[string]string{bin: "#!/bin/sh\nexit 2\n"}, code: 0, want: []string{
-			"reports nothing: it fails to run, not a release version",
+		{name: "a binary that fails to run", files: map[string]string{bin: "#!/bin/sh\nexit 2\n"}, code: 1, want: []string{
+			"reports nothing: it fails to run, not a Release version",
+		}},
+		{name: "a missing binary with the service still installed", files: map[string]string{"etc/systemd/system/pantalan.service": "[Service]"}, code: 1, want: []string{
+			"the binary is missing or not executable", "Nothing was changed",
 		}},
 		{name: "downgrade with no snapshot", files: reports("v1.10.0"), code: 1, want: []string{
 			"Pantalan v1.10.0 is installed, and v1.2.0 is older. Nothing was changed.",
