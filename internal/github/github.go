@@ -120,11 +120,11 @@ func (c *Client) PublishedReleases(ctx context.Context, running string) ([]servi
 			if domain.NewerRelease(r.Tag, running) {
 				for _, asset := range r.Assets {
 					if asset.Name == "upgrade-path" {
-						from, err := c.releaseSources(ctx, r.Tag, asset.URL)
+						var err error
+						release.From, release.Bootstrap, err = c.releaseSources(ctx, r.Tag, asset.URL)
 						if err != nil {
 							return nil, fmt.Errorf("%w: read Upgrade policy for %s: %w", service.ErrGitHub, r.Tag, err)
 						}
-						release.From = from
 						break
 					}
 				}
@@ -138,40 +138,40 @@ func (c *Client) PublishedReleases(ctx context.Context, running string) ([]servi
 }
 
 // A policy is one line: target, designated bootstrap, then accepted sources.
-func (c *Client) releaseSources(ctx context.Context, tag, assetURL string) ([]string, error) {
+func (c *Client) releaseSources(ctx context.Context, tag, assetURL string) ([]string, bool, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, assetURL, nil)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	res, err := c.HTTP.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("download upgrade-path: %s", res.Status)
+		return nil, false, fmt.Errorf("download upgrade-path: %s", res.Status)
 	}
 	const limit = 16 << 10
 	b, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	line, _ := strings.CutSuffix(string(b), "\n")
 	fields := strings.Split(line, " ")
 	if len(b) > limit || len(fields) < 2 || fields[0] != tag ||
 		!strings.HasPrefix(fields[1], "v0.") || !domain.IsRelease(fields[1]) {
-		return nil, errors.New("invalid upgrade-path")
+		return nil, false, errors.New("invalid upgrade-path")
 	}
 	from := fields[2:]
 	if tag == "v1.0.0" && !slices.Equal(from, fields[1:2]) {
-		return nil, errors.New("v1.0.0 must accept only the designated v0.x baseline")
+		return nil, false, errors.New("v1.0.0 must accept only the designated v0.x baseline")
 	}
 	for i, source := range from {
 		if !domain.NewerRelease(tag, source) || slices.Contains(from[:i], source) {
-			return nil, errors.New("invalid source in upgrade-path")
+			return nil, false, errors.New("invalid source in upgrade-path")
 		}
 	}
-	return from, nil
+	return from, tag == fields[1], nil
 }
 
 // perPage is the most GitHub answers per page.

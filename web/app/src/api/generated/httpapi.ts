@@ -1118,6 +1118,7 @@ export interface RecoveryChecklistResponse {
  */
 export interface ErrorResponse {
   error: string;
+  reason?: string;
   field?: string;
   dns_conflict_token?: string;
 }
@@ -1335,6 +1336,10 @@ export interface Upgrade {
   upgrade_path?: string[];
   path_error?: string;
   /**
+   * Blocker is the current prerequisite for the next Upgrade.
+   */
+  blocker?: { reason: string; message: string };
+  /**
    * CheckedAt is when Pantalan last checked for a newer Release,
    * missing before its first check; CheckError why that check failed,
    * "" when it worked.
@@ -1384,8 +1389,9 @@ export interface UpgradeResult {
   from: string;
   to: string;
   ok: boolean;
+  deferred?: string;
   /**
-   * Error says why it failed; Step is the installer's step it failed
+   * Error says why it failed or was deferred; Step is the installer's step it failed
    * at, "" when it failed before the installer ran; Log is the end of
    * the installer's output.
    */

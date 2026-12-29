@@ -69,6 +69,7 @@ func TestVMInstallRebootUpgradeUninstallPurge(t *testing.T) {
 			}},
 			{"upgrade", func(t *testing.T) {
 				needNewerRelease(t) // the release gate upgrades from the previous release instead
+				prepareVerifiedUpgrade(t, n)
 				previous := localRecoverySource(t, n)
 				r := installer{release: newerTag}.run(t, n)
 				if r.Code != 0 {
@@ -224,6 +225,9 @@ func TestUpgradeFromThePreviousRelease(t *testing.T) {
 			ufw delete allow 22/tcp
 			ufw allow from 192.0.2.1 to any port 22 proto tcp comment office`)
 		before := operatorRules(t, n)
+		if tag != bootstrapTag {
+			prepareVerifiedUpgrade(t, n)
+		}
 		previous := localRecoverySource(t, n)
 
 		r = installer{}.run(t, n)

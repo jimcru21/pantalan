@@ -76,22 +76,29 @@ func TestCheckNowFindsANewerRelease(t *testing.T) {
 }
 
 func TestDiscoveryAndAutomaticUpgradeFollowTheSupportedPath(t *testing.T) {
-	s := newSeam(t, withVersion("v0.9.4"))
-	s.github.publish("v1.1.0", "v1.0.0")
+	s := newSeam(t, withVersion("v0.8.0"))
 	s.github.publish("v1.0.0", "v0.9.4")
+	s.github.mu.Lock()
+	s.github.releases = append(s.github.releases, service.Release{Tag: "v0.9.4", From: []string{"v0.8.0"}, Bootstrap: true})
+	s.github.mu.Unlock()
 	s.setAutomaticUpgrades(true, withToken(adminToken))
 
 	got := s.do(http.MethodPost, "/api/v1/upgrade/check", "", withToken(adminToken))
-	if got.status != http.StatusOK || !strings.Contains(got.body, `"upgrade_path":["v1.0.0","v1.1.0"]`) {
-		t.Fatalf("check = %d %s, want the two-step path", got.status, got.body)
-	}
-	if st := decode[upgradeState](t, got); !st.Newer || st.Latest != "v1.0.0" {
-		t.Errorf("check = %+v, want the next hop v1.0.0", st)
+	if got.status != http.StatusOK || !strings.Contains(got.body, `"upgrade_path":["v0.9.4","v1.0.0"]`) || strings.Contains(got.body, `"blocker"`) {
+		t.Fatalf("check = %d %s, want the bootstrap hop without a receipt and the later hop", got.status, got.body)
 	}
 
 	tick(s.releaseTicks)
-	if req := s.requestedUpgrade(); req != "v1.0.0" {
-		t.Errorf("automatic Upgrade asked for %q, want v1.0.0", req)
+	if req := s.requestedUpgrade(); req != "v0.9.4" {
+		t.Errorf("automatic Upgrade asked for %q, want v0.9.4", req)
+	}
+
+	next := newSeam(t, withVersion("v0.9.4"))
+	next.github.publish("v1.0.0", "v0.9.4")
+	next.do(http.MethodPost, "/api/v1/upgrade/check", "", withToken(adminToken))
+	if got := next.do(http.MethodPost, "/api/v1/upgrade", "", withToken(adminToken)); got.status != http.StatusConflict ||
+		!strings.Contains(got.body, "Register an independent verifier") {
+		t.Fatalf("after the bootstrap hop, request = %d %s, want a receipt prerequisite", got.status, got.body)
 	}
 }
 
@@ -254,8 +261,27 @@ func (s *seam) requestedUpgrade() string {
 	return s.upgrader.release
 }
 
+func TestUpgradeAdmissionNeedsFreshVerification(t *testing.T) {
+	s := newSeam(t)
+	s.github.publish("v1.3.0")
+	got := s.do(http.MethodPost, "/api/v1/upgrade/check", "", withToken(adminToken))
+	if got.status != http.StatusOK || !strings.Contains(got.body, `"reason":"verifier_not_registered"`) {
+		t.Fatalf("check = %d %s, want the missing verifier blocker", got.status, got.body)
+	}
+	for name, credential := range map[string]option{"API token": withToken(adminToken), "Dashboard session": withSession(s.signedIn())} {
+		got := s.do(http.MethodPost, "/api/v1/upgrade", "", credential)
+		if got.status != http.StatusConflict || !strings.Contains(got.body, "Register an independent verifier") {
+			t.Errorf("%s request = %d %s, want actionable refusal", name, got.status, got.body)
+		}
+	}
+	if req := s.requestedUpgrade(); req != "" {
+		t.Fatalf("blocked request reached the root runner: %q", req)
+	}
+}
+
 func TestAnUpgradeAsksTheRootRunnerForTheLatestRelease(t *testing.T) {
 	s := newSeam(t)
+	s.installUpgradeReceipt()
 	s.github.publish("v1.3.0")
 	s.do(http.MethodPost, "/api/v1/upgrade/check", "", withToken(adminToken))
 
@@ -274,6 +300,7 @@ func TestAnUpgradeAsksTheRootRunnerForTheLatestRelease(t *testing.T) {
 
 func TestASecondUpgradeIsRefusedWhileOneRuns(t *testing.T) {
 	s := newSeam(t)
+	s.installUpgradeReceipt()
 	s.github.publish("v1.3.0")
 	s.do(http.MethodPost, "/api/v1/upgrade/check", "", withToken(adminToken))
 	s.do(http.MethodPost, "/api/v1/upgrade", "", withToken(adminToken))
@@ -442,6 +469,7 @@ func TestWithAutomaticUpgradesOffTheDailyCheckOnlyChecks(t *testing.T) {
 
 func TestWithAutomaticUpgradesOnTheDailyCheckUpgradesToTheNewestRelease(t *testing.T) {
 	s := newSeam(t)
+	s.installUpgradeReceipt()
 	s.setAutomaticUpgrades(true, withToken(adminToken))
 	s.github.publish("v1.2.0")
 
@@ -476,6 +504,7 @@ func TestADevelopmentBuildDoesntUpgradeAutomatically(t *testing.T) {
 
 func TestAFailedAutomaticUpgradeNotifiesOnTheNextStart(t *testing.T) {
 	s := newSeam(t)
+	s.installUpgradeReceipt()
 	hook := s.webhookAt("chat.example.test")
 	s.setWebhook("https://chat.example.test/hooks/pantalan")
 	s.setAutomaticUpgrades(true, withToken(adminToken))
@@ -502,6 +531,7 @@ func TestAFailedAutomaticUpgradeNotifiesOnTheNextStart(t *testing.T) {
 
 func TestAFailedAutomaticUpgradeNotifiesOnTheCheckWhenPantalanStayedUp(t *testing.T) {
 	s := newSeam(t)
+	s.installUpgradeReceipt()
 	s.setAutomaticUpgrades(true, withToken(adminToken))
 	s.github.publish("v1.3.0")
 	checking, resume := make(chan struct{}), make(chan struct{})
@@ -536,6 +566,7 @@ func TestAFailedAutomaticUpgradeNotifiesOnTheCheckWhenPantalanStayedUp(t *testin
 // once the runner clears it.
 func TestAFailedAutomaticUpgradeNotifiesOnceTheRunnerEndsAfterTheRestart(t *testing.T) {
 	s := newSeam(t)
+	s.installUpgradeReceipt()
 	s.setAutomaticUpgrades(true, withToken(adminToken))
 	s.github.publish("v1.3.0")
 	tick(s.releaseTicks)
@@ -587,6 +618,7 @@ func TestARequestTheRootRunnerNeverEndsGoesStale(t *testing.T) {
 
 func TestAnAutomaticUpgradeThatWorkedNotifiesNoOne(t *testing.T) {
 	s := newSeam(t)
+	s.installUpgradeReceipt()
 	s.setAutomaticUpgrades(true, withToken(adminToken))
 	s.github.publish("v1.3.0")
 	tick(s.releaseTicks)
@@ -600,6 +632,7 @@ func TestAnAutomaticUpgradeThatWorkedNotifiesNoOne(t *testing.T) {
 
 func TestAFailedUpgradeTheAdminStartedNotifiesNoOne(t *testing.T) {
 	s := newSeam(t)
+	s.installUpgradeReceipt()
 	s.setAutomaticUpgrades(true, withToken(adminToken))
 	s.github.publish("v1.3.0")
 	s.do(http.MethodPost, "/api/v1/upgrade/check", "", withToken(adminToken))

@@ -368,7 +368,8 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	if e.CertificatesMade != nil {
 		e.CertificatesMade(certificates)
 	}
-	upgrades := service.NewUpgradeService(service.UpgradeDeps{Releases: e.Releases, Settings: store, Runner: e.UpgradeRunner, Notifications: notifications, Turns: turns, Version: e.Version, Now: e.Now, After: e.After, Log: log, DataDir: e.DataDir})
+	backupVerification := service.NewInstallationBackupVerificationService(store, e.Version, e.Now)
+	upgrades := service.NewUpgradeService(service.UpgradeDeps{Releases: e.Releases, Settings: store, Runner: e.UpgradeRunner, Notifications: notifications, Verification: backupVerification, Turns: turns, Version: e.Version, Now: e.Now, After: e.After, Log: log, DataDir: e.DataDir})
 	// Listened on first: builds on the Build Node name images by the
 	// address it got.
 	var buildNodeRegistry net.Listener
@@ -407,7 +408,6 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	}
 	builders := nodes.Builders(e.Builders, e.BuildNodeBuilders, e.BuildNodeRegistry, r.BuildNodeRegistryRelay)
 	backupKeys := service.NewInstallationBackupKeyService(store, store)
-	backupVerification := service.NewInstallationBackupVerificationService(store, e.Version, e.Now)
 	deployer := service.NewDeployer(service.DeployerDeps{
 		Recovery:              recovery,
 		VolumeCaptures:        store,

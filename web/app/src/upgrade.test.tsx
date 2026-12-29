@@ -85,6 +85,39 @@ describe("the Upgrades panel", () => {
     expect(within(panel).getByRole("button", { name: "Check now" })).toBeEnabled();
   });
 
+  it("shows a queued deferral and its remediation without marking an Upgrade failed", async () => {
+    const message = "Capture and verify a new Installation Backup.";
+    renderApp("/settings", {
+      api: upgradeApi({
+        ...newer(),
+        automatic: true,
+        blocker: { reason: "receipt_expired", message },
+        last_upgrade: {
+          started_at: twoHoursAgo(),
+          ended_at: twoHoursAgo(),
+          from: "v1.2.0",
+          to: "v1.3.0",
+          ok: false,
+          deferred: "receipt_expired",
+          error: message,
+          step: "",
+          log: "",
+        },
+      }),
+    });
+
+    const panel = within(await screen.findByRole("region", { name: "Upgrades" }));
+    expect(await panel.findByText(/Upgrade deferred/)).toBeVisible();
+    expect(panel.getByText(message)).toBeVisible();
+    expect(panel.getByRole("link", { name: "Installation Backup verification" })).toHaveAttribute(
+      "href",
+      "/settings#installation-backup-verification",
+    );
+    expect(panel.getByRole("switch", { name: "Automatic Upgrades" })).toBeChecked();
+    expect(panel.queryByRole("button", { name: /Upgrade to|Upgrade again/ })).toBeNull();
+    expect(panel.queryByText(/failed|Nothing was rolled back/)).toBeNull();
+  });
+
   it("explains an unreachable Release without offering an Upgrade", async () => {
     const path_error = "No supported Upgrade path from v1.2.0 to a newer Release.";
     renderApp("/settings", {

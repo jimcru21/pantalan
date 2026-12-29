@@ -1379,6 +1379,10 @@ export const NotificationNodeSetupFailed: NotificationKind = "node_setup_failed"
  */
 export const NotificationUpgradeFailed: NotificationKind = "upgrade_failed";
 /**
+ * NotificationUpgradeDeferred is an unmet prerequisite for an automatic Upgrade.
+ */
+export const NotificationUpgradeDeferred: NotificationKind = "upgrade_deferred";
+/**
  * NotificationImageCleanupFailed is a scheduled Local image cleanup failure on a reachable Node.
  */
 export const NotificationImageCleanupFailed: NotificationKind = "image_cleanup_failed";

@@ -99,6 +99,7 @@ func TestSSHRootChangesOnDisposableNodes(t *testing.T) {
 		api.origin = "https://" + net.JoinHostPort(n.Addr(), "8443")
 		api.change(domain.SSHChangeConfirmed)
 		if newerTag != "" {
+			prepareVerifiedUpgrade(t, n)
 			if r := (installer{release: newerTag}).run(t, n); r.Code != 0 {
 				t.Fatalf("Upgrade exited %d: %s", r.Code, r.Output())
 			}

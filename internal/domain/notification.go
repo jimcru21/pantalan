@@ -47,6 +47,8 @@ const (
 	// from the root runner's result; an Upgrade the Admin started makes
 	// none.
 	NotificationUpgradeFailed NotificationKind = "upgrade_failed"
+	// NotificationUpgradeDeferred is an unmet prerequisite for an automatic Upgrade.
+	NotificationUpgradeDeferred NotificationKind = "upgrade_deferred"
 	// NotificationImageCleanupFailed is a scheduled Local image cleanup failure on a reachable Node.
 	NotificationImageCleanupFailed NotificationKind = "image_cleanup_failed"
 )

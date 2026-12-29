@@ -7,8 +7,53 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { expect, test } from "./fixtures";
 import type { VerificationReceipt } from "../src/api/generated/domain";
+import type { Upgrade } from "../src/api/generated/httpapi";
 
 const path = "/api/v1/installation-backup-verification";
+
+test("explains why an Upgrade is blocked and opens receipt verification", async ({
+  page,
+  admin,
+}) => {
+  await page.route("**/api/v1/upgrade", async (route) => {
+    const response = await route.fetch();
+    const status: Upgrade = await response.json();
+    await route.fulfill({
+      response,
+      json: {
+        ...status,
+        running: "v0.9.4",
+        latest: "v1.0.0",
+        newer: true,
+        can_upgrade: true,
+        cant_upgrade_reason: "",
+        automatic: true,
+        blocker: {
+          reason: "receipt_expired",
+          message:
+            "The capture or verification is more than 24 hours old. Capture and verify a new Installation Backup.",
+        },
+      },
+    });
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/settings#upgrades");
+  await page.getByLabel("Username").fill(admin.username);
+  await page.getByLabel("Password").fill(admin.password);
+  await page.getByRole("button", { name: "Sign in" }).press("Enter");
+  const panel = page.getByRole("region", { name: "Upgrades" });
+  await expect(panel.getByText("Verification receipt required")).toBeVisible();
+  await expect(panel.getByText(/more than 24 hours old/)).toBeVisible();
+  await expect(panel.getByRole("button", { name: "Upgrade to v1.0.0" })).toHaveCount(0);
+  await expect(panel.getByRole("switch", { name: "Automatic Upgrades" })).toBeChecked();
+  const verification = panel.getByRole("link", { name: "Installation Backup verification" });
+  await verification.press("Enter");
+  await expect(page).toHaveURL(/#installation-backup-verification$/);
+  await expect(
+    page.getByRole("region", { name: "Installation Backup verification" }),
+  ).toBeInViewport();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+});
 
 test("imports a fully verified off-Node copy and revokes its verifier", async ({
   page,

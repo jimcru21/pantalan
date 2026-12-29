@@ -84,6 +84,7 @@ func TestVMLocalRecoveryCapture(t *testing.T) {
 		from := tag
 		var captured []localPoint
 		for i, to := range captureTags[1:] {
+			prepareVerifiedUpgrade(t, n)
 			if i == 0 {
 				interruptLocalRecoveryCapture(t, n, to)
 				if points := localRecoveryPoints(t, n); len(points) != 0 {

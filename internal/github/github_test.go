@@ -277,18 +277,22 @@ func TestPublishedReleasesReadStablePoliciesWithoutACredential(t *testing.T) {
 			_, _ = fmt.Fprintf(w, `[
 			  {"tag_name":"v1.3.0","draft":true},
 			  {"tag_name":"v1.2.0","prerelease":true},
-			  {"tag_name":"v1.0.0","assets":[{"name":"upgrade-path","browser_download_url":"http://%s/policy"}]},
-			  {"tag_name":"v0.9.4"}]`, r.Host)
+			  {"tag_name":"v1.0.0","assets":[{"name":"upgrade-path","browser_download_url":"http://%[1]s/policy"}]},
+			  {"tag_name":"v0.9.4","assets":[{"name":"upgrade-path","browser_download_url":"http://%[1]s/bootstrap"}]},
+			  {"tag_name":"v0.8.0"}]`, r.Host)
 		case "/policy":
 			_, _ = fmt.Fprint(w, "v1.0.0 v0.9.4 v0.9.4\n")
+		case "/bootstrap":
+			_, _ = fmt.Fprint(w, "v0.9.4 v0.9.4 v0.8.0\n")
 		default:
 			http.NotFound(w, r)
 		}
 	})
 
-	releases, err := c.PublishedReleases(t.Context(), "v0.9.4")
-	if err != nil || len(releases) != 2 || releases[0].Tag != "v1.0.0" ||
-		strings.Join(releases[0].From, " ") != "v0.9.4" || releases[1].Tag != "v0.9.4" || len(releases[1].From) != 0 {
-		t.Errorf("PublishedReleases = %+v, %v; want v1.0.0 accepting v0.9.4 and legacy v0.9.4 with no policy", releases, err)
+	releases, err := c.PublishedReleases(t.Context(), "v0.8.0")
+	if err != nil || len(releases) != 3 || releases[0].Tag != "v1.0.0" || releases[0].Bootstrap ||
+		strings.Join(releases[0].From, " ") != "v0.9.4" || releases[1].Tag != "v0.9.4" || !releases[1].Bootstrap ||
+		strings.Join(releases[1].From, " ") != "v0.8.0" || releases[2].Tag != "v0.8.0" || len(releases[2].From) != 0 {
+		t.Errorf("PublishedReleases = %+v, %v; want bootstrap v0.9.4 on the supported path from v0.8.0 to v1.0.0", releases, err)
 	}
 }

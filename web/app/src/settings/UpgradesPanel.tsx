@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { Link } from "react-router";
 import { CantUpgradeDevel, CantUpgradeNoUnit, UpgradeIdle } from "@/api/generated/domain";
 import type { Upgrade } from "@/api/generated/httpapi";
 import {
@@ -25,7 +26,8 @@ export function UpgradesPanel() {
   const check = useCheckReleases();
   const last = upgrade?.last_upgrade;
   const canCheck = upgrade?.cant_upgrade_reason !== CantUpgradeDevel;
-  const canUpgrade = upgrade?.can_upgrade && upgrade.newer && upgrade.state === UpgradeIdle;
+  const canUpgrade =
+    upgrade?.can_upgrade && upgrade.newer && !upgrade.blocker && upgrade.state === UpgradeIdle;
   const installCommand =
     upgrade?.newer &&
     `curl -fL --max-time 120 -o install.sh ${releases}/download/${upgrade.latest}/install.sh && sudo sh install.sh`;
@@ -77,10 +79,10 @@ export function UpgradesPanel() {
               ...(last
                 ? [
                     [
-                      "Last Upgrade",
+                      last.deferred ? "Upgrade deferred" : "Last Upgrade",
                       <>
                         <Release name={last.from} /> to <Release name={last.to || "?"} />,{" "}
-                        {last.ok ? "" : "failed "}
+                        {last.ok || last.deferred ? "" : "failed "}
                         <Time at={last.ended_at} />
                       </>,
                     ] as [string, ReactNode],
@@ -88,7 +90,23 @@ export function UpgradesPanel() {
                 : []),
             ]}
           />
-          {last && !last.ok && (
+          {upgrade.blocker && !upgrade.path_error && (
+            <div className="grid gap-1 border-t px-4 py-3 text-meta">
+              <p className="m-0 font-medium">Verification receipt required</p>
+              <p className="m-0">{upgrade.blocker.message}</p>
+              <p className="m-0">
+                Open{" "}
+                <Link to="/settings#installation-backup-verification">
+                  Installation Backup verification
+                </Link>
+                .
+              </p>
+            </div>
+          )}
+          {last?.deferred && last.error !== upgrade.blocker?.message && (
+            <p className="m-0 border-t px-4 py-3 text-meta">{last.error}</p>
+          )}
+          {last && !last.ok && !last.deferred && (
             <div className="grid gap-2 border-t px-4 py-3 text-meta">
               <p className="m-0 font-medium text-destructive">
                 The Upgrade to <Release name={last.to || "?"} /> failed
@@ -123,27 +141,29 @@ export function UpgradesPanel() {
               Development build: can't be Upgraded.
             </p>
           )}
-          {upgrade.cant_upgrade_reason === CantUpgradeNoUnit && installCommand && (
-            <div className="grid gap-2 border-t px-4 py-3 text-meta">
-              <p className="m-0 text-muted-foreground">
-                For this Upgrade, run the next Release's installer on the Node over SSH. It will
-                enable future Upgrades from the Dashboard.
-              </p>
-              <div className="flex items-start gap-2 rounded-sm border bg-background px-3 py-2">
-                <code className="min-w-0 flex-1 font-mono text-code [overflow-wrap:anywhere]">
-                  {installCommand}
-                </code>
-                <CopyButton text={installCommand} />
+          {upgrade.cant_upgrade_reason === CantUpgradeNoUnit &&
+            installCommand &&
+            !upgrade.blocker && (
+              <div className="grid gap-2 border-t px-4 py-3 text-meta">
+                <p className="m-0 text-muted-foreground">
+                  For this Upgrade, run the next Release's installer on the Node over SSH. It will
+                  enable future Upgrades from the Dashboard.
+                </p>
+                <div className="flex items-start gap-2 rounded-sm border bg-background px-3 py-2">
+                  <code className="min-w-0 flex-1 font-mono text-code [overflow-wrap:anywhere]">
+                    {installCommand}
+                  </code>
+                  <CopyButton text={installCommand} />
+                </div>
               </div>
-            </div>
-          )}
+            )}
           {(canUpgrade || canCheck) && (
             <div className="flex flex-wrap items-center gap-2 border-t px-4 py-3">
               {canUpgrade && (
                 <UpgradeButton
                   upgrade={upgrade}
                   label={
-                    last && !last.ok && last.to === upgrade.latest
+                    last && !last.ok && !last.deferred && last.to === upgrade.latest
                       ? "Upgrade again"
                       : `Upgrade to ${upgrade.latest}`
                   }
@@ -204,8 +224,10 @@ function AutomaticUpgrades({ automatic }: { automatic: boolean }) {
         Automatic Upgrades
       </label>
       <p id="automatic-upgrades-details" className="m-0 text-muted-foreground">
-        Once a day, take the next supported Upgrade step. An Upgrade restarts the Dashboard. If it
-        fails, Pantalan sends a Notification but does not roll back.
+        Check daily and take the next eligible Upgrade step. For unattended Upgrades, store fresh
+        Installation Backups off the Node, verify them independently and submit receipts. If a
+        prerequisite is missing, Pantalan notifies you and keeps checking. An Upgrade restarts the
+        Dashboard. If it fails, Pantalan sends a Notification but does not roll back.
       </p>
       {(save.isPending || save.isSuccess) && (
         <p role="status" className="m-0 text-muted-foreground">
@@ -250,6 +272,10 @@ function UpgradeButton({ upgrade, label }: { upgrade: Upgrade; label: string }) 
                 's changelog
               </a>{" "}
               first, and any "Upgrading from" steps in it.
+            </p>
+            <p className="m-0">
+              An Installation Backup protects Pantalan's state, not Database contents or Volume
+              files. Keep separate Database Backups and Volume Backups.
             </p>
           </div>
           {request.error && <FormAlert>Couldn't Upgrade: {request.error.message}</FormAlert>}
