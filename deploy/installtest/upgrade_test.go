@@ -110,7 +110,11 @@ func importVerifiedUpgradeReceipt(t *testing.T, n Node, copy, kitJSON string, ke
 	if err != nil {
 		t.Fatal(err)
 	}
-	now := time.Now().UTC()
+	// The Node's clock governs both capture and import; a VM can disagree with the runner.
+	now, err := time.Parse(time.RFC3339Nano, sh(t, n, "date -u +%Y-%m-%dT%H:%M:%S.%NZ"))
+	if err != nil {
+		t.Fatalf("read installation clock for off-Node verification: %v", err)
+	}
 	state := installationbackup.State{Check: func(ctx context.Context, image []byte) (domain.InstallationBackupKeyRecord, error) {
 		return sqlite.CheckInstallation(ctx, image, password.ValidHash)
 	}}
