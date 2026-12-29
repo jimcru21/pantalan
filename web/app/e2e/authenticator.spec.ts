@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { authenticatorCode, freshEnrollmentCode } from "./authenticator";
 import { expect, test } from "./fixtures";
@@ -5,11 +6,11 @@ import { serverFromEnv } from "./server";
 
 test.use({ trace: "off" });
 
-test("sets up two-factor sign-in under the production CSP and signs in with a fresh code", async ({
+test("enrolls and recovers two-factor sign-in under the production CSP", async ({
   page,
   context,
 }, info) => {
-  const { url, username, password } = serverFromEnv();
+  const { url, username, password, adminToken } = serverFromEnv();
   const enrollment = await freshEnrollmentCode();
   const outside: string[] = [];
   page.on("request", (request) => {
@@ -112,6 +113,75 @@ test("sets up two-factor sign-in under the production CSP and signs in with a fr
   }
   await expect(enrollmentNotice).not.toContainText("otpauth://");
   await page.keyboard.press("Escape");
+
+  const session = (await context.cookies(url)).find(({ name }) => name.startsWith("__Host-"));
+  if (!session) throw new Error("Sign-in did not set a host-only session cookie");
+  expect(session.secure && session.httpOnly && session.sameSite === "Lax").toBe(true);
+  await context.clearCookies();
+  await page.goto("/settings/account");
+  await expect(page).toHaveURL(/\/login\?next=/);
+  const automation = { Authorization: `Bearer ${adminToken}` };
+  expect((await page.request.get("/api/v1/apps", { headers: automation })).status()).toBe(200);
+  expect((await page.request.get("/settings/account", { headers: automation })).status()).toBe(401);
+
+  const ping = '{"zen":"acceptance fixture"}';
+  const signature = createHmac("sha256", process.env.PANTALAN_SMOKE_WEBHOOK_SECRET!)
+    .update(ping)
+    .digest("hex");
+  const deliver = (data: string) =>
+    page.request.post("/webhooks/github", {
+      data,
+      headers: { "X-GitHub-Event": "ping", "X-Hub-Signature-256": `sha256=${signature}` },
+    });
+  expect((await deliver(ping)).status()).toBe(204);
+  expect((await deliver('{"zen":"changed"}')).status()).toBe(401);
+
+  const spentCode = contents.trim().split("\n")[0];
+  if (!spentCode) throw new Error("Enrollment did not return a recovery code");
+  await submitPassword();
+  await page.getByRole("button", { name: "Use a sign-in recovery code" }).click();
+  const recoveryCode = page.getByLabel("Sign-in recovery code", { exact: true });
+  await recoveryCode.fill(spentCode);
+  await recoveryCode.press("Enter");
+  await expect(qr).toBeVisible();
+  expect((await page.request.get("/api/v1/apps")).status()).toBe(401);
+  // A code is spent even if the browser leaves before finishing replacement.
+  const replacement = (await manual.textContent())!;
+  const replay = await context.newPage();
+  try {
+    await replay.goto(`${url}/login`);
+    await replay.getByLabel("Username").fill(username);
+    await replay.getByLabel("Password", { exact: true }).fill(password);
+    await replay.getByRole("button", { name: "Sign in", exact: true }).click();
+    await replay.getByRole("button", { name: "Use a sign-in recovery code" }).click();
+    const spent = replay.getByLabel("Sign-in recovery code", { exact: true });
+    await spent.fill(spentCode);
+    const refused = replay.waitForResponse(
+      (res) => new URL(res.url()).pathname === "/api/v1/sessions/authorize",
+    );
+    await spent.press("Enter");
+    expect((await refused).status()).toBe(400);
+  } finally {
+    await replay.close();
+  }
+
+  await code.fill(authenticatorCode(replacement, Math.floor(Date.now() / 30_000) - 1));
+  await code.press("Enter");
+  await expect(codes.getByRole("listitem")).toHaveCount(10);
+  await page.getByRole("checkbox", { name: /I saved/ }).press("Space");
+  await confirm.press("Enter");
+  await expect(codes).toHaveCount(0);
+  await expect(page.getByRole("status")).toHaveText(/sign in with your password and a fresh/i);
+
+  const stale = { Cookie: `${session.name}=${session.value}` };
+  expect((await page.request.get("/api/v1/apps", { headers: stale })).status()).toBe(401);
+  expect(
+    (await page.request.get("/settings/account", { headers: stale, maxRedirects: 0 })).status(),
+  ).toBe(303);
+  await submitPassword();
+  await code.fill(authenticatorCode(replacement));
+  await code.press("Enter");
+  await expect(page).toHaveURL("/settings/account");
   await page.getByLabel("Current password", { exact: true }).fill(password);
   await page.getByRole("button", { name: "Sign out" }).click();
   await expect(page).toHaveURL("/login");

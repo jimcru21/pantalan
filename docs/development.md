@@ -252,6 +252,9 @@ existing dependency won't do. Dev tooling in `devDependencies` is exempt.
 
 ### Test the installer
 
+For the v1.0 Admin access checks and human sign-off, follow the
+[secure Admin access drill](admin-access-drill.md).
+
 `deploy/installtest` runs `deploy/install.sh` end to end in privileged
 systemd containers, one fresh container per path, against two fake
 releases built from your working tree (`v0.0.1` and `v0.0.2`, for the

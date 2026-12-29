@@ -106,6 +106,9 @@ func TestUpgradeKeepsTheAdminSessionsAndData(t *testing.T) {
 		if got := openDashboard(t, dashboard, first.Fingerprint, session); got != http.StatusOK {
 			t.Errorf("the session from before the upgrade opens the Dashboard with %d, want 200", got)
 		}
+		if _, codes := installerSignIn(t, n, pinned(first.Fingerprint), dashboard, "alice", first.AdminPassword); len(codes) != 0 {
+			t.Fatal("the Upgrade required replacing a working authenticator")
+		}
 		if apps := apiGet(t, n, "/api/v1/apps"); !strings.Contains(apps, app.ID) {
 			t.Errorf("after the upgrade the API lists %s, want the kept app %s", apps, app.ID)
 		}

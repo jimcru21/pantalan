@@ -123,6 +123,32 @@ func installerSignIn(t *testing.T, n Node, client *http.Client, addr, user, pass
 	return nil, nil
 }
 
+func assertRestoredAdminReenrolls(t *testing.T, source, n Node, client *http.Client, addr, password string, oldCodes []string) *http.Cookie {
+	t.Helper()
+	pending := authResponse[httpapi.SignInResponse](t, adminPending(t, client, addr, "alice", password), http.StatusAccepted)
+	if pending.Next != "enrollment" {
+		t.Fatal("restored Admin did not require fresh enrollment")
+	}
+	if old, ok := installerAuthenticators.Load(source); ok {
+		code := testtotp.Code(t, old.(*installerAuthenticator).secret, time.Now())
+		authStatus(t, adminAuthPost(t, client, addr, "/verify", httpapi.AuthenticatorVerificationRequest{
+			Challenge: pending.Challenge, Code: code,
+		}), http.StatusConflict)
+	}
+	fresh, codes := installerSignIn(t, n, client, addr, "alice", password)
+	if len(codes) != 10 {
+		t.Fatal("restored Admin did not receive a new set of recovery codes")
+	}
+	if len(oldCodes) > 0 {
+		// The snapshot was taken before the first code was spent. Neither it
+		// nor an unspent code from that snapshot can authorize replacement.
+		for _, code := range oldCodes[:2] {
+			installerRecoveryCode(t, client, addr, password, code, http.StatusBadRequest)
+		}
+	}
+	return fresh
+}
+
 func installerRecoveryCode(t *testing.T, client *http.Client, addr, password, code string, status int) {
 	t.Helper()
 	pending := authResponse[httpapi.SignInResponse](t, adminPending(t, client, addr, "alice", password), http.StatusAccepted)

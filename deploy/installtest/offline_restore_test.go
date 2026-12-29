@@ -260,10 +260,7 @@ func runOfflineRecoveryDrill(t *testing.T, d Distro, variant Variant, from, to s
 	}
 	api.request(t, "GET", "/api/v1/sessions/current", nil, oldSession, http.StatusUnauthorized)
 	api.request(t, "GET", "/api/v1/sessions/current", nil, postUpgradeSession, http.StatusUnauthorized)
-	if len(recoveryCodes) != 0 {
-		installerRecoveryCode(t, api.client, api.addr, first.AdminPassword, recoveryCodes[0], http.StatusConflict)
-	}
-	fresh := signIn(t, n, api.addr, first.Fingerprint, "alice", first.AdminPassword)
+	fresh := assertRestoredAdminReenrolls(t, n, n, api.client, api.addr, first.AdminPassword, recoveryCodes)
 	api.request(t, "GET", "/api/v1/sessions/current", nil, fresh, http.StatusOK)
 	projects := api.request(t, "GET", "/api/v1/projects", nil, nil, http.StatusOK)
 	if !strings.Contains(projects, "Before Upgrade") || strings.Contains(projects, "After Upgrade") {

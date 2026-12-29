@@ -107,9 +107,9 @@ func TestPasswordOnlyCannotOpenEitherDashboardAddressOrDatabaseTools(t *testing.
 	s := newSeam(t, withProxy())
 	wantStatus(t, s.setDashboardDomain("dash.test"), http.StatusOK)
 	s.proxy.Dashboard = *s.handler.Load() // same wiring as serve
-	onDomain := func(token string) int {
-		r := httptest.NewRequest(http.MethodGet, "https://dash.test/apps", nil)
-		withSession(token)(r)
+	onDomain := func(path string, credential option) int {
+		r := httptest.NewRequest(http.MethodGet, "https://dash.test"+path, nil)
+		credential(r)
 		w := httptest.NewRecorder()
 		s.proxy.ServeHTTP(w, r)
 		return w.Code
@@ -120,14 +120,30 @@ func TestPasswordOnlyCannotOpenEitherDashboardAddressOrDatabaseTools(t *testing.
 	wantStatus(t, s.get("/api/v1/sessions/current", withSession(challenge)), http.StatusUnauthorized)
 	wantStatus(t, s.get("/api/v1/apps", withSession(challenge)), http.StatusUnauthorized)
 	wantStatus(t, s.get("/apps", withSession(challenge)), http.StatusSeeOther)
-	if got := onDomain(challenge); got != http.StatusSeeOther {
+	if got := onDomain("/apps", withSession(challenge)); got != http.StatusSeeOther {
 		t.Errorf("Dashboard Domain with a pending challenge = %d, want login redirect", got)
 	}
 	wantStatus(t, s.toolGet(pgAdminPath(s.project()), withSession(challenge)), http.StatusUnauthorized)
 	wantStatus(t, s.verify(challenge, "000000"), http.StatusConflict)
 	session := s.signInAs(password)
-	if got := onDomain(session); got != http.StatusOK {
+	if got := onDomain("/apps", withSession(session)); got != http.StatusOK {
 		t.Errorf("Dashboard Domain with a full session = %d, want 200", got)
+	}
+	wantStatus(t, s.get("/apps", withToken(adminToken)), http.StatusUnauthorized)
+	wantStatus(t, s.toolGet(pgAdminPath(s.project()), withToken(adminToken)), http.StatusUnauthorized)
+	if got := onDomain("/apps", withToken(adminToken)); got != http.StatusUnauthorized {
+		t.Errorf("Dashboard Domain page with an Admin Token = %d, want 401", got)
+	}
+	if got := onDomain("/api/v1/apps", withToken(adminToken)); got != http.StatusOK {
+		t.Errorf("Dashboard Domain API with an Admin Token = %d, want 200", got)
+	}
+
+	wantStatus(t, s.do(http.MethodDelete, sessionsPath+"/current", "", withSession(session)), http.StatusNoContent)
+	wantStatus(t, s.get("/apps", withSession(session)), http.StatusSeeOther)
+	wantStatus(t, s.get("/api/v1/apps", withSession(session)), http.StatusUnauthorized)
+	wantStatus(t, s.toolGet(pgAdminPath(s.project()), withSession(session)), http.StatusUnauthorized)
+	if got := onDomain("/apps", withSession(session)); got != http.StatusSeeOther {
+		t.Errorf("Dashboard Domain with a revoked session = %d, want login redirect", got)
 	}
 }
 

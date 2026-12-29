@@ -191,11 +191,7 @@ EOF
 		addr := net.JoinHostPort(dest.Addr(), "9443")
 		restoredAPI := drillAPI{addr: addr, client: client, token: token}
 		restoredAPI.request(t, "GET", "/api/v1/sessions/current", nil, session, http.StatusUnauthorized)
-		installerRecoveryCode(t, client, addr, first.AdminPassword, codes[0], http.StatusConflict)
-		fresh, freshCodes := installerSignIn(t, dest, client, addr, "alice", first.AdminPassword)
-		if len(freshCodes) != 10 {
-			t.Fatal("restored Installation Backup did not require fresh enrollment")
-		}
+		fresh := assertRestoredAdminReenrolls(t, source, dest, client, addr, first.AdminPassword, codes)
 		sh(t, dest, "systemctl restart pantalan.service")
 		restoredAPI.request(t, "GET", "/api/v1/sessions/current", nil, fresh, http.StatusOK)
 

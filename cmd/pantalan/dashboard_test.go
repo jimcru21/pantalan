@@ -335,9 +335,13 @@ func TestCLIEnrollmentAndAuthenticatorResetWhileServing(t *testing.T) {
 	enroll(code) // The original password still works.
 
 	stale = adminCode("reset-mfa")
+	oldPassword := password
 	password = adminCode("reset-password")
+	if got := b.post("/api/v1/sessions", httpapi.SignInRequest{Username: "alice", Password: oldPassword}); got.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("old password after reset = %d, want 401", got.StatusCode)
+	}
 	attempt(stale, http.StatusBadRequest)
-	enroll(adminCode("enrollment-code")) // Both factors recovered through CLI.
+	enroll(adminCode("reset-mfa")) // Lost both factors: reset password, then reset MFA.
 }
 
 func TestResetPasswordWhileServingSignsOutOnTheNextRequest(t *testing.T) {
