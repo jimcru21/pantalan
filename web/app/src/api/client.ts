@@ -44,11 +44,16 @@ export function isUnreachable(err: unknown): boolean {
 }
 
 /**
- * A password check Pantalan refused unchecked, to retry after
- * err.retryAfter: throttled after failures (429) or no hash slot free (503).
+ * A proof Pantalan declined due to throttling, or a busy password hasher.
+ * Other 503s, such as a missing authenticator key, don't start a countdown.
  */
-export function isRetryLater(err: unknown): err is ApiError {
-  return err instanceof ApiError && (err.status === 429 || err.status === 503);
+export function isRetryLater(
+  err: unknown,
+): err is ApiError & ({ status: 429 } | { status: 503; retryAfter: number }) {
+  return (
+    err instanceof ApiError &&
+    (err.status === 429 || (err.status === 503 && err.retryAfter !== undefined))
+  );
 }
 
 /** A 401 behind sign-in: the session ended. The browser is already on its way to /login. */

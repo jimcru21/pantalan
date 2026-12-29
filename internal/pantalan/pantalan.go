@@ -36,6 +36,7 @@ type Store interface {
 	service.GitHubConnections
 	service.Credentials
 	service.NotificationRepository
+	service.AdminTokenRotationStore
 	service.UsageRepository
 	service.UpgradeSettings
 	service.CatalogStore
@@ -188,11 +189,12 @@ type Edges struct {
 	VolumeBackupTicks         <-chan time.Time
 	Files                     fs.FS // the built SPA
 
-	Hostname       string
-	AdminToken     func() string
-	WebhookSecret  string
-	AdminToolsPort string // "" when the admin tools aren't served
-	NoHTTPS        error  // why the HTTPS listener isn't up; nil when it is
+	Hostname          string
+	AdminToken        func() string
+	AdminTokenJournal service.AdminTokenRotationJournal
+	WebhookSecret     string
+	AdminToolsPort    string // "" when the admin tools aren't served
+	NoHTTPS           error  // why the HTTPS listener isn't up; nil when it is
 
 	// Each tick runs its worker: the daily maintenance (Domains'
 	// Certificate expiry check and session pruning), the daily Backups'
@@ -625,6 +627,9 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		r.workers.Go(func() { nodes.ServeBuildNodeRegistry(ctx, buildNodeRegistry, e.BuildNodeRegistry, log) })
 	}
 	started = true
+	if e.AdminTokenJournal != nil {
+		r.spawn(func() { importAdminTokenRotations(ctx, log, store, e.AdminTokenJournal) })
+	}
 	r.spawn(func() { notifications.WatchAdminNotifications(ctx) })
 	if webhook != nil && recovery == nil {
 		r.spawn(func() { notifications.DeliverAdminNotifications(ctx) })
@@ -706,6 +711,28 @@ func daily(ctx context.Context, ticks <-chan time.Time, log *slog.Logger, certif
 			work.Wait()
 		case <-ctx.Done():
 			return
+		}
+	}
+}
+
+func importAdminTokenRotations(ctx context.Context, log *slog.Logger, store service.AdminTokenRotationStore, journal service.AdminTokenRotationJournal) {
+	ticks := time.NewTicker(time.Second)
+	defer ticks.Stop()
+	for ctx.Err() == nil {
+		events, ack, err := journal.Pending()
+		if err == nil && len(events) != 0 {
+			err = store.ImportAdminTokenRotations(ctx, events)
+		}
+		if err == nil && ack != nil {
+			err = ack()
+		}
+		if err != nil && ctx.Err() == nil {
+			log.Error("import Admin Token rotation notifications", "err", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticks.C:
 		}
 	}
 }

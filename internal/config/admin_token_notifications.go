@@ -1,10 +1,12 @@
 package config
 
 import (
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/pantalan/pantalan/internal/domain"
@@ -35,9 +37,39 @@ func rotationEvent(record string) (string, time.Time) {
 	return id, at
 }
 
-// ReadAdminTokenRotations reads only credential-free event IDs and timestamps
-// from the settings journal, never returning any setting values.
-func ReadAdminTokenRotations(path string) ([]domain.Notification, error) {
+// AdminTokenJournal exposes only credential-free rotation events to the daemon.
+type AdminTokenJournal struct {
+	Path, DataDir string
+	last          os.FileInfo
+}
+
+func (j *AdminTokenJournal) Pending() ([]domain.Notification, func() error, error) {
+	info, err := os.Lstat(j.Path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil, nil
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	if j.last != nil && os.SameFile(j.last, info) && j.last.Sys().(*syscall.Stat_t).Ctim == info.Sys().(*syscall.Stat_t).Ctim {
+		return nil, nil, nil
+	}
+	events, err := readAdminTokenRotations(j.Path)
+	if err != nil {
+		return nil, nil, err
+	}
+	return events, func() error {
+		if len(events) != 0 {
+			if err := acknowledgeAdminTokenRotations(j.DataDir, events[len(events)-1].ID); err != nil {
+				return err
+			}
+		}
+		j.last = info
+		return nil
+	}, nil
+}
+
+func readAdminTokenRotations(path string) ([]domain.Notification, error) {
 	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_NONBLOCK|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return nil, err
@@ -66,9 +98,8 @@ func ReadAdminTokenRotations(path string) ([]domain.Notification, error) {
 	return events, err
 }
 
-// AcknowledgeAdminTokenRotations lets the next rotation compact the settings
-// journal. SQLite commits the events before we publish this advisory receipt.
-func AcknowledgeAdminTokenRotations(dataDir, id string) error {
+// The advisory receipt lets the next rotation compact the settings journal.
+func acknowledgeAdminTokenRotations(dataDir, id string) error {
 	file, err := os.CreateTemp(dataDir, ".admin-token-receipt-*")
 	if err != nil {
 		return err

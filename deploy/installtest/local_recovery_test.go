@@ -17,6 +17,19 @@ func localRecoverySource(t *testing.T, n Node) string {
 	return sh(t, n, `sha256sum /usr/local/bin/pantalan /etc/pantalan/pantalan.env /etc/systemd/system/pantalan.service /var/lib/pantalan/tls/key.pem`)
 }
 
+func assertRestoredLocalRecoverySource(t *testing.T, n Node, before string, usedHelper bool) {
+	t.Helper()
+	got := localRecoverySource(t, n)
+	if usedHelper {
+		sh(t, n, "cmp /usr/local/bin/pantalan /usr/local/sbin/pantalan-recover")
+		_, got, _ = strings.Cut(got, "\n")
+		_, before, _ = strings.Cut(before, "\n")
+	}
+	if got != before {
+		t.Fatal("recovery did not restore the matching installation files")
+	}
+}
+
 type localPoint struct {
 	ID, Release, CapturedAt, DataDirectory string
 }

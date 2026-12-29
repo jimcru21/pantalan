@@ -379,13 +379,14 @@ anything. The command restores the matching Release, service, settings,
 identity and SQLite state, not Volume files or Database contents.
 
 If interrupted, run the same `restore` command with the same point ID.
-Pantalan cannot start normally while replacement is incomplete. A Release
-that cannot enforce fresh two-factor enrollment in Recovery Mode stays
-fenced. Correct the cause of the failed Upgrade, then retry the exact
-Release installer named by the recovery command. It opens Recovery Mode,
-not ordinary startup. Do not start the older service or remove the fence.
-If the designated Upgrade cannot run, leave the original fenced and use
-the Installation Backup recovery procedure on a clean Node.
+Pantalan cannot start normally while replacement is incomplete. If the
+saved Release cannot enforce fresh two-factor enrollment, its binary stays
+in the point and is never started. Instead the verified local
+`pantalan-recover` copy supplies the newer controller. This opens Recovery
+Mode with the point's state and settings without network access or an
+installer download. Check the Release named by the command before planning
+another Upgrade. If Recovery Mode cannot start after retrying the same
+point, keep the Node fenced and use an Installation Backup on a clean Node.
 
 Once Pantalan is in Recovery Mode, run `sudo pantalan admin enrollment-code`
 on the restored Node and [enroll a new authenticator](administration.md#first-enrollment)

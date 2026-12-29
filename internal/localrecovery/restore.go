@@ -3,12 +3,10 @@ package localrecovery
 import (
 	"context"
 	"crypto/rand"
-	"database/sql"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -87,7 +85,7 @@ func probeRecoveryBoot(ctx context.Context, binary, release string, mfa bool) (b
 
 // Restore revalidates the confirmed point while holding the same lock as the
 // installer. The durable systemd fence stays in place if publication fails.
-func Restore(ctx context.Context, id, installedRelease string) (string, error) {
+func Restore(ctx context.Context, id, helperRelease string) (string, error) {
 	unlock, err := installationstate.LockInstaller()
 	if err != nil {
 		return "", err
@@ -103,20 +101,19 @@ func Restore(ctx context.Context, id, installedRelease string) (string, error) {
 			return "", err
 		}
 		if supported {
-			return "", restorePoint(ctx, point, "")
+			return point.Release, restorePoint(ctx, point, false)
 		}
 	}
-	// The point's original bootstrap target may itself predate two-factor
-	// recovery. Only let the verified Release running this helper retry it.
-	if !domain.NewerRelease(installedRelease, point.Release) {
+	// Use the verified, locally retained recovery helper as the controller.
+	// The archived Release stays in the point, never on a service entry point.
+	if !domain.NewerRelease(helperRelease, point.Release) {
 		return "", errors.New("restoring this point requires a newer Release that supports two-factor recovery")
 	}
-	return installedRelease, restorePoint(ctx, point, installedRelease)
+	return helperRelease, restorePoint(ctx, point, true)
 }
 
-func restorePoint(ctx context.Context, point Point, retry string) error {
+func restorePoint(ctx context.Context, point Point, useHelper bool) error {
 	id := point.ID
-	fenced := retry != ""
 	dataDir := point.dataDir()
 	if err := checkRestoreLayout(ctx, dataDir); err != nil {
 		return err
@@ -177,15 +174,15 @@ func restorePoint(ctx context.Context, point Point, retry string) error {
 	if err := stopUnits(ctx, upgradePath, upgradeUnit, mainUnit); err != nil {
 		return err
 	}
-	if err := publishPoint(ctx, point, owner, fenced); err != nil {
+	if err := publishPoint(ctx, point, owner, useHelper); err != nil {
 		return err
 	}
-	if fenced {
-		boot = legacyBoot
-		if err := writeRestoreFile(legacyRetry, point.ID+"\n"+retry+"\n", 0o600); err != nil {
-			return err
+	if useHelper {
+		if supported, err := probeRecoveryBoot(ctx, "/"+binPath, "the retained recovery helper", true); err != nil || !supported {
+			return errors.New("the locally retained controller cannot start two-factor Recovery Mode")
 		}
-	} else if err := removeRestoreFile(legacyRetry); err != nil {
+	}
+	if err := removeRestoreFile(legacyRetry); err != nil {
 		return err
 	}
 	if err := writeRestoreFile("/"+bootPath, boot, 0o644); err != nil {
@@ -205,13 +202,6 @@ func restorePoint(ctx context.Context, point Point, retry string) error {
 	out, err := systemctl(ctx, "show", "-p", "FragmentPath", "-p", "Type", "-p", "ExecStart", mainUnit)
 	if err != nil {
 		return err
-	}
-	if fenced {
-		if !strings.Contains(out, "FragmentPath=/"+unitDir+mainUnit+"\n") ||
-			!strings.Contains(out, "ExecStart={ path=/bin/false ; argv[]=/bin/false ;") {
-			return errors.New("systemd did not fence the legacy Release; check pantalan.service overrides and retry")
-		}
-		return removeRestoreFile(pendingRestore)
 	}
 	if !strings.Contains(out, "FragmentPath=/"+unitDir+mainUnit+"\n") || !strings.Contains(out, "Type=notify\n") ||
 		!strings.Contains(out, "ExecStart={ path=/"+binPath+" ; argv[]=/"+binPath+" recovery-boot ;") {
@@ -331,7 +321,7 @@ func checkRestoreLayout(ctx context.Context, dataDir string) error {
 	return nil
 }
 
-func publishPoint(ctx context.Context, point Point, owner *syscall.Stat_t, fenced bool) error {
+func publishPoint(ctx context.Context, point Point, owner *syscall.Stat_t, useHelper bool) error {
 	release, err := installationstate.Lock(ctx, point.dataDir())
 	if err != nil {
 		return err
@@ -375,19 +365,13 @@ func publishPoint(ctx context.Context, point Point, owner *syscall.Stat_t, fence
 		if err := ensureParent(dst, uid, gid); err != nil {
 			return err
 		}
-		if err := copyRestoreFile(pointFile(point, name), dst, meta); err != nil {
+		src := pointFile(point, name)
+		if useHelper && name == binPath {
+			src = "/proc/self/exe"
+		}
+		if err := copyRestoreFile(src, dst, meta); err != nil {
 			return fmt.Errorf("restore %s: %w", name, err)
 		}
-	}
-	if fenced {
-		// Invalidate sessions even though an old controller will not boot.
-		uri := url.URL{Scheme: "file", Path: point.destination(dbPath), RawQuery: "mode=rw"}
-		db, err := sql.Open("sqlite", uri.String())
-		if err != nil {
-			return err
-		}
-		_, err = db.ExecContext(ctx, "DELETE FROM sessions")
-		return errors.Join(err, db.Close())
 	}
 	return nil
 }

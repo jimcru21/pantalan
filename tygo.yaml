@@ -93,6 +93,7 @@ packages:
   - path: github.com/pantalan/pantalan/internal/service
     output_path: web/app/src/api/generated/service.ts
     include_files:
+      - admin_mfa_contract.go
       - recovery_domain_actions.go
       - recovery_domains.go
       - recovery_inventory.go

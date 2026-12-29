@@ -174,12 +174,12 @@ jobs:
       - name: Smoke tests
         run: make smoke
 
-      # Traces of the failed tests: open with npx playwright show-trace.
+      # Only deliberate screenshots; browser traces can contain Admin credentials.
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: smoke-test-results
-          path: web/app/test-results/
+          path: web/app/test-results/**/*.png
           if-no-files-found: ignore
           retention-days: 7
 

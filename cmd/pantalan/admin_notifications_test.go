@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -142,6 +143,58 @@ func TestAdminNotificationsFromCLIWhileServiceIsDown(t *testing.T) {
 	s = startServeOn(t, env, world)
 	if ns := read(s); len(ns) != 4 {
 		t.Fatalf("restart kept %d notifications, want 4", len(ns))
+	}
+	var cleared string
+	for _, n := range read(s) {
+		if n.Message == "Admin Token rotated." {
+			cleared = n.ID
+			break
+		}
+	}
+	response := adminNotificationRequest(t, s, latestToken, http.MethodPost, "/api/v1/notifications/clear", `{"ids":["`+cleared+`"]}`)
+	if response.StatusCode != http.StatusNoContent {
+		t.Fatalf("clear rotation notification: status %d", response.StatusCode)
+	}
+	s.stop()
+	if s.wait(t) != 0 {
+		t.Fatal("service did not stop cleanly before journal replay")
+	}
+
+	// Lose the advisory receipt, then restart with the same durable journal.
+	receipt := filepath.Join(dataDir(t, env), "admin-token-notification.receipt")
+	if err := os.Remove(receipt); err != nil {
+		t.Fatal(err)
+	}
+	s = startServeOn(t, env, world)
+	deadline = time.After(5 * time.Second)
+	ticks := time.NewTicker(10 * time.Millisecond)
+	defer ticks.Stop()
+	for {
+		if _, err := os.Stat(receipt); err == nil {
+			break
+		}
+		select {
+		case <-deadline:
+			t.Fatal("daemon did not acknowledge the replayed journal")
+		case <-ticks.C:
+		}
+	}
+	if ns := read(s); len(ns) != 3 {
+		t.Fatalf("journal replay after clear kept %d notifications, want 3", len(ns))
+	}
+	latestToken = credential("rotate-token")
+	settingsAfter, err := os.ReadFile(world.installedEnv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(string(settingsAfter), "# Pantalan Admin Token rotation: ") != 1 {
+		t.Fatal("rotation did not compact the acknowledged journal")
+	}
+	select {
+	case body := <-calls:
+		check(body)
+	case <-time.After(5 * time.Second):
+		t.Fatal("compacting the journal dropped the new rotation notification")
 	}
 }
 

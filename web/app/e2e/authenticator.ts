@@ -1,5 +1,4 @@
 import { execFile } from "node:child_process";
-import { createHmac } from "node:crypto";
 import { setTimeout } from "node:timers/promises";
 import { promisify } from "node:util";
 import { type Page, request } from "@playwright/test";
@@ -9,8 +8,7 @@ import type {
   SignInResponse,
 } from "../src/api/generated/httpapi";
 import { serverFromEnv } from "./server";
-
-const period = 30_000;
+import { authenticatorCode, period } from "./test-totp";
 
 /** Each smoke test can have a new authenticator without waiting for TOTP replay protection. */
 export async function freshEnrollmentCode() {
@@ -19,31 +17,8 @@ export async function freshEnrollmentCode() {
   const options = {
     env: { ...process.env, PANTALAN_DATA_DIR: process.env.PANTALAN_SMOKE_DATA_DIR },
   };
-  await run(bin, ["admin", "reset-mfa"], options);
-  const { stdout } = await run(bin, ["admin", "enrollment-code"], options);
+  const { stdout } = await run(bin, ["admin", "reset-mfa"], options);
   return stdout.trim();
-}
-
-/** A test authenticator using the standard six-digit, SHA-1, 30-second TOTP parameters. */
-export function authenticatorCode(secret: string, step = Math.floor(Date.now() / period)) {
-  const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
-  const key: number[] = [];
-  let bits = 0;
-  let value = 0;
-  for (const character of secret) {
-    const digit = alphabet.indexOf(character);
-    if (digit < 0) throw new Error("Invalid test authenticator key");
-    value = (value << 5) | digit;
-    bits += 5;
-    if (bits >= 8) key.push((value >>> (bits -= 8)) & 255);
-  }
-  const counter = Buffer.alloc(8);
-  counter.writeBigUInt64BE(BigInt(step));
-  const digest = createHmac("sha1", Buffer.from(key)).update(counter).digest();
-  return String((digest.readUInt32BE(digest.readUInt8(19) & 15) & 0x7fffffff) % 1_000_000).padStart(
-    6,
-    "0",
-  );
 }
 
 export type SmokeAdmin = {

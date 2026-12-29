@@ -63,6 +63,7 @@ type World struct {
 	// and custom services without that file use their startup environment.
 	installedEnv      string
 	lockTokenRotation func() (func(), error)
+	checkTokenAccess  func(context.Context, string) error
 }
 
 // now is the process's clock.
@@ -92,6 +93,7 @@ func main() {
 		BuildNodeRegistry:   build.Registry,
 		installedEnv:        envFile,
 		lockTokenRotation:   lockInstalledTokenRotation,
+		checkTokenAccess:    checkInstalledTokenAccess,
 	})
 	stop()
 	os.Exit(code)

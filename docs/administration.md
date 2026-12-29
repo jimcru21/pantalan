@@ -31,13 +31,19 @@ Run these commands on the installation Node, not on an added Node:
 | If you lost… | Run | Result |
 |---|---|---|
 | Password only | `sudo pantalan admin reset-password` | Prints a new password, revokes all Dashboard sessions and unfinished authorizations, and leaves the authenticator and its recovery codes intact. |
-| Authenticator only | `sudo pantalan admin reset-mfa` | Prints an Enrollment code and revokes the old authenticator, its recovery codes, all Dashboard sessions and unfinished authorizations. Your password is unchanged. |
+| Authenticator only | `sudo pantalan admin reset-mfa` | Prints an Enrollment code and revokes the old authenticator, its Node encryption key, its recovery codes, all Dashboard sessions and unfinished authorizations. Your password is unchanged. |
 | Both | Run `sudo pantalan admin reset-password` first, then `sudo pantalan admin reset-mfa`. | Use the new password and Enrollment code to set up a new authenticator. Reversing the commands invalidates the printed Enrollment code; request another with `sudo pantalan admin enrollment-code`. |
 
 These commands require no browser and work while the service runs,
 including in Recovery Mode after it starts. With your password and a saved
 unused Sign-in recovery code, you can also replace a lost authenticator
 from the sign-in page without Node access.
+
+Use `reset-mfa` if the authenticator's Node key is exposed, missing or
+unreadable, including on a restored Node. It retires the old key before
+showing an Enrollment code; enrolling again creates a fresh one. If the
+command reports it could not retire the key, fix the indicated filesystem
+problem and rerun `reset-mfa` before enrolling.
 
 For a **Password change** in Dashboard Account settings, give the current
 password and authenticator code, then choose a new password (15–256
@@ -84,7 +90,10 @@ installed service. Services configured only through their startup
 environment still need an environment change and restart.
 
 If the command fails before replacing the settings, fix the reported
-problem and retry. For a lock conflict, wait for the installer, recovery
+problem and retry. If the service cannot read the replacement, restore
+`root:pantalan` ownership and group read access on the settings file and
+ensure the service can traverse its parent directories.
+For a lock conflict, wait for the installer, recovery
 or Firewall operation to finish. For a settings or disk error, check the
 ownership, permissions and contents of `pantalan.env` and available disk
 space without sharing the file. If the command is interrupted, cannot
@@ -1697,7 +1706,7 @@ Recovery Mode procedure and the separate Redis recovery path.
  | If material was exposed or revived by restore | Action |
  |---|---|
  | Admin password or Dashboard sessions | Use [Password reset](#lost-password-or-authenticator) on a trusted installation Node. `sudo pantalan admin reset-password` issues a new password and revokes all Dashboard sessions; a Password change leaves the current session active. |
- | Authenticator, its encryption key with enrollment data, or Sign-in recovery codes | Use `sudo pantalan admin reset-mfa` from the same [CLI procedure](#lost-password-or-authenticator) to revoke the factor, codes and sessions. If both credentials are at risk, reset the password first. Enroll a new authenticator on the trusted Dashboard and store the new codes separately. Don't reuse saved codes from the incident. |
+ | Authenticator, its encryption key with enrollment data, or Sign-in recovery codes | Follow the [`reset-mfa` procedure](#lost-password-or-authenticator) on the trusted installation Node to retire the exposed key and revoke the factor, codes and sessions. If both factors are at risk, reset the password first. Enroll again to create a fresh key. Don't reuse codes from the incident. |
  | Admin Token | [Rotate the Admin Token](#rotate-the-admin-token) with `sudo pantalan admin rotate-token` and update each authorized API client, including CI and receipt submission. This does not revoke Dashboard sessions or webhook secrets. |
  | Node agent secrets or Node SSH credentials | Keep untrusted Nodes fenced. For a trusted added Node use [Set up again](#setting-a-node-up-again), or **Re-enroll** during [recovery](#review-access-nodes-and-endpoints) after activation, to replace agent credentials without removing the Node. Revoke exposed SSH keys from `authorized_keys` or at the provider and independently verify the host key before re-enrolling. Rebuild compromised Nodes before trusting them. |
  | Dashboard listener key, Domain or Dashboard Domain Certificate keys, ACME or Origin CA material | Follow [Dashboard certificate](#dashboard-certificate) to regenerate the listener key, restart, verify the new fingerprint and re-enroll agents pinned to the old key. For other Certificates, revoke exposed certificates with the issuing provider and reissue with fresh keys on the owning Node before serving traffic. Replace exposed ACME account keys or accounts with the issuer, and replace exposed Cloudflare Origin CA credentials at Cloudflare. See [review DNS and Certificates](#review-dns-certificates-and-completion). |

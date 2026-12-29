@@ -95,8 +95,7 @@ export function AuthenticatorPanel() {
   }
 
   const error = action.error;
-  const retryLater =
-    isRetryLater(error) && (error.status === 429 || error.retryAfter !== undefined);
+  const retryLater = isRetryLater(error);
   const field = error instanceof ApiError ? error.field : undefined;
   return (
     <SettingsSection

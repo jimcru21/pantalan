@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/hex"
 	"io"
 	"net/http"
@@ -10,7 +11,54 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/pantalan/pantalan/internal/adminmfa"
 )
+
+func TestResetMFARetiresReadableAndMalformedNodeKeys(t *testing.T) {
+	for _, malformed := range []bool{false, true} {
+		name := "readable"
+		if malformed {
+			name = "malformed"
+		}
+		t.Run(name, func(t *testing.T) {
+			world := testWorld(t)
+			s := startServeOn(t, serveEnv(t), world)
+			password := createServedAdmin(t, s, "alice")
+			before := newBrowser(t, s)
+			before.enroll(s, "alice", password)
+			if before.login("alice", password).StatusCode != http.StatusNoContent {
+				t.Fatal("could not sign in with the original authenticator")
+			}
+			path := filepath.Join(dataDir(t, s.env), adminmfa.KeyFilename)
+			old, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if malformed {
+				if err := os.WriteFile(path, []byte("invalid key"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			var stdout, stderr bytes.Buffer
+			if exit := run(t.Context(), []string{"admin", "reset-mfa"}, s.env, Stdio{Out: &stdout, Err: &stderr}, world); exit != 0 || stdout.Len() == 0 {
+				t.Fatalf("reset-mfa did not return an Enrollment code (exit %d)", exit)
+			}
+			if _, err := os.Lstat(path); !os.IsNotExist(err) || before.signedInStill() {
+				t.Fatal("reset-mfa did not retire the old key and session")
+			}
+			after := newBrowser(t, s)
+			after.enroll(s, "alice", password)
+			if after.login("alice", password).StatusCode != http.StatusNoContent {
+				t.Fatal("could not sign in with the replacement authenticator")
+			}
+			if next, err := os.ReadFile(path); err != nil || len(next) != 32 || bytes.Equal(old, next) {
+				t.Fatal("reenrollment did not provision a different usable key")
+			}
+		})
+	}
+}
 
 func TestRotateAdminTokenOnRunningService(t *testing.T) {
 	env := append(serveEnv(t), "INVOCATION_ID=test")
@@ -124,6 +172,27 @@ func TestRotateAdminTokenReportsWriteFailureWithoutChangingLiveCredential(t *tes
 	checkBearer(t, b, "test-token", "/api/v1/apps", http.StatusOK)
 }
 
+func TestRotateAdminTokenRejectsFailedActivationBeforePublication(t *testing.T) {
+	world := tokenRotationWorld(t)
+	const settings = "PANTALAN_ADMIN_TOKEN=test-token\n"
+	if err := os.WriteFile(world.installedEnv, []byte(settings), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	s := startServeOn(t, append(serveEnv(t), "INVOCATION_ID=test"), world)
+	b := newBrowser(t, s)
+	world.checkTokenAccess = func(context.Context, string) error { return os.ErrPermission }
+
+	var out, stderr bytes.Buffer
+	code := run(t.Context(), []string{"admin", "rotate-token"}, nil, Stdio{Out: &out, Err: &stderr}, world)
+	if code != 1 || out.Len() != 0 || !strings.Contains(stderr.String(), "cannot read") {
+		t.Fatal("rotation did not report the failed activation without disclosing a token")
+	}
+	if data, err := os.ReadFile(world.installedEnv); err != nil || string(data) != settings {
+		t.Fatal("failed activation changed the installed settings")
+	}
+	checkBearer(t, b, "test-token", "/api/v1/apps", http.StatusOK)
+}
+
 func TestRotateAdminTokenReportsFailedDeliveryAndCanBeRetried(t *testing.T) {
 	world := tokenRotationWorld(t)
 	if err := os.WriteFile(world.installedEnv, []byte("PANTALAN_ADMIN_TOKEN=test-token\n"), 0o640); err != nil {
@@ -168,6 +237,13 @@ func tokenRotationWorld(t *testing.T) World {
 	}
 	world.installedEnv = filepath.Join(dir, "pantalan.env")
 	world.lockTokenRotation = func() (func(), error) { return func() {}, nil }
+	world.checkTokenAccess = func(_ context.Context, path string) error {
+		f, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		return f.Close()
+	}
 	return world
 }
 

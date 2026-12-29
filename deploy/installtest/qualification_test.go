@@ -339,13 +339,11 @@ func qualifyPopulated(t *testing.T, d Distro, baseline string) {
 		t.Fatal("populated Upgrade did not leave its baseline Local recovery point")
 	}
 	sh(t, n, "systemctl stop pantalan.service && rm /usr/local/bin/pantalan")
-	fenced := restorePointOverSSH(t, n, points[0].ID)
-	assertQualificationBinary(t, n, baseline, os.Getenv("INSTALLTEST_QUALIFICATION_BASELINE_DIR"))
-	restoredRelease := baseline
-	if fenced {
-		retryFencedMFARecovery(t, n, tag)
-		restoredRelease = tag
+	restoredRelease, assetDir := baseline, os.Getenv("INSTALLTEST_QUALIFICATION_BASELINE_DIR")
+	if restorePointOverSSH(t, n, points[0].ID) {
+		restoredRelease, assetDir = tag, os.Getenv("INSTALLTEST_RELEASE_DIR")
 	}
+	assertQualificationBinary(t, n, restoredRelease, assetDir)
 	awaitDrillDashboard(t, api)
 	api.request(t, "GET", "/api/v1/sessions/current", nil, session, 401)
 	if !api.recovery(t).RecoveryMode || continuity() != containers {

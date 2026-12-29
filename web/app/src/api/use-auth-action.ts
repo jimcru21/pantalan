@@ -28,7 +28,7 @@ export function useAuthAction() {
         if (controller.signal.aborted) return;
         const error = cause instanceof Error ? cause : new Error("Request failed.");
         setError(error);
-        if (isRetryLater(error) && (error.status === 429 || error.retryAfter !== undefined)) {
+        if (isRetryLater(error)) {
           startWait(error.retryAfter || (error.status === 429 ? 60 : 5));
         }
         onError?.(error);

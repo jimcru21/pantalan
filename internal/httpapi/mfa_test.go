@@ -147,6 +147,24 @@ func TestPasswordOnlyCannotOpenEitherDashboardAddressOrDatabaseTools(t *testing.
 	}
 }
 
+func TestFirstEnrollmentCodeWorksBeforeOrAfterPasswordVerification(t *testing.T) {
+	for _, order := range []string{"code-before-password", "code-after-password"} {
+		t.Run(order, func(t *testing.T) {
+			s := newSeam(t)
+			password := s.adminPassword()
+			var pending, code string
+			if order == "code-before-password" {
+				code = s.enrollmentCode()
+				pending = s.pending("alice", password, "enrollment")
+			} else {
+				pending = s.pending("alice", password, "enrollment")
+				code = s.enrollmentCode()
+			}
+			wantStatus(t, s.authorize(pending, "enrollment", code), http.StatusOK)
+		})
+	}
+}
+
 func TestEnrollmentRequiresTheLatestUnexpiredCLICodeAndSafekeeping(t *testing.T) {
 	s := newSeam(t)
 	password := s.adminPassword()
@@ -210,6 +228,13 @@ func TestSetupProofsExpireAndReissuingEnrollmentSupersedesSetup(t *testing.T) {
 	wantStatus(t, got, http.StatusOK)
 	codes := decode[httpapi.RecoveryCodesResponse](t, got)
 	s.clock.advance(5 * time.Minute)
+	wantStatus(t, s.confirm(codes.Challenge, true), http.StatusConflict)
+
+	setup = begin()
+	got = s.verify(setup.Challenge, testtotp.Code(t, setup.Secret, s.clock.Now()))
+	wantStatus(t, got, http.StatusOK)
+	codes = decode[httpapi.RecoveryCodesResponse](t, got)
+	s.enrollmentCode()
 	wantStatus(t, s.confirm(codes.Challenge, true), http.StatusConflict)
 
 	setup = begin()

@@ -31,7 +31,7 @@ export function AuthCodeField({
       {(control) => (
         <input
           {...control}
-          className={`${inputClass} font-mono`}
+          className={`${inputClass} font-mono text-code`}
           name={name}
           type={sixDigits ? "text" : "password"}
           autoComplete={sixDigits ? "one-time-code" : "off"}

@@ -4,19 +4,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"os"
-	"time"
+	"os/exec"
 
 	"github.com/pantalan/pantalan/internal/config"
 	"github.com/pantalan/pantalan/internal/firewall"
 	"github.com/pantalan/pantalan/internal/installationstate"
-	"github.com/pantalan/pantalan/internal/store/sqlite"
 	"golang.org/x/sys/unix"
 )
 
-func rotateAdminToken(inv invocation) int {
-	if inv.world.lockTokenRotation == nil {
+func rotateAdminToken(ctx context.Context, inv invocation) int {
+	if inv.world.lockTokenRotation == nil || inv.world.checkTokenAccess == nil {
 		return fail(inv, errors.New("Admin Token rotation requires an installed Pantalan service"))
 	}
 	unlock, err := inv.world.lockTokenRotation()
@@ -24,7 +22,9 @@ func rotateAdminToken(inv invocation) int {
 		return fail(inv, err)
 	}
 	defer unlock()
-	token, err := config.RotateInstalledAdminToken(inv.world.installedEnv, inv.world.now())
+	token, err := config.RotateInstalledAdminToken(inv.world.installedEnv, inv.world.now(), func(path string) error {
+		return inv.world.checkTokenAccess(ctx, path)
+	})
 	if err != nil {
 		return fail(inv, err)
 	}
@@ -35,32 +35,9 @@ func rotateAdminToken(inv invocation) int {
 	return 0
 }
 
-func importAdminTokenRotations(ctx context.Context, log *slog.Logger, store *sqlite.Store, path, dataDir string) {
-	ticks := time.NewTicker(time.Second)
-	defer ticks.Stop()
-	var last os.FileInfo
-	for {
-		info, err := os.Lstat(path)
-		if err == nil && (last == nil || !os.SameFile(last, info) || last.ModTime() != info.ModTime() || last.Size() != info.Size()) {
-			events, err := config.ReadAdminTokenRotations(path)
-			if err == nil && len(events) != 0 {
-				err = store.ImportAdminTokenRotations(ctx, events)
-				if err == nil {
-					err = config.AcknowledgeAdminTokenRotations(dataDir, events[len(events)-1].ID)
-				}
-			}
-			if err == nil {
-				last = info
-			} else if ctx.Err() == nil {
-				log.Error("import Admin Token rotation notifications", "err", err)
-			}
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticks.C:
-		}
-	}
+func checkInstalledTokenAccess(ctx context.Context, path string) error {
+	// Use the same user and group as pantalan.service, not root's access.
+	return exec.CommandContext(ctx, "/usr/sbin/runuser", "-u", "pantalan", "-g", "pantalan", "--", "/usr/bin/test", "-r", path).Run()
 }
 
 func lockInstalledTokenRotation() (func(), error) {

@@ -89,8 +89,8 @@ func qualifyInstallerFaults(t *testing.T, d Distro, baseline string) {
 		}
 	}
 	prepareFaults()
-	// A fenced password-only Release cannot run another fault scenario.
-	// Start its next scenario from an independent published installation.
+	// A recovered Node using the candidate is no longer an Upgrade source.
+	// Start its next Upgrade scenario from an independent published installation.
 	freshBaseline := func() {
 		t.Helper()
 		n, api, first = installQualificationBaseline(t, d, baseline)
@@ -129,13 +129,8 @@ func qualifyInstallerFaults(t *testing.T, d Distro, baseline string) {
  rm -f /run/systemd/system/pantalan.service.d/qual-fault.conf
  rm -f /var/lib/pantalan/.qual-migration-ran
  systemctl daemon-reload`)
-		fenced := restorePointOverSSH(t, n, point.ID)
-		if localRecoverySource(t, n) != before {
-			t.Fatal("repair did not restore the matching installation")
-		}
-		if fenced {
-			retryFencedMFARecovery(t, n, tag)
-		}
+		usedHelper := restorePointOverSSH(t, n, point.ID)
+		assertRestoredLocalRecoverySource(t, n, before, usedHelper)
 		awaitDrillDashboard(t, api)
 		assertAdminSignsIn(t, n, api.addr, installed{AdminUser: "alice", AdminPassword: first.AdminPassword, Fingerprint: first.Fingerprint})
 		for _, act := range []string{service.RecoveryReviewAccess, service.RecoveryActivate, service.RecoveryComplete} {
@@ -149,7 +144,7 @@ func qualifyInstallerFaults(t *testing.T, d Distro, baseline string) {
 		if resumeAfter {
 			resume("local-recovery: " + point.ID)
 		}
-		return point, fenced
+		return point, usedHelper
 	}
 
 	interrupted := n.Run(t, Cmd{Script: `set -eu
@@ -170,11 +165,11 @@ func qualifyInstallerFaults(t *testing.T, d Distro, baseline string) {
 	assertQualificationBinary(t, n, tag, os.Getenv("INSTALLTEST_RELEASE_DIR"))
 	sh(t, n, "test -s /etc/pantalan/automatic-upgrades-suspended.attempt")
 	sh(t, n, `kill "$(cat /run/local-recovery-writer.pid)"`)
-	retained, fenced := restore(true)
+	retained, usedHelper := restore(true)
 	shEnv(t, n, `python3 -c "$READ_POINT" "$ROOT/$ID/files/var/lib/pantalan/pantalan.db"`,
 		"ROOT="+pointsDir, "ID="+retained.ID, "READ_POINT="+readRecoveryWrites)
 	t.Log("qualification-pass: interrupted-replacement")
-	if fenced {
+	if usedHelper {
 		freshBaseline()
 		retained = capture()
 	}
@@ -221,14 +216,14 @@ exec sqlite3 /var/lib/pantalan/pantalan.db `+shellQuote(sql)+"\n")
 		} else {
 			sh(t, n, `test "$(sqlite3 /var/lib/pantalan/pantalan.db 'PRAGMA user_version')" -ge 81 && sqlite3 /var/lib/pantalan/pantalan.db 'SELECT id FROM installation_backup_verification' | grep -qx 1 && journalctl -u pantalan.service --no-pager -n 100 | grep -q 'address already in use'`)
 		}
-		point, fenced := restore(true)
+		point, usedHelper := restore(true)
 		captured = append(captured, point)
 		t.Log("qualification-pass: " + fault)
-		if fenced {
+		if usedHelper {
 			freshBaseline()
 		}
 	}
-	if fenced {
+	if usedHelper {
 		captured = []localPoint{capture(), capture(), capture()}
 	}
 	points = localRecoveryPoints(t, n)
@@ -252,28 +247,30 @@ exec sqlite3 /var/lib/pantalan/pantalan.db `+shellQuote(sql)+"\n")
 	api.request(t, "POST", "/api/v1/upgrade", map[string]string{"release": tag}, nil, http.StatusAccepted)
 	awaitUpgrade("API")
 	t.Log("qualification-pass: api-upgrade")
-	point, fenced := restore(false)
+	point, usedHelper := restore(false)
 	reason := "local-recovery: " + point.ID
-	if fenced {
-		freshBaseline()
-		// The prior guest proved the durable recovery fence. Exercise the
-		// pre-Upgrade scheduler on a fresh baseline with the same suspension.
-		putRecoveryInput(t, n, "/etc/pantalan/automatic-upgrades-suspended", reason+"\n")
-		sh(t, n, "chmod 0644 /etc/pantalan/automatic-upgrades-suspended")
+	restoredRelease := baseline
+	if usedHelper {
+		restoredRelease = tag
 	}
 	sh(t, n, `printf '[Service]\nEnvironment=PANTALAN_RELEASE_CHECK_TEST_INTERVAL=2s\n' >/run/systemd/system/pantalan.service.d/qual-timer.conf
  systemctl daemon-reload && systemctl restart pantalan.service`)
 	awaitDrillDashboard(t, api)
 	awaitRecovery(t, "daily scheduler checks Releases while suspended", func() bool {
 		u := status()
-		return u.CheckedAt != nil && u.Latest == tag && u.Running == baseline && u.State == "idle" &&
+		return u.CheckedAt != nil && u.Latest == tag && u.Running == restoredRelease && u.State == "idle" &&
 			u.Automatic && u.SuspendedReason == reason
 	})
 	sh(t, n, "test ! -e /var/lib/pantalan/upgrade-request")
-	if got := localRecoverySource(t, n); got != before {
-		t.Fatal("the daily check changed the installation while suspended")
-	}
+	assertRestoredLocalRecoverySource(t, n, before, usedHelper)
 	resume(reason)
+	if usedHelper {
+		// The recovered Node already runs the candidate. Exercise the
+		// automatic Upgrade itself on a separate published baseline.
+		freshBaseline()
+		sh(t, n, `printf '[Service]\nEnvironment=PANTALAN_RELEASE_CHECK_TEST_INTERVAL=2s\n' >/run/systemd/system/pantalan.service.d/qual-timer.conf
+ systemctl daemon-reload && systemctl restart pantalan.service`)
+	}
 	awaitUpgrade("automatic")
 	t.Log("qualification-pass: automatic-upgrade")
 }

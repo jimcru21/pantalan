@@ -1,10 +1,9 @@
 import { createHmac } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { authenticatorCode, freshEnrollmentCode } from "./authenticator";
+import { freshEnrollmentCode } from "./authenticator";
 import { expect, test } from "./fixtures";
 import { serverFromEnv } from "./server";
-
-test.use({ trace: "off" });
+import { authenticatorCode } from "./test-totp";
 
 test("enrolls and recovers two-factor sign-in under the production CSP", async ({
   page,
@@ -52,6 +51,13 @@ test("enrolls and recovers two-factor sign-in under the production CSP", async (
 
   const code = page.getByLabel("Authenticator code", { exact: true });
   await expect(code).toBeFocused();
+  expect(
+    await code.evaluate(
+      (el) =>
+        parseFloat(getComputedStyle(el).fontSize) /
+        parseFloat(getComputedStyle(el.parentElement!).fontSize),
+    ),
+  ).toBeCloseTo(0.92);
   await code.fill(authenticatorCode(secret, Math.floor(Date.now() / 30_000) - 1));
   await code.press("Enter");
   await expect(qr).toHaveCount(0);
@@ -62,13 +68,15 @@ test("enrolls and recovers two-factor sign-in under the production CSP", async (
   await expect(confirm).toBeDisabled();
   expect((await page.request.get("/api/v1/sessions/current")).status()).toBe(401);
   await page.getByRole("button", { name: "Copy sign-in recovery codes" }).press("Enter");
-  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(contents);
+  await expect
+    .poll(async () => (await page.evaluate(() => navigator.clipboard.readText())) === contents)
+    .toBe(true);
   await page.evaluate(() => navigator.clipboard.writeText(""));
   const download = page.waitForEvent("download");
   await page.getByRole("button", { name: "Download codes" }).press("Enter");
   const file = await download;
   expect(file.suggestedFilename()).toBe("pantalan-sign-in-recovery-codes.txt");
-  expect(await readFile(await file.path(), "utf8")).toBe(contents);
+  expect((await readFile(await file.path(), "utf8")) === contents).toBe(true);
   await file.delete();
 
   await expect(
@@ -81,10 +89,10 @@ test("enrolls and recovers two-factor sign-in under the production CSP", async (
     /sign in with your password and a fresh authenticator code/i,
   );
   expect((await page.request.get("/api/v1/sessions/current")).status()).toBe(401);
-  expect(page.url()).not.toContain(secret);
-  expect(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))).not.toContain(
-    secret,
-  );
+  expect(page.url().includes(secret)).toBe(false);
+  expect(
+    (await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))).includes(secret),
+  ).toBe(false);
 
   await submitPassword();
   await code.fill(authenticatorCode(secret));

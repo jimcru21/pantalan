@@ -157,6 +157,10 @@ func serve(ctx context.Context, log *slog.Logger, cfg config.Config, store *sqli
 	if err != nil {
 		return fmt.Errorf("PANTALAN_DASHBOARD_ADDR: %w", err)
 	}
+	var adminTokenJournal service.AdminTokenRotationJournal
+	if world.installedEnv != "" && getenv("INVOCATION_ID") != "" {
+		adminTokenJournal = &config.AdminTokenJournal{Path: world.installedEnv, DataDir: cfg.DataDir}
+	}
 	// The first scheduled Installation Backup can run as soon as Start returns.
 	var certs *dashtls.Manager
 	var generated bool
@@ -312,6 +316,7 @@ func serve(ctx context.Context, log *slog.Logger, cfg config.Config, store *sqli
 		Files:                   web.Dist(),
 		Hostname:                hostname,
 		AdminToken:              adminToken,
+		AdminTokenJournal:       adminTokenJournal,
 		WebhookSecret:           cfg.WebhookSecret,
 		AdminToolsPort:          adminToolsPort,
 		NoHTTPS:                 noHTTPS,
@@ -337,9 +342,6 @@ func serve(ctx context.Context, log *slog.Logger, cfg config.Config, store *sqli
 		running.Wait()
 	}()
 
-	if world.installedEnv != "" && getenv("INVOCATION_ID") != "" {
-		renewals.Go(func() { importAdminTokenRotations(ctx, log, store, world.installedEnv, cfg.DataDir) })
-	}
 	if !recovering {
 		renewCertificate(ctx, log, certs, running.Notifications)
 		renewals.Go(func() {

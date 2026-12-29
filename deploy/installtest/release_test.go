@@ -248,7 +248,7 @@ func buildReleases(src, dir string, tags []string, previous string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 	var buildEnv []string
-	if os.Getenv("INSTALLTEST_RECOVERY_DRILL") != "1" {
+	if os.Getenv("INSTALLTEST_RECOVERY_DRILL") != "1" && os.Getenv("INSTALLTEST_ADMIN_BROWSER") != "1" {
 		npm, err := fakeNPM(filepath.Join(filepath.Dir(src), "fake-npm"))
 		if err != nil {
 			return err

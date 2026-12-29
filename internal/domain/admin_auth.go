@@ -28,7 +28,7 @@ type AdminChallenge struct {
 	RecoveryHashes []string  `json:"recovery_hashes,omitempty"`
 }
 
-// AdminSessionChange is committed atomically with an authenticator transition.
+// AdminSessionChange holds session changes and a Notification to commit atomically with the auth transition.
 // A non-nil Keep deletes all sessions except the given hash (empty means all).
 type AdminSessionChange struct {
 	Keep         *string

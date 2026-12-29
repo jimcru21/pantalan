@@ -438,8 +438,10 @@ Auth surfaces on the one listener:
 | Route | Session cookie | Admin Token (bearer) | Other |
 |---|---|---|---|
 | Dashboard pages | `/login`: not needed; any other page: a live session, or a 303 to `/login?next=…` | no: a request with an `Authorization` header gets 401 | `/assets/…` needs nothing |
-| `GET /api/v1/login-info`, `POST /api/v1/sessions`, `GET` and `DELETE /api/v1/sessions/current` | not needed (`GET …/sessions/current` checks it) | not needed | the sign-in contract; `POST` and `DELETE` are behind `http.CrossOriginProtection` whatever credential comes with them |
-| `PUT /api/v1/sessions/current/password` | yes, a live session, behind `http.CrossOriginProtection` | no: the Admin Token is no credential for it, so a token alone gets 401 | the Password change; the cookie is read alone, whatever `Authorization` header comes with it |
+| `GET /api/v1/login-info`, `POST /api/v1/sessions`, `POST …/sessions/authorize` | no | no | Password challenge and CLI Enrollment or Sign-in recovery code authorization |
+| `POST …/sessions/verify`, `POST …/sessions/confirm` | only for Account settings setup | no | A challenge bound to an Account session also requires that session's cookie |
+| `GET` and `DELETE …/sessions/current` | `GET` requires a live session; `DELETE` ends it if present | no | Session check and sign-out |
+| `PUT …/sessions/current/password`, `POST …/sessions/current/authenticator`, `POST …/sessions/current/recovery-codes` | yes, a live session | no | Account actions also require the current password and authenticator code |
 | the rest of `/api/v1/…` | yes, behind `http.CrossOriginProtection` (a cross-origin unsafe request gets 403) | yes, from any origin | an `Authorization` header is judged alone, whatever cookie comes with it; no credential, a wrong token or an ended session gets 401 |
 | `/webhooks/github` | no | no | HMAC signature: a GitHub App's delivery with its Connection's webhook secret (no Connection: 401), any other with `PANTALAN_WEBHOOK_SECRET` (empty: 401) |
 | `/healthz` | no | no | none needed |
@@ -449,9 +451,20 @@ Auth surfaces on the one listener:
   rule behind it is `service.AdminService`'s. `GET /api/v1/login-info`
   returns `hostname`, `address` (the `ip:port` the browser reached) and
   `admin_exists`. `POST /api/v1/sessions` takes `{"username", "password"}`
-  and answers 204 with the session cookie, ending any session the browser
-  already had, or 401 / 429 / 403 / 503 as below, with an `{"error": …}`
-  body. A wrong username and a wrong password get the same 401 and
+  and answers 202 with `{challenge, next}` (`totp` or `enrollment`), never
+  a cookie. `POST …/sessions/authorize` takes the challenge and an
+  Enrollment (`enrollment`) or Sign-in recovery (`recovery`) code and
+  returns a new setup challenge, the QR URI and the manual key. A Sign-in
+  recovery code is spent on authorization and cannot sign the Admin in.
+  `POST …/sessions/verify` takes a challenge and authenticator code. A full
+  sign-in answers 204 with a new session cookie, ending any session that
+  browser already had. Setup answers 200 with ten one-time recovery codes
+  and a new challenge. `POST …/sessions/confirm` takes that challenge and
+  safekeeping confirmation, activates the authenticator and answers 204:
+  enrollment and recovery still require a fresh sign-in. Account
+  replacement keeps only the initiating session. Unsafe session routes
+  are behind `http.CrossOriginProtection`; stale or superseded challenges
+  get 409. A wrong username and a wrong password get the same 401 and
   message. With no Admin, the screen shows the `admin create` command
   instead of the form, and sign-in gets 403. `DELETE
   /api/v1/sessions/current` ends the browser's session, if any, and
@@ -479,19 +492,16 @@ Auth surfaces on the one listener:
   finished Deployment). The check doesn't extend the session. At most 20 sessions exist: a new
   sign-in evicts the oldest. Expired sessions are pruned at startup and on
   the daily maintenance tick that also checks TLS renewal.
-- Sign-in throttling: one failure counter on the `admin` row, whatever
-  username was submitted (unknown usernames verify against a dummy hash).
-  A Password change's current password shares it: a wrong one counts as a
-  failed sign-in (answered 400 on `currentPassword`, never 401), and the
-  wait refuses it with the same 429.
+- Sign-in throttling: password and second-factor failures share one
+  counter, whatever username was submitted (unknown usernames verify against
+  a dummy hash). Account password and authenticator proofs share it, too.
   Five failures are free; then the next attempt waits 1 s after the last
-  failure, doubling to 15 min. An attempt inside the wait gets 429 with
-  `Retry-After` before its password is checked, and isn't counted. A
-  checked attempt is counted before its password is verified (the wait is
-  checked and the count raised in one write transaction), and a success
-  resets it, so racing attempts can't all be checked when a wait ends.
-  A correct password resets it as soon as it verifies, even if what
-  follows (a rehash, hashing a Password change's new password) fails.
+  failure, doubling to 15 min. A throttled attempt gets 429 with
+  `Retry-After` and doesn't add to the count. Admission and reservation of
+  a password attempt share one SQLite write transaction. Password proof
+  alone does not clear the counter; a successful second factor or setup
+  authorization does. An invalid Account proof is a 400 field error, not
+  a 401 sign-out.
 - At most 2 Argon2id hashes run at once, shared by sign-ins and Password
   changes; one that can't get a slot within 5 s gets 503 with
   `Retry-After: 5` and isn't counted. A hash
@@ -1597,8 +1607,9 @@ uploads and publishes last.
   ([ADR 0003](adr/0003-react-spa-dashboard.md), superseding the
   server-rendered htmx Dashboard of [ADR 0002](adr/0002-server-rendered-dashboard-with-htmx.md)).
   Pages change without a reload, a log keeps streaming across pages, and
-  charts answer hover, while there is still one API: anything the
-  Dashboard does, automation can do with the Admin Token. The build is
+  charts answer hover. The Dashboard and automation share the resource
+  API, but the Admin Token cannot replace a Dashboard session or use
+  browser-only Account and Database tool actions. The build is
   embedded, so the binary stays one file; `go build` without Node still
   works and says the frontend isn't built. Sign-in needs JavaScript.
 - **A small, locked frontend supply chain.** npm installs from the

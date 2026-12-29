@@ -108,7 +108,7 @@ systemctl stop pantalan.service
 rm /usr/local/bin/pantalan /etc/systemd/system/pantalan.service
 systemctl daemon-reload`, env, "POINT="+pointsDir+"/"+point.ID)
 	if restorePointOverSSH(t, n, point.ID) {
-		t.Fatal("an MFA-capable Release was fenced during Local recovery")
+		t.Fatal("Local recovery did not use the saved MFA-capable Release")
 	}
 	awaitDrillDashboard(t, api)
 	if !api.recovery(t).RecoveryMode {

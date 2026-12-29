@@ -82,7 +82,7 @@ func InstalledAdminToken(ctx context.Context, path string) func() string {
 
 // RotateInstalledAdminToken replaces the Admin Token and journals the rotation
 // in the installed settings. The caller holds the installer and Firewall locks.
-func RotateInstalledAdminToken(path string, at time.Time) (string, error) {
+func RotateInstalledAdminToken(path string, at time.Time, checkAccess func(string) error) (string, error) {
 	dir := filepath.Dir(path)
 	parent, err := os.Lstat(dir)
 	if err != nil || !parent.IsDir() || parent.Mode().Perm()&0o022 != 0 || !ownedByCaller(parent) {
@@ -168,6 +168,9 @@ func RotateInstalledAdminToken(path string, at time.Time) (string, error) {
 	owner := info.Sys().(*syscall.Stat_t)
 	if err := errors.Join(err, stage.Chown(-1, int(owner.Gid)), stage.Chmod(0o640), stage.Sync(), stage.Close()); err != nil {
 		return "", fmt.Errorf("write replacement settings: %w", err)
+	}
+	if err := checkAccess(stage.Name()); err != nil {
+		return "", errors.New("the installed Pantalan service cannot read the replacement settings; check directory access and root:pantalan ownership")
 	}
 	if err := os.Rename(stage.Name(), path); err != nil {
 		return "", fmt.Errorf("publish replacement settings: %w", err)

@@ -467,6 +467,16 @@ type NotificationRepository interface {
 	FinishAdminWebhookDelivery(ctx context.Context, id string, retryAt time.Time) error
 }
 
+// AdminTokenRotationJournal holds the secret-free events published alongside the Admin Token.
+type AdminTokenRotationJournal interface {
+	// Acknowledge the batch only after its events have been stored.
+	Pending() (events []domain.Notification, acknowledge func() error, err error)
+}
+
+type AdminTokenRotationStore interface {
+	ImportAdminTokenRotations(context.Context, []domain.Notification) error
+}
+
 // NodeReader reads the Node for its status.
 type NodeReader interface {
 	ReadNode(ctx context.Context) NodeReading

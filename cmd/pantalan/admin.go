@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 
+	"github.com/pantalan/pantalan/internal/adminmfa"
 	"github.com/pantalan/pantalan/internal/config"
 	"github.com/pantalan/pantalan/internal/domain"
 	"github.com/pantalan/pantalan/internal/installationstate"
@@ -41,7 +42,7 @@ func adminCmd(ctx context.Context, inv invocation) int {
 		if len(args) != 0 {
 			return adminUsage(inv.stdio.Err)
 		}
-		return rotateAdminToken(inv)
+		return rotateAdminToken(ctx, inv)
 	case "enrollment-code", "reset-mfa", "reset-password":
 		if len(args) != 0 {
 			return adminUsage(inv.stdio.Err)
@@ -69,7 +70,15 @@ func adminCredential(ctx context.Context, inv invocation, sub string) int {
 			message = "Use this Enrollment code with the Admin password within 15 minutes."
 		case "reset-mfa":
 			secret, err = admins.ResetMFA(ctx)
-			message = "Authenticator reset; all Dashboard sessions and Sign-in recovery codes were revoked. Use the Enrollment code within 15 minutes."
+			if err == nil {
+				// Revoke all proofs before retiring the key; do not reveal
+				// the usable Enrollment code until retirement is durable.
+				err = (adminmfa.Key{Dir: dataDir}).Retire()
+				if err != nil {
+					err = fmt.Errorf("authenticator reset, but could not retire its Node key; correct the filesystem issue and rerun reset-mfa: %w", err)
+				}
+			}
+			message = "Authenticator reset; the Node key, Dashboard sessions and Sign-in recovery codes were revoked. Use the Enrollment code within 15 minutes."
 		case "reset-password":
 			secret, err = admins.ResetPassword(ctx)
 			message = "Password reset; every Dashboard session is signed out and sign-in throttling is cleared. The authenticator is unchanged."
@@ -217,8 +226,8 @@ Commands:
                    with --check, only validate NAME
   show             print the Admin's username
   enrollment-code  print a short-lived Enrollment code for an unenrolled Admin
-  reset-mfa        revoke the authenticator, recovery codes and sessions;
-                   print a fresh Enrollment code
+  reset-mfa        revoke the authenticator, its Node key, recovery codes and
+                   sessions; print a fresh Enrollment code
   reset-password   print a new generated password and sign out every session
   rotate-token     replace the installed Admin Token and print it once (root only)
 `)

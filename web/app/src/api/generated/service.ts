@@ -2,6 +2,13 @@
 import type * as domain from "./domain";
 
 //////////
+// source: admin_mfa_contract.go
+
+export const AdminAuthTOTP = "totp";
+export const AdminAuthEnrollment = "enrollment";
+export const AdminAuthRecovery = "recovery";
+
+//////////
 // source: recovery_domain_actions.go
 
 export interface RecoveryDomainReview {

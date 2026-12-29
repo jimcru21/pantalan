@@ -4,7 +4,7 @@ status: accepted
 
 # The Dashboard is a React SPA over the one `/api/v1`
 
-The Dashboard becomes a single-page app in React, Vite and TypeScript, built from `web/app` into a gitignored `web/dist` that the binary embeds. This supersedes [ADR 0002](0002-server-rendered-dashboard-with-htmx.md). With Apps and Deployments, the Dashboard needs what ADR 0002 named as its reason to revisit: client-side state. Pages should change without a reload, actions should give feedback at once, a Deployment Log should keep streaming while the Admin moves to another page, and charts should answer hover. A web terminal should also be cheap to add later. The SPA calls the same `/api/v1` that automation uses. `/api/v1` now accepts either the Admin Token or the session cookie, so there is still one API, and anything the Dashboard can do, automation can do too.
+The Dashboard becomes a single-page app in React, Vite and TypeScript, built from `web/app` into a gitignored `web/dist` that the binary embeds. This supersedes [ADR 0002](0002-server-rendered-dashboard-with-htmx.md). With Apps and Deployments, the Dashboard needs what ADR 0002 named as its reason to revisit: client-side state. Pages should change without a reload, actions should give feedback at once, a Deployment Log should keep streaming while the Admin moves to another page, and charts should answer hover. A web terminal should also be cheap to add later. The SPA calls the same `/api/v1` resource API as automation. It accepts either the Admin Token or a session cookie for resource operations. Dashboard sign-in, Account credential changes and Database tools require browser credentials; the Admin Token cannot stand in for a Dashboard session.
 
 ## Considered Options
 

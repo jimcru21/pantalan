@@ -4,6 +4,7 @@ import { Lock } from "lucide-react";
 import { useLocation, useNavigate, useNavigation } from "react-router";
 import { ApiError, isRetryLater } from "@/api/client";
 import type { AuthenticatorSetupResponse } from "@/api/generated/httpapi";
+import { AdminAuthEnrollment, AdminAuthRecovery, AdminAuthTOTP } from "@/api/generated/service";
 import {
   authorizeSetup,
   confirmAuthenticator,
@@ -96,7 +97,10 @@ export function SignInPage() {
 
 type Step =
   | { kind: "password" }
-  | { kind: "totp" | "enrollment" | "recovery"; challenge: string }
+  | {
+      kind: typeof AdminAuthTOTP | typeof AdminAuthEnrollment | typeof AdminAuthRecovery;
+      challenge: string;
+    }
   | { kind: "setup"; setup: AuthenticatorSetupResponse }
   | { kind: "codes"; challenge: string; codes: string[] };
 
@@ -135,7 +139,8 @@ function SignInForm({ onNoAdmin }: { onNoAdmin: () => void }) {
       action.run(
         (signal) => signIn({ username, password }, signal),
         ({ challenge, next }) => {
-          if (next !== "totp" && next !== "enrollment") throw new Error("Unexpected sign-in step");
+          if (next !== AdminAuthTOTP && next !== AdminAuthEnrollment)
+            throw new Error("Unexpected sign-in step");
           setStep({ kind: next, challenge });
         },
         (error) => {
@@ -145,14 +150,14 @@ function SignInForm({ onNoAdmin }: { onNoAdmin: () => void }) {
       return;
     }
 
-    if (step.kind === "enrollment" || step.kind === "recovery") {
+    if (step.kind === AdminAuthEnrollment || step.kind === AdminAuthRecovery) {
       const { challenge, kind: method } = step;
       action.run(
         (signal) => authorizeSetup({ challenge, method, code }, signal),
         (setup) => setStep({ kind: "setup", setup }),
         onCodeError,
       );
-    } else if (step.kind === "totp" || step.kind === "setup") {
+    } else if (step.kind === AdminAuthTOTP || step.kind === "setup") {
       const challenge = step.kind === "setup" ? step.setup.challenge : step.challenge;
       action.run(
         (signal) => verifyAuthenticator({ challenge, code }, signal),
@@ -181,8 +186,8 @@ function SignInForm({ onNoAdmin }: { onNoAdmin: () => void }) {
   const fieldError = authFieldError(error, "code");
   const waiting = isRetryLater(error) && action.wait > 0;
   const message = error && !fieldError && failureMessage(error, step.kind);
-  const enrollment = step.kind === "enrollment";
-  const recovery = step.kind === "recovery";
+  const enrollment = step.kind === AdminAuthEnrollment;
+  const recovery = step.kind === AdminAuthRecovery;
   return (
     <div className="grid gap-4" data-sentry-block="">
       {waiting ? (
@@ -287,14 +292,14 @@ function SignInForm({ onNoAdmin }: { onNoAdmin: () => void }) {
           )}
         </form>
       )}
-      {step.kind === "totp" && (
+      {step.kind === AdminAuthTOTP && (
         <button
           type="button"
           className={buttonClass.secondary}
           disabled={blocked}
           onClick={() => {
             action.clearError();
-            setStep({ kind: "recovery", challenge: step.challenge });
+            setStep({ kind: AdminAuthRecovery, challenge: step.challenge });
           }}
         >
           Use a sign-in recovery code
@@ -339,7 +344,7 @@ function failureMessage(err: Error, step: Step["kind"]): string | null {
   if (err instanceof ApiError) {
     if (err.status === 409) return "This sign-in or setup expired or was superseded. Start again.";
     if (err.status === 401 && step === "password") return "Incorrect username or password.";
-    if (err.status === 429 || (err.status === 503 && err.retryAfter !== undefined)) return null;
+    if (isRetryLater(err)) return null;
     if (err.status === 503)
       return "The Node could not complete sign-in or setup. Try again or check the Node.";
   }

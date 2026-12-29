@@ -23,8 +23,6 @@ var (
 const (
 	challengeLife  = 5 * time.Minute
 	enrollmentLife = 15 * time.Minute
-	stageTOTP      = "totp"
-	stageEnroll    = "enrollment"
 	stageVerify    = "verify-setup"
 	stageConfirm   = "confirm-safekeeping"
 )
@@ -67,9 +65,9 @@ func (s *AdminService) SignIn(ctx context.Context, username, password string) (S
 		if auth.Epoch != proof.epoch {
 			return domain.AdminSessionChange{}, ErrBadCredentials
 		}
-		next := stageEnroll
+		next := AdminAuthEnrollment
 		if len(auth.Seed) != 0 {
-			next = stageTOTP
+			next = AdminAuthTOTP
 		}
 		if admin.PasswordHash != proof.hash {
 			rehash = "" // another full sign-in already rehashed this password
@@ -88,8 +86,10 @@ func (s *AdminService) IssueEnrollmentCode(ctx context.Context) (string, error) 
 		if len(auth.Seed) != 0 {
 			return domain.AdminSessionChange{}, fmt.Errorf("%w: an authenticator is already active", domain.ErrConflict)
 		}
-		auth.Epoch++
-		auth.Pending = nil
+		if !auth.EnrollmentExpires.IsZero() {
+			auth.Epoch++
+			auth.Pending = nil
+		}
 		auth.EnrollmentHash, auth.EnrollmentExpires = tokenHash(code), now.Add(enrollmentLife)
 		return domain.AdminSessionChange{}, nil
 	})
@@ -141,18 +141,19 @@ func (s *AdminService) discardMFA(ctx context.Context, code string) error {
 func (s *AdminService) AuthorizeSetup(ctx context.Context, challenge, method, code string) (AuthenticatorSetup, error) {
 	var result AuthenticatorSetup
 	err := s.useChallenge(ctx, "", challenge, func(admin *domain.Admin, auth *domain.AdminAuth, p domain.AdminChallenge, now time.Time) (domain.AdminSessionChange, error) {
-		if !((method == "enrollment" && p.Stage == stageEnroll) || (method == "recovery" && p.Stage == stageTOTP)) {
+		if !((method == AdminAuthEnrollment && p.Stage == AdminAuthEnrollment) || (method == AdminAuthRecovery && p.Stage == AdminAuthTOTP)) {
 			return domain.AdminSessionChange{}, ErrStaleChallenge
 		}
 		if err := s.admitFactor(*admin, auth, p, now); err != nil {
 			return domain.AdminSessionChange{}, err
 		}
 		hash := tokenHash(strings.ToUpper(strings.TrimSpace(code)))
-		if method == "enrollment" {
+		if method == AdminAuthEnrollment {
 			if !now.Before(auth.EnrollmentExpires) || subtle.ConstantTimeCompare([]byte(hash), []byte(auth.EnrollmentHash)) != 1 {
 				return domain.AdminSessionChange{}, domain.InvalidField("code", "Enrollment code is incorrect or expired")
 			}
-			auth.EnrollmentHash, auth.EnrollmentExpires = "", time.Time{}
+			// Keep the expiry as an issuance marker so a reissue supersedes unfinished setup.
+			auth.EnrollmentHash = ""
 		} else {
 			i := slices.IndexFunc(auth.RecoveryHashes, func(h string) bool { return subtle.ConstantTimeCompare([]byte(h), []byte(hash)) == 1 })
 			if i < 0 {
@@ -167,7 +168,7 @@ func (s *AdminService) AuthorizeSetup(ctx context.Context, challenge, method, co
 		}
 		clearFailures(admin, auth)
 		delete(auth.Pending, tokenHash(challenge))
-		if method == "recovery" {
+		if method == AdminAuthRecovery {
 			n := domain.AdminRecoveryCodeConsumed.Notification(domain.NewID(), now)
 			return domain.AdminSessionChange{Notification: &n}, nil
 		}
@@ -182,7 +183,7 @@ func (s *AdminService) VerifyAuthenticator(ctx context.Context, token, challenge
 	var session string
 	var result RecoveryCodeSet
 	err := s.useChallenge(ctx, token, challenge, func(admin *domain.Admin, auth *domain.AdminAuth, p domain.AdminChallenge, now time.Time) (domain.AdminSessionChange, error) {
-		if p.Stage != stageTOTP && p.Stage != stageVerify {
+		if p.Stage != AdminAuthTOTP && p.Stage != stageVerify {
 			return domain.AdminSessionChange{}, ErrStaleChallenge
 		}
 		if err := s.admitFactor(*admin, auth, p, now); err != nil {
@@ -234,6 +235,7 @@ func (s *AdminService) ConfirmAuthenticator(ctx context.Context, token, challeng
 			event = domain.AdminAuthenticatorReplaced
 		}
 		auth.Seed, auth.LastStep, auth.RecoveryHashes = p.Seed, p.Step, p.RecoveryHashes
+		auth.EnrollmentHash, auth.EnrollmentExpires = "", time.Time{}
 		auth.Epoch++
 		auth.Pending = nil
 		n := event.Notification(domain.NewID(), now)

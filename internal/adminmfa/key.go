@@ -23,6 +23,20 @@ type Key struct{ Dir string }
 
 const keySize = 32
 
+// Retire removes an exposed or invalid key after revoking its authenticator.
+// The next authorized enrollment provisions its replacement.
+func (k Key) Retire() error {
+	dir, err := os.Open(k.Dir)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	if err := syscall.Unlink(filepath.Join(k.Dir, KeyFilename)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return dir.Sync()
+}
+
 func (k Key) Seal(seed []byte, provision bool) ([]byte, error) {
 	aead, err := k.cipher(provision)
 	if err != nil {

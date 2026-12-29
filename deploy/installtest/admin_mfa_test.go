@@ -4,8 +4,12 @@ package installtest
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -94,6 +98,9 @@ func installerSignIn(t *testing.T, n Node, client *http.Client, addr, user, pass
 		pending := authResponse[httpapi.SignInResponse](t, res, http.StatusAccepted)
 		if pending.Next == "enrollment" {
 			code := sh(t, n, "pantalan admin enrollment-code")
+			if os.Getenv("INSTALLTEST_ADMIN_BROWSER") == "1" || os.Getenv("INSTALLTEST_QUALIFICATION_BASELINE") != "" {
+				return installerBrowserEnrollment(t, n, addr, user, password, code)
+			}
 			pending = authResponse[httpapi.SignInResponse](t, adminPending(t, client, addr, user, password), http.StatusAccepted)
 			setup := authResponse[httpapi.AuthenticatorSetupResponse](t, adminAuthPost(t, client, addr,
 				"/authorize", httpapi.SetupAuthorizationRequest{Challenge: pending.Challenge, Method: "enrollment", Code: code}), http.StatusOK)
@@ -121,6 +128,52 @@ func installerSignIn(t *testing.T, n Node, client *http.Client, addr, user, pass
 	}
 	t.Fatal("sign-in did not issue a secure Dashboard session")
 	return nil, nil
+}
+
+func installerBrowserEnrollment(t *testing.T, n Node, addr, user, password, code string) (*http.Cookie, []string) {
+	t.Helper()
+	root, err := repoRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "node", "e2e/installer-enrollment.mjs")
+	cmd.Dir = filepath.Join(root, "web/app")
+	cmd.Env = append(os.Environ(), "DEBUG=", "PWDEBUG=0", "NODE_DEBUG=")
+	input, err := json.Marshal(map[string]string{
+		"origin": "https://" + addr, "username": user, "password": password, "code": code,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd.Stdin = bytes.NewReader(input)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		// Only the driver's fixed stage text is safe to include in evidence.
+		line := strings.TrimSpace(stderr.String())
+		if !strings.HasPrefix(line, "Installed Dashboard enrollment failed while ") || strings.Contains(line, "\n") {
+			line = "Check that Node.js and the locked Playwright Chromium are installed."
+		}
+		t.Fatalf("installed Dashboard enrollment: %v: %s", err, line)
+	}
+	var enrolled struct {
+		Secret      string
+		Step        int64
+		Codes       []string
+		Name, Value string
+	}
+	if json.Unmarshal(out, &enrolled) != nil || len(enrolled.Codes) != 10 ||
+		len(enrolled.Secret) != 32 || enrolled.Step == 0 || !strings.HasPrefix(enrolled.Name, "__Host-") || enrolled.Value == "" {
+		t.Fatal("installed Dashboard enrollment did not return valid fixture credentials")
+	}
+	installerAuthenticators.Store(n, &installerAuthenticator{
+		secret: enrolled.Secret, step: time.Unix(enrolled.Step*30, 0),
+	})
+	t.Log("production Chromium completed installed Dashboard enrollment")
+	return &http.Cookie{Name: enrolled.Name, Value: enrolled.Value, Secure: true, HttpOnly: true}, enrolled.Codes
 }
 
 func assertRestoredAdminReenrolls(t *testing.T, source, n Node, client *http.Client, addr, password string, oldCodes []string) *http.Cookie {

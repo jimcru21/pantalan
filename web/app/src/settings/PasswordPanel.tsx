@@ -35,9 +35,7 @@ export function PasswordPanel() {
     "newPassword",
     "currentCode",
   ]);
-  const refused =
-    isRetryLater(change.error) &&
-    (change.error.status === 429 || change.error.retryAfter !== undefined);
+  const refused = isRetryLater(change.error);
   useSettingsDraft("password", !!(values.currentPassword || values.newPassword || values.repeat));
 
   function submit(event: FormEvent<HTMLFormElement>) {

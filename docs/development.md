@@ -81,7 +81,10 @@ docker compose up
 The first start builds the dev image, then prints the Dashboard URL, the
 dev Admin (`dev`) and its password (shown once) and the Admin Token. Sign
 in at https://localhost:5173 and accept the browser's warning about the
-self-signed certificate. That is the Dashboard, the React SPA in `web/app`
+self-signed certificate. For the first sign-in, run
+`docker compose exec pantalan pantalan admin enrollment-code` in a private
+terminal and [enroll an authenticator](administration.md#first-enrollment).
+The Dashboard is the React SPA in `web/app`
 (ADR 0003), on Vite's dev server with Pantalan's certificate and `/api`
 proxied to Pantalan on https://localhost:8443. Edits under `web/app/src`
 show up in the open page at once (hot reload), with no refresh. Edit any
@@ -161,6 +164,8 @@ make check    # Go: vet, race tests, gofmt; SPA: type check, ESLint, Prettier, t
 `make run` doesn't rebuild on changes: stop it and run it again.
 `make web-dev` uses the certificate `make run` keeps in `./data/tls`, so
 start `make run` first.
+For first enrollment, run `PANTALAN_DATA_DIR=./data go run ./cmd/pantalan admin enrollment-code`
+in a private terminal from the repository root.
 
 ### The Dashboard SPA
 
@@ -225,8 +230,9 @@ this machine's Docker socket and `docker` CLI and runs it on the host
 network. The test removes the App's container and image afterwards. Off CI
 it is skipped when `docker` doesn't answer. With the binary already built, `npm run smoke -- --headed` (or
 `--ui`, `-g <test name>`) in `web/app` runs it again. `PANTALAN_BIN` points
-it at another binary. A failed test keeps a trace in `web/app/test-results`:
-open it with `npx playwright show-trace <trace.zip>`.
+it at another binary. Tracing is disabled because the shared fixtures send
+credentials in browser and API requests. CI retains only explicit screenshots;
+mask or omit secrets when adding one.
 
 **API types** in `web/app/src/api/generated` are generated from the Go
 structs by [tygo](https://github.com/gzuidhof/tygo), a Go tool dependency
@@ -260,6 +266,12 @@ systemd containers, one fresh container per path, against two fake
 releases built from your working tree (`v0.0.1` and `v0.0.2`, for the
 upgrade and downgrade paths). It needs Docker and network access to the
 distro and Docker apt repositories, and takes a minute or two per distro.
+
+For installed Dashboard enrollment in Chromium, install the smoke test's
+browser prerequisites and set `INSTALLTEST_ADMIN_BROWSER=1`. This embeds
+the production Dashboard in the local fixture Releases, rather than a
+placeholder page. Exact-asset VM qualification runs the same browser
+enrollment against the candidate without rebuilding those assets.
 
 ```sh
 make shellcheck                                 # lint the script (needs shellcheck)

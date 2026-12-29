@@ -24,7 +24,7 @@ func offlineRestore(ctx context.Context, args []string, stdio Stdio) int {
 	show := func(p localrecovery.Point) {
 		note := ""
 		if p.BootstrapTarget != "" {
-			note = " (legacy Release; requires a fenced retry)"
+			note = " (legacy Release; recovers using the locally retained helper)"
 		}
 		fmt.Fprintf(stdio.Out, "%s  %s  %s%s\n", p.ID, p.Release, p.CapturedAt.Format(time.RFC3339Nano), note)
 	}
@@ -65,17 +65,16 @@ func offlineRestore(ctx context.Context, args []string, stdio Stdio) int {
 			fmt.Fprintln(stdio.Out, "Local recovery cancelled. Nothing was changed.")
 			return 0
 		}
-		retry, err := localrecovery.Restore(ctx, point.ID, buildInfo().Version)
+		bootRelease, err := localrecovery.Restore(ctx, point.ID, buildInfo().Version)
 		if err != nil {
 			return fail(fmt.Errorf("could not restore %s: %w\nCorrect the error and retry the same point. %s", point.ID, err, cleanNodeRecovery))
 		}
-		if retry != "" {
-			fmt.Fprintf(stdio.Out, "Restored %s and fenced its service. Run the verified %s installer to open Recovery Mode with two-factor sign-in. Do not start the older service. Automatic Upgrades are suspended.\n", point.Release, retry)
-		} else {
-			fmt.Fprintln(stdio.Out, "Pantalan is in Recovery Mode. Run sudo pantalan admin enrollment-code and use the restored password to set up an authenticator before signing in. Review surviving workloads and rotate any revived credentials. Automatic Upgrades are suspended.")
-			if point.DataDirectory != "" {
-				fmt.Fprintf(stdio.Out, "Set PANTALAN_DATA_DIR to %s when running Admin commands with sudo.\n", point.DataDirectory)
-			}
+		if bootRelease != point.Release {
+			fmt.Fprintf(stdio.Out, "Restored %s state without starting its password-only controller. Using locally retained Release %s for two-factor recovery.\n", point.Release, bootRelease)
+		}
+		fmt.Fprintln(stdio.Out, "Pantalan is in Recovery Mode. Run sudo pantalan admin enrollment-code and use the restored password to set up an authenticator before signing in. Review surviving workloads and rotate any revived credentials. Automatic Upgrades are suspended.")
+		if point.DataDirectory != "" {
+			fmt.Fprintf(stdio.Out, "Set PANTALAN_DATA_DIR to %s when running Admin commands with sudo.\n", point.DataDirectory)
 		}
 		return 0
 	default:

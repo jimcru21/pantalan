@@ -301,23 +301,20 @@ func upgradeFromPublished(t *testing.T, d Distro, previousTag string) {
 	})
 	if legacy || passwordOnly {
 		shEnv(t, n, `set -eu
+ rm /usr/local/bin/pantalan
  printf '%s\n' "$POINT" | unshare -n /usr/local/sbin/pantalan-recover restore "$POINT"
- ! systemctl is-active --quiet pantalan.service
- test "$(pantalan version)" = "$SOURCE"`, "POINT="+point.ID, "SOURCE="+previousTag)
-		if got := localRecoverySource(t, n); got != previous {
-			t.Fatal("offline legacy recovery did not restore the exact source")
-		}
+ systemctl is-active --quiet pantalan.service
+ test "$(pantalan version)" = "$TARGET"
+ test ! -e /var/lib/pantalan-recovery/bootstrap-retry`, "POINT="+point.ID, "TARGET="+tag)
+		assertRestoredLocalRecoverySource(t, n, previous, true)
+		assertLocalRecoveryPoint(t, n, previousTag, previous)
 		if vm, ok := n.(*vm); ok {
 			vm.Reboot(t)
-			sh(t, n, "! systemctl is-active --quiet pantalan.service")
-		}
-		r := installer{}.run(t, n)
-		if r.Code != 0 || !strings.Contains(r.Output(), "Pantalan is in Recovery Mode") {
-			t.Fatalf("retrying the designated bootstrap did not start Recovery Mode: %s", r.Output())
+			sh(t, n, "systemctl is-active --quiet pantalan.service")
 		}
 		status, body := api(t, n, "GET", "/api/v1/recovery")
 		if status != 200 || !strings.Contains(body, `"recovery_mode":true`) {
-			t.Fatal("the bootstrap retry entered ordinary startup")
+			t.Fatal("offline Local recovery entered ordinary startup")
 		}
 		a := drillAPI{addr: addr, client: client}
 		a.request(t, "GET", "/api/v1/sessions/current", nil, beforeSession, http.StatusUnauthorized)
