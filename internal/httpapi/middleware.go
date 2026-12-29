@@ -45,12 +45,12 @@ type Sessions interface {
 //
 // A request with an Authorization header is judged by the token alone,
 // whatever cookie it carries. Anything else gets 401.
-func requireCredential(token string, sessions Sessions, log *slog.Logger, next http.Handler) http.Handler {
+func requireCredential(token func() string, sessions Sessions, log *slog.Logger, next http.Handler) http.Handler {
 	sameOrigin := http.NewCrossOriginProtection()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if auth := r.Header.Get("Authorization"); auth != "" {
 			got, ok := strings.CutPrefix(auth, "Bearer ")
-			if !ok || subtle.ConstantTimeCompare([]byte(got), []byte(token)) != 1 {
+			if !ok || got == "" || token == nil || subtle.ConstantTimeCompare([]byte(got), []byte(token())) != 1 {
 				unauthorized(w)
 				return
 			}

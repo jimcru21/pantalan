@@ -81,26 +81,43 @@ func ReadInstalledEnvironment(filename string) (map[string]string, error) {
 		return nil, fmt.Errorf("read installed configuration (or use --from-env for a custom service): %w", err)
 	}
 	defer f.Close()
-	const limit = 64 << 10
-	data, err := io.ReadAll(io.LimitReader(f, limit+1))
-	if err != nil || len(data) > limit {
-		return nil, errors.New("cannot read installed configuration or it exceeds the supported size")
+	data, err := readEnvironmentFile(f)
+	if err != nil {
+		return nil, err
 	}
-	return environmentFile(string(data))
+	values := make(map[string]string)
+	err = walkEnvironmentFile(data, func(key, value, _ string) {
+		if key != "" {
+			values[key] = value
+		}
+	})
+	if err != nil {
+		return nil, err
+	}
+	return values, nil
 }
 
-// environmentFile implements systemd's EnvironmentFile quoting: only a quote
-// before any value content starts quoting; an unquoted backslash escapes the
-// next character, and a backslash-newline continues an unquoted/double-quoted
-// value. No expansions (including $, backticks, or shell expressions) occur.
-func environmentFile(input string) (map[string]string, error) {
-	values := make(map[string]string)
+const environmentFileLimit = 64 << 10
+
+func readEnvironmentFile(r io.Reader) (string, error) {
+	data, err := io.ReadAll(io.LimitReader(r, environmentFileLimit+1))
+	if err != nil || len(data) > environmentFileLimit {
+		return "", errors.New("cannot read installed configuration or it exceeds the supported size")
+	}
+	return string(data), nil
+}
+
+// walkEnvironmentFile reads both the interpreted assignment and its exact
+// bytes, including any continuation lines. It never evaluates expansions.
+func walkEnvironmentFile(input string, visit func(key, value, record string)) error {
 	for input != "" {
+		record := input
 		line, rest, _ := strings.Cut(input, "\n")
 		trimmed := strings.TrimSpace(line)
 		key, _, assignment := strings.Cut(line, "=")
 		if !assignment || trimmed == "" || trimmed[0] == '#' || trimmed[0] == ';' {
 			input = rest
+			visit("", "", record[:len(record)-len(input)])
 			continue
 		}
 		key = strings.TrimSpace(key)
@@ -140,10 +157,10 @@ func environmentFile(input string) (map[string]string, error) {
 		}
 	endValue:
 		if quote != 0 {
-			return nil, errors.New("installed configuration contains an unterminated quoted value")
+			return errors.New("installed configuration contains an unterminated quoted value")
 		}
-		values[key] = value.String()[:keep]
 		input = input[min(i+1, len(input)):]
+		visit(key, value.String()[:keep], record[:len(record)-len(input)])
 	}
-	return values, nil
+	return nil
 }

@@ -189,7 +189,7 @@ type Edges struct {
 	Files                     fs.FS // the built SPA
 
 	Hostname       string
-	AdminToken     string
+	AdminToken     func() string
 	WebhookSecret  string
 	AdminToolsPort string // "" when the admin tools aren't served
 	NoHTTPS        error  // why the HTTPS listener isn't up; nil when it is

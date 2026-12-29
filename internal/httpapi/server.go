@@ -73,7 +73,7 @@ type Deps struct {
 	// Stopping closes when the service shuts down, which ends every open
 	// stream (the browser reconnects to the next run); nil never closes.
 	Stopping      <-chan struct{}
-	AdminToken    string
+	AdminToken    func() string
 	WebhookSecret string
 	Dashboard     http.Handler // everything outside /api, /webhooks and /healthz
 	// AdminTools runs the Projects' admin tools, which

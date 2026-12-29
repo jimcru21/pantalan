@@ -435,6 +435,7 @@ Settings live in `/etc/pantalan/pantalan.env`. After changing one, run
   15 minutes between attempts.
 - The **Admin Token** works only for the API, never for the Dashboard. Keep
   it secret: anyone with it can deploy containers on your server.
+  [Rotate it from the installation Node](docs/administration.md#rotate-the-admin-token).
  - Pantalan binds App containers' host ports to `127.0.0.1`. Public
    requests reach them through the proxy, not those container ports.
 - Anything in the `docker` group is effectively root on the server. Only

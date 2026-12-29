@@ -44,6 +44,39 @@ touches the database. Usernames are 1 to 32 characters of `a-z`, `0-9`, `.`,
 `_` and `-`, starting with a letter, and are lowercased. The Admin can't be
 renamed.
 
+## Rotate the Admin Token
+
+On the installation Node, use a private, unrecorded terminal over trusted
+SSH or the Node's console. Dashboard access is not needed:
+
+```sh
+sudo pantalan admin rotate-token
+```
+
+The command replaces `PANTALAN_ADMIN_TOKEN` in
+`/etc/pantalan/pantalan.env` (`root:pantalan`, mode `0640`) and prints the
+replacement once. Save it directly to your secret manager. Do not copy
+it into shell history, logs, or tickets. The running service uses it
+immediately and keeps using it after a restart. Dashboard sessions, the
+Admin's password and MFA, and webhook secrets are unchanged.
+
+There is no overlap: new API requests using the old token get `401` as
+soon as the replacement is published. Update the bearer credential in
+each authorized API client's secret store, then check a read-only request
+such as `GET /api/v1/apps` over trusted HTTPS. This command is for the
+installed service. Services configured only through their startup
+environment still need an environment change and restart.
+
+If the command fails before replacing the settings, fix the reported
+problem and retry. For a lock conflict, wait for the installer, recovery
+or Firewall operation to finish. For a settings or disk error, check the
+ownership, permissions and contents of `pantalan.env` and available disk
+space without sharing the file. If the command is interrupted, cannot
+confirm persistence, or cannot print the replacement, the old token may
+already be invalid. Fix the problem and rotate again from a private
+terminal before updating clients. Do not restore an exposed token to
+resume automation.
+
 ## Dashboard certificate
 
 The Dashboard, `/api/v1`, `/webhooks/github` and `/healthz` share one HTTPS
@@ -1174,9 +1207,8 @@ returns `409` because the verifier or Recovery Kit changed.
    restored state. Compare restored access with current authorized
    access before marking it reviewed. Change a stale or exposed Admin
    password in **Account settings**. If the restored Admin Token is
-   stale or exposed, replace `PANTALAN_ADMIN_TOKEN` in
-   `/etc/pantalan/pantalan.env`, restart Pantalan in Recovery Mode and
-   update authorized API clients to use the new token and endpoint.
+   stale or exposed, [rotate it on the replacement Node](#rotate-the-admin-token)
+   and update authorized API clients to use the new token and endpoint.
    Review the saved App secrets, Database passwords and Node
    registrations against the credentials actually in use. A newer
    surviving Database may still require its newer password. Never reset
