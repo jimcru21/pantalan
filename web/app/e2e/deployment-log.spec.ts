@@ -13,7 +13,7 @@ import { promisify } from "node:util";
 import type { APIRequestContext, Locator, Page } from "@playwright/test";
 import type { Deployment, Node, Project } from "../src/api/generated/domain";
 import type { App } from "../src/api/generated/httpapi";
-import { expect, test } from "./fixtures";
+import { expect, gotoAfterDockerChange, test } from "./fixtures";
 
 const run = promisify(execFile);
 
@@ -44,18 +44,6 @@ async function smokeRepo(): Promise<string> {
     "the smoke App",
   );
   return dir;
-}
-
-async function openDeploymentPage(page: Page, path: string) {
-  try {
-    await page.goto(path);
-  } catch (error) {
-    // Docker can change the host's network while Chromium is navigating.
-    if (!(error instanceof Error) || !error.message.includes("net::ERR_NETWORK_CHANGED")) {
-      throw error;
-    }
-    await page.goto(path);
-  }
 }
 
 /**
@@ -159,7 +147,7 @@ test("rolls a Git App back to its exact image with the Source gone", async ({
     await rm(repo, { recursive: true });
 
     await page.setViewportSize({ width: 390, height: 844 });
-    await openDeploymentPage(page, history);
+    await gotoAfterDockerChange(page, history);
     await signIn(page, admin);
     const row = page.getByRole("row").filter({ hasText: target.id });
     await row.getByRole("button", { name: target.id, exact: true }).press("Enter");
@@ -224,7 +212,7 @@ test("opts in to App IP bans and lifts a live ban from the Dashboard", async ({
     });
     expect(domain.status(), await domain.text()).toBe(201);
     await page.setViewportSize({ width: 390, height: 844 });
-    await openDeploymentPage(page, `/apps/${appId}/settings#rate-limit`);
+    await gotoAfterDockerChange(page, `/apps/${appId}/settings#rate-limit`);
     await signIn(page, admin);
     const settings = page.getByRole("region", { name: "Rate limit" });
     const bans = settings.getByRole("checkbox", { name: "Enable App IP bans" });
@@ -269,7 +257,7 @@ test("opts in to App IP bans and lifts a live ban from the Dashboard", async ({
     expect(blocked.status()).toBe(429);
     expect(blocked.headers()["retry-after"]).toBe("600");
 
-    await openDeploymentPage(page, "/security/bans");
+    await gotoAfterDockerChange(page, "/security/bans");
     const panel = page.getByRole("region", { name: "Active bans" });
     await expect(panel).toBeVisible();
     const unban = panel.getByRole("button", { name: `Unban 127.0.0.1 for ${name}` });
@@ -426,7 +414,7 @@ test.describe("the Deployment Log", () => {
     const deploymentId = deployed.id;
 
     // A deep link, signed out: sign in, and land on it.
-    await openDeploymentPage(page, `/apps/${app.id}/deployments/${deployed.id}`);
+    await gotoAfterDockerChange(page, `/apps/${app.id}/deployments/${deployed.id}`);
     await expect(page).toHaveURL(/\/login\?next=/);
     await signIn(page, admin);
 
@@ -524,7 +512,7 @@ test.describe("the Deployment Log", () => {
     }
     test.setTimeout(120_000);
     const app = deployed.app_id;
-    await openDeploymentPage(page, `/apps/${app}`);
+    await gotoAfterDockerChange(page, `/apps/${app}`);
     await signIn(page, admin);
 
     const log = page.getByRole("log", { name: "App Log" });
@@ -713,7 +701,7 @@ test.describe("the Deployment Log", () => {
       /package caches may still be reused; base images aren’t force-pulled/i,
     );
     const bypass = await deployFromDashboard(page, app, "Deploy without cache");
-    await openDeploymentPage(page, `/apps/${app}/deployments/${bypass.id}`);
+    await gotoAfterDockerChange(page, `/apps/${app}/deployments/${bypass.id}`);
     const buildLog = page.getByRole("log", { name: "Deployment Log" });
     const mode = `==> building on the App Node ${buildNodeName} (cached build layers: bypassed)`;
     await expect(buildLog).toContainText(mode);
@@ -796,7 +784,7 @@ test.describe("the Deployment Log", () => {
 
       // Load Settings before Docker starts the App: Chromium can drop lazy
       // Dashboard chunks when the container changes the host network.
-      await openDeploymentPage(page, `/apps/${app.id}/settings`);
+      await gotoAfterDockerChange(page, `/apps/${app.id}/settings`);
       await signIn(page, admin);
       const general = page.getByRole("region", { name: "General" });
       const projectSelect = general.getByLabel("Project");

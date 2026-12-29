@@ -35,12 +35,7 @@ func TestAppsSharePrivateNamesAcrossTwoAppNodes(t *testing.T) {
 		}
 		const listeners = `ss -Htln | awk '$4 !~ /^127[.]0[.]0[.]1:/ {print $4}' | sort -u`
 		aPorts, bPorts := sh(t, a, listeners), sh(t, b, listeners)
-		const repo = "/var/lib/pantalan/private-test"
-		sh(t, a, `runuser -u pantalan -- sh -c 'set -e
-			git init -q -b main "$0" && cd "$0"
-			printf "FROM postgres:17-alpine\nCOPY --from=busybox:1.37-musl /bin/busybox /busybox\nCOPY serve /serve\nENTRYPOINT [\"sh\", \"/serve\"]\n" >Dockerfile
-			printf "mkdir -p /www; echo \"\$MARK\" >/www/index.html; exec /busybox httpd -f -p 8080 -h /www\n" >serve
-			git add Dockerfile serve && git -c user.name=t -c user.email=t@example.test commit -qm serve' `+repo)
+		repo := makePrivateProbeRepo(t, a)
 		project := func(name string) string {
 			t.Helper()
 			var p struct{ ID string }
@@ -333,6 +328,17 @@ func TestAppsSharePrivateNamesAcrossTwoAppNodes(t *testing.T) {
 			t.Fatalf("started App = %+v, want the same Deployment running", moved)
 		}
 	})
+}
+
+func makePrivateProbeRepo(t *testing.T, n Node) string {
+	t.Helper()
+	const repo = "/var/lib/pantalan/private-test"
+	sh(t, n, `runuser -u pantalan -- sh -c 'set -e
+		git init -q -b main "$0" && cd "$0"
+		printf "FROM postgres:17-alpine\nCOPY --from=busybox:1.37-musl /bin/busybox /busybox\nCOPY serve /serve\nENTRYPOINT [\"sh\", \"/serve\"]\n" >Dockerfile
+		printf "mkdir -p /www; echo \"\$MARK\" >/www/index.html; exec /busybox httpd -f -p 8080 -h /www\n" >serve
+		git add Dockerfile serve && git -c user.name=t -c user.email=t@example.test commit -qm serve' `+repo)
+	return repo
 }
 
 type fixturePhpMyAdmin struct {

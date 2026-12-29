@@ -80,8 +80,8 @@ func (p *PrivateApps) Run(ctx context.Context) {
 	}
 }
 
-// Prepare makes private peers available before placing a workload or changing
-// an App's Project. Only the local Project is reconciled.
+// Prepare installs local relays and checks reachable peers before placing a
+// workload or changing an App's Project. Only the local Project is reconciled.
 func (p *PrivateApps) Prepare(ctx context.Context, node, project string) error {
 	if p == nil {
 		return nil
@@ -159,6 +159,30 @@ func (p *PrivateApps) relays(ctx context.Context, node, project string, verify, 
 			local[db.ProjectID] = true
 		}
 	}
+	check := func(project, target, container, name string, port int, running bool) (bool, error) {
+		if !verify || !running {
+			return false, nil
+		}
+		if !domain.IsFirstNode(target) {
+			done, err := p.nodes.nodes.LinkDone(target)
+			if err != nil {
+				return false, nil
+			}
+			select {
+			case <-done:
+				return false, nil
+			default:
+			}
+		}
+		if member {
+			return true, nil
+		}
+		err := p.tryPeer(ctx, project, target, container, name, port)
+		if errors.Is(err, ErrNotConnected) {
+			return false, nil
+		}
+		return false, err
+	}
 	var relays []PrivateRelay
 	for _, app := range apps {
 		if (project != "" && project != app.ProjectID) || !local[app.ProjectID] {
@@ -170,24 +194,21 @@ func (p *PrivateApps) relays(ctx context.Context, node, project string, verify, 
 			target, port = dep.NodeID, dep.Port
 		}
 		if cmp.Or(target, domain.FirstNodeID) != node && port != 0 {
-			running := live && app.RunState != domain.AppStopped
-			if verify && !member && running {
-				if err := p.tryPeer(ctx, app.ProjectID, target, dep.ContainerID, app.Name, port); err != nil {
-					return nil, err
-				}
+			probe, err := check(app.ProjectID, target, dep.ContainerID, app.Name, port, live && app.RunState != domain.AppStopped)
+			if err != nil {
+				return nil, err
 			}
-			relays = append(relays, PrivateRelay{app.ProjectID, app.ID, domain.InternalName(app.Name), port, verify && member && running})
+			relays = append(relays, PrivateRelay{app.ProjectID, app.ID, domain.InternalName(app.Name), port, probe})
 		}
 	}
 	for _, db := range dbs {
 		if (project == "" || project == db.ProjectID) && local[db.ProjectID] && db.NodeID != node {
-			port, running := engineOf(db.Engine).port, db.State == domain.DatabaseRunning
-			if verify && !member && running {
-				if err := p.tryPeer(ctx, db.ProjectID, db.NodeID, databaseContainerName(db.ID), db.Name, port); err != nil {
-					return nil, err
-				}
+			port := engineOf(db.Engine).port
+			probe, err := check(db.ProjectID, db.NodeID, databaseContainerName(db.ID), db.Name, port, db.State == domain.DatabaseRunning)
+			if err != nil {
+				return nil, err
 			}
-			relays = append(relays, PrivateRelay{db.ProjectID, db.ID, domain.InternalName(db.Name), port, verify && member && running})
+			relays = append(relays, PrivateRelay{db.ProjectID, db.ID, domain.InternalName(db.Name), port, probe})
 		}
 	}
 	slices.SortFunc(relays, func(a, b PrivateRelay) int { return cmp.Compare(a.Endpoint, b.Endpoint) })

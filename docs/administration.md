@@ -275,6 +275,75 @@ that server step by step. In short:
   Node that is switched off notifies once an hour until it is removed.**
   This Node notifies each time its status gets worse.
 
+### Respond to Node loss
+
+**Unreachable is not fenced.** It says Pantalan lost contact with the Node
+agent, not that the host, containers or writes stopped. Pantalan does not
+automatically fail over or migrate these workloads.
+
+#### If only the management link is down
+
+1. Check public traffic and the host independently of the Dashboard.
+   Containers and same-Node private traffic can keep running. The App
+   Node's proxy can keep serving routes it holds in memory; restarting
+   its agent while disconnected loses those routes until it reconnects.
+   Do not restart the agent or Docker merely because the Dashboard says
+   unreachable.
+2. Restore the Node agent's outbound path to Pantalan. Cross-Node private
+   traffic depends on the [relay](adr/0023-apps-and-databases-choose-their-app-node.md):
+   existing streams can break and new connections can fail while it is
+   down. Check fresh Internal-name requests after reconnect, and confirm
+   clients reopen broken sessions. Same-Node access does not prove the
+   relay works.
+3. Check that the Node becomes reachable and run a real management
+   operation, not just a status read. For example, take a Volume Backup
+   in an approved maintenance window, check that it becomes **Protected**,
+   and verify that the App resumes. Do not recover onto another Node
+   based on a management disconnect alone.
+
+#### If the App Node is permanently lost
+
+1. Fence the original host out of traffic, writes and shared services.
+   Verify the fence independently, for example through the provider's
+   power or network controls. Keep it in place through cutover. If
+   Pantalan's own Node was lost, follow
+   [Installation recovery](#restore-on-a-clean-node) first.
+2. Add a clean replacement App Node. Restore each Database to a new,
+   compatible Database there using
+   [Restore a Database Backup from S3](#restore-a-database-backup-from-s3).
+   Use a new name if the old one is still registered; don't delete the
+   source Database to free its name. Verify the restored data, update
+   dependent Apps with the new Internal name and credentials from
+   **Connection**, and redeploy those Apps.
+3. [Recover App Volumes](#recover-app-volumes) on the original App record.
+   Choose the exact protected object, identify the fenced source and
+   select the replacement. Verify the restore and explicitly authorize
+   a Deployment; restoring the files does not authorize serving.
+4. Validate the running App, known file contents and queries from its
+   clients. App Domain Certificates are Node-local; reissue any missing
+   Certificates on the replacement. Coordinate any DNS changes needed
+   for issuance, switch the Domain to the replacement, and verify
+   trusted HTTPS at the new target before declaring recovery. Do not
+   return the old host to traffic or writes.
+
+#### If the Build Node is permanently lost
+
+Remove the lost registration, then add a fresh Build Node; **Set up
+again** is for repairing the same Node. Between registrations, Git builds
+fall back to the Node Pantalan is installed on. Verify a new Git
+Deployment's build and registry pull in its Deployment Log and check its
+response. Check that already-serving Apps stayed online without redeploying
+them.
+
+A lost Build Node registry does not mean the App Node lost its Local
+image. As described in [#585](https://github.com/jimcru21/pantalan/issues/585),
+[rollback](#roll-back-a-git-app) can still use a verified exact image on
+the currently assigned App Node. A new, empty registry cannot recover
+an image that was held only on the lost Build Node. Without an exact
+copy, rollback fails without rebuilding or displacing live service.
+**Redeploy this commit** explicitly rebuilds and may produce a different
+image. Neither action rewinds Volume or Database data.
+
 ### Builds on the Build Node
 
 Once the Build Node is ready, every build of every App runs on it,
@@ -1449,10 +1518,11 @@ destination metadata (or `null`), never the keys.
 
 ### Restore a Database Backup from S3
 
-1. On a fresh Pantalan installation, create and start a PostgreSQL or
-   MariaDB Database. Use the source engine and version. For MariaDB, the
-   target's **Database name** must match the one in the dump, not just
-   the Dashboard display name. SQL objects that refer to separately
+1. Create and start a PostgreSQL or MariaDB Database on the intended App
+   Node, on either the surviving installation or a fresh one. Use the
+   source engine and version. For MariaDB, the target's **Database name**
+   must match the one in the dump, not just the Dashboard display name.
+   SQL objects that refer to separately
    created roles, definers, or extensions may need those prerequisites
    on the target; a Database Backup does not recreate users. PostgreSQL
    objects are restored under the target Database user without the

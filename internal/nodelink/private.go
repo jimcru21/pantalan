@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/pantalan/pantalan/internal/domain"
+	"github.com/pantalan/pantalan/internal/service"
 )
 
 const (
@@ -88,7 +89,11 @@ func (e Endpoint) private(w http.ResponseWriter, r *http.Request, n domain.Node)
 
 func (l *Link) StreamProject(ctx context.Context, project, container string, port int) (io.ReadWriteCloser, error) {
 	q := url.Values{"project": {project}, "container": {container}, "port": {strconv.Itoa(port)}}
-	return dialStream(ctx, l.cc, "http://node-agent"+projectStreamPath+"?"+q.Encode(), "the Project bridge", "", 10*time.Second)
+	stream, err := dialStream(ctx, l.cc, "http://node-agent"+projectStreamPath+"?"+q.Encode(), "the Project bridge", "", 10*time.Second)
+	if err != nil && l.cc.Err() != nil {
+		return nil, fmt.Errorf("%w: %w", service.ErrNotConnected, err)
+	}
+	return stream, err
 }
 
 func (a *Agent) projectStream(w http.ResponseWriter, r *http.Request) {
@@ -118,10 +123,10 @@ func ServePrivateSocket(ctx context.Context, dir string, dial func(context.Conte
 }
 
 func servePrivateSocket(ctx context.Context, dir string, handler http.Handler) error {
-	if err := os.MkdirAll(filepath.Dir(dir), 0700); err != nil {
+	if err := os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {
 		return err
 	}
-	if err := os.Mkdir(dir, 0711); err != nil && !os.IsExist(err) {
+	if err := os.Mkdir(dir, 0o711); err != nil && !os.IsExist(err) {
 		return err
 	}
 	path := filepath.Join(dir, privateSocket)
@@ -140,13 +145,15 @@ func servePrivateSocket(ctx context.Context, dir string, handler http.Handler) e
 		return err
 	}
 	// Docker mounts the traversable child only. The parent stays owner-only.
-	if err := os.Chmod(path, 0666); err != nil {
+	if err := os.Chmod(path, 0o666); err != nil {
 		ln.Close()
 		mount.Close()
 		return err
 	}
-	srv := &http.Server{Handler: handler, Protocols: h2(), ReadHeaderTimeout: 5 * time.Second,
-		BaseContext: func(net.Listener) context.Context { return ctx }}
+	srv := &http.Server{
+		Handler: handler, Protocols: h2(), ReadHeaderTimeout: 5 * time.Second,
+		BaseContext: func(net.Listener) context.Context { return ctx },
+	}
 	go func() {
 		stop := context.AfterFunc(ctx, func() { srv.Close() })
 		defer stop()
@@ -201,10 +208,12 @@ func probePrivate(ctx context.Context, t http.RoundTripper, server, secret strin
 }
 
 func relayTransport() *http.Transport {
-	return &http.Transport{Protocols: h2(), DisableCompression: true, ResponseHeaderTimeout: 10 * time.Second,
+	return &http.Transport{
+		Protocols: h2(), DisableCompression: true, ResponseHeaderTimeout: 10 * time.Second,
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			return (&net.Dialer{}).DialContext(ctx, "unix", "/relay/"+privateSocket)
-		}}
+		},
+	}
 }
 
 // CheckPrivateRelay runs inside the existing helper, without access to any

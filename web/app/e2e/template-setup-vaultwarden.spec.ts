@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import type { Deployment, Project, TemplateSetup } from "../src/api/generated/domain";
 import type { App, AppEnv, AppListItem, NodeListItem } from "../src/api/generated/httpapi";
-import { expect, test } from "./fixtures";
+import { expect, gotoAfterDockerChange, test } from "./fixtures";
 
 // Never capture passwords, including the disposable one-time value, in a trace.
 test.use({ trace: "off" });
@@ -303,7 +303,7 @@ test("deploys the offline Vaultwarden declaration and shows recovery only once",
     await expect(page.getByRole("heading", { name: "Set up Vaultwarden" })).toBeVisible();
     await expect(page.getByText("Save your recovery values now")).toHaveCount(0);
     await noBrowserPersistence();
-    await page.goto(path);
+    await gotoAfterDockerChange(page, path);
     await page
       .getByRole("region", { name: "Template Setups" })
       .getByRole("link", { name: "Vaultwarden" })
