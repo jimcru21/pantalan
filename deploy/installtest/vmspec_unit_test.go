@@ -108,6 +108,17 @@ func TestCloudImageChecksumsAreNextToTheImage(t *testing.T) {
 	}
 }
 
+func TestVirtInstallUsesNativeKVMAndUEFIOnArm64(t *testing.T) {
+	args := (vmSpec{Arch: "arm64"}).virtInstallArgs()
+	for flag, want := range map[string]string{
+		"--virt-type": "kvm", "--arch": "aarch64", "--machine": "virt", "--boot": "uefi", "--video": "virtio",
+	} {
+		if got := flagValues(args, flag); !slices.Equal(got, []string{want}) {
+			t.Errorf("virt-install %s = %q, want %q", flag, got, want)
+		}
+	}
+}
+
 func TestVirtInstallBootsTheOverlayWithTheSeedOnTheDefaultNetwork(t *testing.T) {
 	s := vmSpec{
 		Name:      "pantalan-installtest-ubuntu-24.04-ab12cd34",
@@ -153,14 +164,18 @@ func TestVirtInstallBootsTheOverlayWithTheSeedOnTheDefaultNetwork(t *testing.T) 
 
 	// The disk is a copy-on-write overlay on the shared cloud image, grown
 	// so Docker and its images fit.
-	wantOverlay := []string{"create", "-q", "-f", "qcow2", "-F", "qcow2", "-b", s.BaseImage,
-		"/var/lib/libvirt/images/pantalan-installtest/ab12cd34/disk.qcow2", "20G"}
+	wantOverlay := []string{
+		"create", "-q", "-f", "qcow2", "-F", "qcow2", "-b", s.BaseImage,
+		"/var/lib/libvirt/images/pantalan-installtest/ab12cd34/disk.qcow2", "20G",
+	}
 	if got := s.overlayArgs(); !slices.Equal(got, wantOverlay) {
 		t.Errorf("qemu-img %q, want %q", got, wantOverlay)
 	}
-	wantSeed := []string{"/var/lib/libvirt/images/pantalan-installtest/ab12cd34/seed.iso",
+	wantSeed := []string{
+		"/var/lib/libvirt/images/pantalan-installtest/ab12cd34/seed.iso",
 		"/var/lib/libvirt/images/pantalan-installtest/ab12cd34/user-data",
-		"/var/lib/libvirt/images/pantalan-installtest/ab12cd34/meta-data"}
+		"/var/lib/libvirt/images/pantalan-installtest/ab12cd34/meta-data",
+	}
 	if got := s.seedArgs(); !slices.Equal(got, wantSeed) {
 		t.Errorf("cloud-localds %q, want %q", got, wantSeed)
 	}

@@ -201,6 +201,49 @@ The installer compares the release it installs (the latest, or
 The unit file is rewritten on every run; your own changes in
 `/etc/systemd/system/pantalan.service.d/` are left alone.
 
+### Prepare and validate an Upgrade
+
+1. Read the target Release's notes and `upgrade-path` asset before choosing
+   a hop. v1.0.0 accepts only the maintainer-selected final stable v0.x
+   Release containing the safeguards. **That tag has not yet been
+   published; v0.21.0 is not the baseline.** The v1.0.0 notes must name
+   the exact tag and supported earlier hops before publication. From an
+   older Release, follow each hop's declared starting Releases, not the
+   latest download URL. Only a declared hop **into** the bootstrap
+   Release can omit a Verification receipt. If no path is offered or
+   documented, do not attempt a direct jump.
+2. Confirm a fresh SSH login with working `sudo` and an independent
+   console or other way back in. Inventory both running and stopped
+   workloads, their App Nodes, the Build Node, Domains, Certificates
+   and the Admin access you will check afterwards. Allow free space for
+   the verified downloads and a complete Local recovery point without
+   deleting existing points. Schedule a window without active builds,
+   Backups or restores.
+3. [Make and retrieve an Installation Backup](administration.md#create-and-verify-an-installation-backup)
+   off the Node. Check that you can retrieve it and use the matching
+   Recovery Kit. [Verify and submit a fresh receipt](administration.md#submit-a-verification-receipt)
+   from a separately trusted verifier. Keep the Recovery Key and
+   verifier private key off Pantalan. Also take separate
+   [Database Backups](administration.md#recover-database-contents) and
+   [Volume Backups](administration.md#recover-app-volumes), and verify
+   how you would restore them. An Installation Backup protects
+   installation state, not Database contents or Volume files. Redis
+   has no Pantalan Backup; plan independently for data you must keep.
+4. Use **Settings → Upgrades** or the specific target's verified
+   `install.sh`, not a newer hop. The Dashboard and proxy can briefly
+   stop answering. Healthy Docker containers stay running and stopped
+   workloads stay stopped; don't restart them to make a check pass.
+   When the Dashboard returns, verify the reported Release, Admin
+   sign-in and Admin Token, placements, live routes and Certificates,
+   Project connectivity, a real workload read/write, and a Deployment
+   on the Build Node if configured. Added Node agents should return on
+   the new Release without manual repair. A failed prerequisite is a
+   deferral; an attempted failure calls for investigation before any retry.
+5. If the Dashboard does not come back, collect the service and installer
+   logs over SSH and follow [Rolling back](#rolling-back). Have the
+   verified off-Node copy available if the Local recovery points are
+   missing or damaged; never use it to overwrite the original Node.
+
 ### Upgrade without SSH
 
 The Admin can Upgrade Pantalan from the Dashboard's Settings, on the
@@ -338,6 +381,15 @@ is back in normal operation and you have reviewed the reason, choose
 **Settings → Upgrades → Resume automatic Upgrades** to clear it. This keeps
 the saved on/off setting; with automatic Upgrades enabled, the next daily
 check can act if the Upgrade is eligible.
+
+For API operators, read `GET /api/v1/upgrade` and review `suspended_reason`
+against the failure and `GET /api/v1/recovery` checklist. After completing
+Recovery Mode and returning to normal operation, send
+`POST /api/v1/upgrade/automatic/resume` with `{"reason":"<reviewed suspended_reason>"}`.
+Use the exact reviewed reason; a changed reason or unfinished recovery
+requires another review. The response is `202` for a queued resumption:
+check `GET /api/v1/upgrade` again for the cleared reason. The Admin Token
+must travel over a trusted HTTPS connection.
 
 Without a usable Local recovery point, fence the original Node and
 [restore an Installation Backup on a clean Node](administration.md#restore-on-a-clean-node).

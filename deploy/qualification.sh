@@ -1,0 +1,76 @@
+#!/bin/sh
+# Evidence for the supported populated v0.x -> v1.0.0 path, not installer smoke.
+set -eu
+
+fail() { printf 'qualification: %s\n' "$*" >&2; exit 1; }
+
+assets() (
+	tag=$1
+	sh "$(dirname "$0")/release.sh" check-tag "$tag"
+	cd "$2"
+	amd64=pantalan_${tag}_linux_amd64 arm64=pantalan_${tag}_linux_arm64
+	set -- install.sh upgrade-path "$amd64" "$arm64" SHA256SUMS
+	for file do
+		if [ ! -f "$file" ] || [ -L "$file" ] || [ ! -s "$file" ]; then
+			fail "missing or invalid $tag asset: $file"
+		fi
+	done
+	[ "$(find . -mindepth 1 -maxdepth 1 -printf '%f\n' | LC_ALL=C sort)" = "$(printf '%s\n' "$@" | LC_ALL=C sort)" ] ||
+		fail "unexpected $tag assets"
+	sums=$(sha256sum install.sh upgrade-path "$amd64" "$arm64")
+	printf '%s\n' "$sums" | cmp -s SHA256SUMS - || fail "$tag SHA256SUMS does not cover the exact assets"
+	sha256sum "$@" | jq -Rn '[inputs | split("  ") | {(.[1]): .[0]}] | add'
+)
+
+required='["reboot","populated-upgrade","download-failure","checksum-failure","low-space","interrupted-replacement","failed-migration","dashboard-failure","mixed-agents","missing-corrupt-points","interrupted-recovery","delayed-rollback","offline-ssh","retry-suspension","fenced-clean-node","ipv6-firewall"]'
+# These variables belong to jq, not the shell.
+# shellcheck disable=SC2016
+platform_required='def required: $required + (if $distro == "ubuntu-24.04" then ["snap-docker"] else [] end);'
+
+case ${1:-} in
+assets)
+	[ "$#" -eq 3 ] || fail 'usage: assets TAG DIR'
+	assets "$2" "$3"
+	;;
+record | verify)
+	op=$1 source=$2 source_dir=$3 target=$4 target_dir=$5
+	shift 5
+	case $source in v0.*) ;; *) fail 'a final stable v0.x baseline is required';; esac
+	[ "$target" = v1.0.0 ] || fail 'qualification is for v1.0.0'
+	source_assets=$(assets "$source" "$source_dir")
+	target_assets=$(assets "$target" "$target_dir")
+	if [ "$op" = record ]; then
+		[ "$#" -eq 3 ] || fail 'usage: record SOURCE SRC_DIR TARGET TARGET_DIR DISTRO ARCH GO_JSON'
+		# Only the selected VM test can emit scenario outcomes. No partial run,
+		# skip, duplicate result or unstructured log is published as evidence.
+		jq -es --arg source "$source" --arg target "$target" --arg distro "$1" --arg arch "$2" \
+			--argjson source_assets "$source_assets" --argjson target_assets "$target_assets" --argjson required "$required" "$platform_required"'
+			("TestVMReleaseQualification/" + $distro) as $test |
+			[.[] | select(.Action == "output" and ((.Test // "") | startswith($test + "/"))) | .Output |
+			  capture("qualification-pass: (?<name>[a-z0-9-]+)\\n$").name] as $passed |
+			if any(.[]; .Action == "fail" or .Action == "skip") or
+			   ([.[] | select(.Action == "pass" and .Test == $test)] | length) != 1 or
+			   ([.[] | select(.Action == "pass" and .Test == null)] | length) != 1 or
+			   ($passed | sort) != (required | sort)
+			then error("missing, skipped or failed qualification scenario")
+			else {source:$source,target:$target,source_assets:$source_assets,target_assets:$target_assets,
+			      distro:$distro,arch:$arch,substrate:"kvm",scenarios:($passed | map({(.):"pass"}) | add)}
+			end' "$3"
+	else
+		[ "$#" -eq 1 ] || fail 'usage: verify SOURCE SRC_DIR TARGET TARGET_DIR EVIDENCE_DIR'
+		for distro in debian-12 debian-13 ubuntu-24.04 ubuntu-26.04; do
+			for arch in amd64 arm64; do
+				file=$1/$distro-$arch.json
+				[ -s "$file" ] || fail "missing evidence: $distro/$arch"
+				jq -es --arg source "$source" --arg target "$target" --arg distro "$distro" --arg arch "$arch" \
+					--argjson source_assets "$source_assets" --argjson target_assets "$target_assets" --argjson required "$required" "$platform_required"'
+				length == 1 and (.[0] == {source:$source,target:$target,source_assets:$source_assets,target_assets:$target_assets,
+				    distro:$distro,arch:$arch,substrate:"kvm",scenarios:(required | map({(.):"pass"}) | add)})' \
+					"$file" >/dev/null || fail "incomplete or mismatched evidence: $distro/$arch"
+			done
+		done
+		printf 'Qualified %s -> %s on all eight platforms\n' "$source" "$target"
+	fi
+	;;
+*) fail 'expected assets, record or verify' ;;
+esac

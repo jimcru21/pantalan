@@ -1,0 +1,114 @@
+name: upgrade-qualification
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  drill:
+    name: ${{ matrix.distro }} / ${{ matrix.arch }}
+    runs-on: ${{ fromJSON(matrix.runner) }}
+    timeout-minutes: 110
+    strategy:
+      fail-fast: false
+      matrix:
+        distro: [debian-12, debian-13, ubuntu-24.04, ubuntu-26.04]
+        arch: [amd64, arm64]
+        include:
+          - arch: amd64
+            runner: '["ubuntu-24.04"]'
+          - arch: arm64
+            runner: '["self-hosted","Linux","ARM64","pantalan-qualification-kvm"]'
+    env:
+      INSTALLTEST_DISTROS: ${{ matrix.distro }}
+      INSTALLTEST_SUBSTRATE: vm
+      INSTALLTEST_VM_REQUIRED: '1'
+      INSTALLTEST_VM_DIR: /var/lib/libvirt/images/pantalan-qualification
+      INSTALLTEST_QUALIFICATION_BASELINE: ${{ vars.PANTALAN_UPGRADE_BASELINE }}
+      INSTALLTEST_RELEASE_TAG: ${{ github.ref_name }}
+      CI_ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+      - if: matrix.arch == 'amd64'
+        name: Set up KVM on the ephemeral hosted runner
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sudo apt-get update -q
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends \
+            qemu-system-x86 qemu-utils libvirt-daemon-system libvirt-clients virtinst cloud-image-utils dnsmasq-base
+          sudo systemctl start libvirtd
+          sudo chmod a+rw /var/run/libvirt/libvirt-sock
+          virsh --connect qemu:///system net-info default | grep -q '^Active: *yes' ||
+            virsh --connect qemu:///system net-start default
+          sudo install -d -m 0755 -o "$(id -u)" -g "$(id -g)" "$INSTALLTEST_VM_DIR"
+      - name: Require native usable KVM
+        run: |
+          test "$(go env GOHOSTARCH)" = "$CI_ARCH"
+          test -c /dev/kvm
+          test -r /dev/kvm
+          test -w /dev/kvm
+          test -w "$INSTALLTEST_VM_DIR"
+          virsh --connect qemu:///system net-info default | grep -q '^Active: *yes'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: qualification-baseline
+          path: ${{ runner.temp }}/baseline
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-assets
+          path: ${{ runner.temp }}/release
+      - name: Run and record the exact-asset drill
+        run: |
+          export INSTALLTEST_QUALIFICATION_BASELINE_DIR="$RUNNER_TEMP/baseline"
+          export INSTALLTEST_RELEASE_DIR="$RUNNER_TEMP/release"
+          sh deploy/qualification.sh assets "$INSTALLTEST_QUALIFICATION_BASELINE" "$INSTALLTEST_QUALIFICATION_BASELINE_DIR"
+          sh deploy/qualification.sh assets "$INSTALLTEST_RELEASE_TAG" "$INSTALLTEST_RELEASE_DIR"
+          go test -tags installtest -count=1 -timeout=95m -run '^TestVMReleaseQualification$' -json ./deploy/installtest > "$RUNNER_TEMP/drill.jsonl" || {
+            jq -rc 'select(.Action == "fail" or .Action == "skip" or (.Output // "" | contains("qualification-pass:"))) | {Action,Test,Output}' "$RUNNER_TEMP/drill.jsonl"
+            exit 1
+          }
+          sh deploy/qualification.sh record "$INSTALLTEST_QUALIFICATION_BASELINE" "$INSTALLTEST_QUALIFICATION_BASELINE_DIR" \
+            "$INSTALLTEST_RELEASE_TAG" "$INSTALLTEST_RELEASE_DIR" "$INSTALLTEST_DISTROS" "$CI_ARCH" "$RUNNER_TEMP/drill.jsonl" \
+            > "$RUNNER_TEMP/$INSTALLTEST_DISTROS-$CI_ARCH.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: qualification-${{ matrix.distro }}-${{ matrix.arch }}
+          path: ${{ runner.temp }}/${{ matrix.distro }}-${{ matrix.arch }}.json
+          if-no-files-found: error
+          retention-days: 90
+
+  evidence:
+    needs: drill
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: qualification-baseline
+          path: baseline
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-assets
+          path: release
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: qualification-*-*
+          merge-multiple: true
+          path: evidence
+      - name: Require all matching evidence before publication
+        env:
+          BASELINE: ${{ vars.PANTALAN_UPGRADE_BASELINE }}
+          TARGET: ${{ github.ref_name }}
+        run: sh deploy/qualification.sh verify "$BASELINE" baseline "$TARGET" release evidence

@@ -75,6 +75,34 @@ func startReleaseServer(root, listenIP, fixtureOrigin string, tags []string, pre
 			if err := copyDir(dir, filepath.Join(goodDir, tags[0])); err != nil {
 				return nil, nil, err
 			}
+			if baseline := os.Getenv("INSTALLTEST_QUALIFICATION_BASELINE"); baseline != "" {
+				sourceDir := os.Getenv("INSTALLTEST_QUALIFICATION_BASELINE_DIR")
+				repo, err := repoRoot()
+				if err != nil {
+					return nil, nil, err
+				}
+				for _, asset := range [][2]string{{baseline, sourceDir}, {tags[0], dir}} {
+					if !filepath.IsAbs(asset[1]) {
+						return nil, nil, errors.New("qualification asset directories must be absolute")
+					}
+					if _, err := run(context.Background(), repo, nil, "sh", "deploy/qualification.sh", "assets", asset[0], asset[1]); err != nil {
+						return nil, nil, err
+					}
+				}
+				srcPolicy, err := os.ReadFile(filepath.Join(sourceDir, "upgrade-path"))
+				fields := strings.Fields(string(srcPolicy))
+				if err != nil || len(fields) < 2 || fields[0] != baseline || fields[1] != baseline ||
+					tags[0] != "v1.0.0" || !strings.HasPrefix(baseline, "v0.") {
+					return nil, nil, errors.New("qualification needs the designated published v0.x bootstrap and exact v1.0.0 candidate")
+				}
+				dstPolicy, err := os.ReadFile(filepath.Join(dir, "upgrade-path"))
+				if err != nil || string(dstPolicy) != tags[0]+" "+baseline+" "+baseline+"\n" {
+					return nil, nil, errors.New("candidate policy does not name the baseline as its sole starting Release")
+				}
+				if err := copyDir(sourceDir, filepath.Join(goodDir, baseline)); err != nil {
+					return nil, nil, err
+				}
+			}
 		} else if err := buildReleases(filepath.Join(root, "src"), goodDir, tags, previous); err != nil {
 			return nil, nil, err
 		}
@@ -93,7 +121,7 @@ func startReleaseServer(root, listenIP, fixtureOrigin string, tags []string, pre
 	mux := http.NewServeMux()
 	mux.Handle("/", http.FileServer(http.Dir(root)))
 	for _, published := range publishedTags {
-		if _, ok := releaseVersion(published); ok && !slices.Contains(tags, published) {
+		if _, ok := releaseVersion(published); ok && !slices.Contains(tags, published) && published != os.Getenv("INSTALLTEST_QUALIFICATION_BASELINE") {
 			asset := "/" + published + "/SHA256SUMS"
 			mux.Handle("/"+goodOrigin+asset, http.RedirectHandler(publishedReleases+asset, http.StatusTemporaryRedirect))
 		}

@@ -100,7 +100,7 @@ web-dev: $(WEB_DEPS)
 	cd web/app && npm run dev
 
 shellcheck:
-	shellcheck deploy/install.sh deploy/release.sh dev/entrypoint.sh dev/setup-vps.sh
+	shellcheck deploy/install.sh deploy/release.sh deploy/qualification.sh dev/entrypoint.sh dev/setup-vps.sh
 
 # The installer harness: boots privileged systemd containers (needs Docker)
 # and runs deploy/install.sh in them. INSTALLTEST_DISTROS=debian-12 picks

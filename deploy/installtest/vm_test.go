@@ -32,10 +32,8 @@ import (
 // packages the image really ships and real reboots. Tests reach a VM the
 // way an operator reaches a server: over SSH, with sudo.
 //
-// Only x64 runners have KVM, so arm64 stays container-only. Without KVM (or
-// libvirt and its tools) every Boot skips, unless INSTALLTEST_VM_REQUIRED
-// is set, which CI sets so a runner without KVM fails rather than passes
-// having tested nothing.
+// Qualification runs on native amd64 and arm64 KVM. Without KVM (or libvirt
+// and its tools) every Boot skips unless INSTALLTEST_VM_REQUIRED is set.
 //
 // INSTALLTEST_VM_DIR is where cloud images and VM disks go (default: under
 // the temp dir). libvirt's QEMU must be able to reach it: CI uses a
@@ -67,13 +65,19 @@ var vmTools = []string{"virsh", "virt-install", "qemu-img", "cloud-localds"}
 // here, unavailable says why and every Boot skips.
 func newVMs() *vms {
 	v := &vms{images: map[string]*imageBuild{}}
-	if nodeArch != "amd64" {
-		v.unavailable = "the VM tier is x64 only (arm64 stays container-only)"
+	if nodeArch != "amd64" && nodeArch != "arm64" {
+		v.unavailable = "the VM tier needs native amd64 or arm64"
 		return v
 	}
 	if fi, err := os.Stat("/dev/kvm"); err != nil || fi.Mode()&os.ModeCharDevice == 0 {
 		v.unavailable = "no /dev/kvm on this machine"
 		return v
+	}
+	if kvm, err := os.OpenFile("/dev/kvm", os.O_RDWR, 0); err != nil {
+		v.unavailable = "cannot open /dev/kvm: " + err.Error()
+		return v
+	} else {
+		kvm.Close()
 	}
 	for _, tool := range vmTools {
 		if _, err := exec.LookPath(tool); err != nil {
@@ -129,6 +133,7 @@ func (v *vms) Boot(t *testing.T, d Distro, variant Variant) Node {
 	spec := vmSpec{
 		Name:      "pantalan-installtest-" + d.Name + "-" + id,
 		BaseImage: base,
+		Arch:      nodeArch,
 		MAC:       fmt.Sprintf("52:54:00:%s:%s:%s", id[0:2], id[2:4], id[4:6]),
 	}
 	spec.Dir = filepath.Join(v.dir, spec.Name)
@@ -139,7 +144,7 @@ func (v *vms) Boot(t *testing.T, d Distro, variant Variant) Node {
 	if err := os.Chmod(spec.Dir, 0o777); err != nil {
 		t.Fatal(err)
 	}
-	hostname := "node-" + strings.ReplaceAll(d.Name, ".", "")
+	hostname := "node-" + strings.ReplaceAll(d.Name, ".", "") + "-" + id
 	for name, content := range map[string]string{
 		"user-data": seedUserData(v.authorized),
 		"meta-data": seedMetaData(spec.Name, hostname),
@@ -156,7 +161,11 @@ func (v *vms) Boot(t *testing.T, d Distro, variant Variant) Node {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
 		virsh(ctx, "destroy", spec.Name)
-		virsh(ctx, "undefine", spec.Name)
+		if spec.Arch == "arm64" {
+			virsh(ctx, "undefine", spec.Name, "--nvram")
+		} else {
+			virsh(ctx, "undefine", spec.Name)
+		}
 		if err := os.RemoveAll(spec.Dir); err != nil {
 			t.Logf("remove %s: %v", spec.Dir, err)
 		}
@@ -186,6 +195,7 @@ func (v *vms) image(d Distro) (string, error) {
 	if !ok {
 		return "", fmt.Errorf("no cloud image known for %s", d.Name)
 	}
+	img.URL = strings.Replace(img.URL, "-amd64.", "-"+nodeArch+".", 1)
 	v.mu.Lock()
 	b, ok := v.images[d.Name]
 	if !ok {

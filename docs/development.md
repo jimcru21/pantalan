@@ -486,14 +486,83 @@ Then push the `vX.Y.Z` tag. `.github/workflows/release.yml` refuses
 pre-release tags and a missing or mismatched policy, then starts regular
 CI and a clean asset build in parallel.
 The installer's VM tier starts as soon as the build finishes and tests the
-exact assets that will be published. Only after the build, regular CI and VM
-tier succeed does the workflow attest the binaries' provenance, create a
-draft, upload the assets and publish the Release with generated notes.
+exact assets that will be published. v1.0.0 also requires the populated
+Upgrade and recovery evidence below. Only after the applicable gates succeed
+does the workflow attest the binaries' provenance, create a draft, upload
+the assets and publish the Release with generated notes.
 To build the same assets locally, from a clean checkout of the tag:
 
 ```sh
 deploy/release.sh build v1.2.3 /tmp/pantalan-v1.2.3
 ```
+
+### Qualify the populated v1.0 Upgrade
+
+Follow the [Admin runbook](installation.md#prepare-and-validate-an-upgrade).
+Use the published, stable bootstrap Release and the **unchanged** output of
+the v1.0.0 candidate build. The release workflow takes the mandatory
+`PANTALAN_UPGRADE_BASELINE` from maintainers, downloads that stable GitHub
+Release and validates the complete asset set. It never picks the latest
+v0.x Release for you. The designated bootstrap has to ship first: its own
+publication does not depend on running the v1.0.0 qualification against it.
+
+- Run on Debian 12, Debian 13, Ubuntu 24.04 and Ubuntu 26.04, on both
+  `amd64` and `arm64`. Each row includes a real reboot verified by a new
+  kernel boot ID, a populated Upgrade, offline SSH recovery, the failure
+  matrix, a fenced clean-Node restore and the IPv6 firewall refusal. Ubuntu
+  24.04 also checks that the installer leaves conflicting Snap Docker alone.
+  The existing installer VM gate provides further SSH and packaging checks.
+  Container tests, service restarts and rebuilt fixture Releases do not
+  provide qualification evidence.
+- Hosted `ubuntu-24.04` runs the amd64 rows with KVM. For arm64, register
+  a dedicated, isolated native runner labelled `pantalan-qualification-kvm`
+  (`self-hosted`, `Linux`, `ARM64`). GitHub-hosted arm64 without KVM is not
+  equivalent. Provision QEMU aarch64, ARM UEFI/EDK2 firmware, `virsh`,
+  `virt-install`, `qemu-img`, `cloud-localds`, `jq`, usable `/dev/kvm`,
+  libvirt's active default NAT network, and a directory under
+  `/var/lib/libvirt/images` writable by the runner and reachable by
+  libvirt/QEMU. The VMs need outbound cloud-image, OS, Docker and asset
+  access. Use an ephemeral trusted release runner, not one that also runs
+  untrusted PRs. Native arm64 KVM hosts outside CI can reproduce the
+  same procedure; a manual result does not override the publication gate.
+- For a reproduction on either host, supply the already downloaded exact
+  asset directories as absolute paths, pick one distro, and run from the
+  repository root. Set `BASELINE` to the maintainer-selected tag,
+  `DISTRO` to a matrix row, and `SOURCE_ASSETS` and `CANDIDATE_ASSETS` to
+  the two directories. `INSTALLTEST_VM_DIR` must be usable by libvirt.
+
+  ```sh
+  INSTALLTEST_SUBSTRATE=vm INSTALLTEST_VM_REQUIRED=1 INSTALLTEST_DISTROS=\"$DISTRO\" \\
+    INSTALLTEST_QUALIFICATION_BASELINE=\"$BASELINE\" \\
+    INSTALLTEST_QUALIFICATION_BASELINE_DIR=\"$SOURCE_ASSETS\" \\
+    INSTALLTEST_RELEASE_TAG=v1.0.0 INSTALLTEST_RELEASE_DIR=\"$CANDIDATE_ASSETS\" \\
+    go test -tags installtest -count=1 -timeout=95m -run '^TestVMReleaseQualification$' -json ./deploy/installtest >drill.jsonl
+  sh deploy/qualification.sh record \"$BASELINE\" \"$SOURCE_ASSETS\" v1.0.0 \\
+    \"$CANDIDATE_ASSETS\" \"$DISTRO\" \"$(go env GOHOSTARCH)\" drill.jsonl \\
+    >\"$DISTRO-$(go env GOHOSTARCH).json\"
+  ```
+
+- The fault matrix uses an unavailable download endpoint, corrupt download,
+  real ENOSPC, a killed installer after atomic binary replacement but
+  before Dashboard startup, a real SQLite migration failure, and a
+  Dashboard bind failure after successful migration. The migration fault
+  VM stages pending migration 0081 after the Local recovery point is
+  captured, even if both Releases already know it. This does not claim
+  there is a new schema migration between the published pair. It also
+  checks mixed agents, missing and corrupt points, interrupted recovery,
+  delayed rollback with newer writes, and retry suspension. The
+  previously issued App Certificate fixture checks TLS continuity, not
+  public issuance or renewal.
+- Hand the same-run `qualification-<distro>-<arch>` JSON artifacts and
+  workflow URL to [#590](https://github.com/jimcru21/pantalan/issues/590).
+  They contain source/target tags, SHA-256 digests of both complete
+  asset sets, platform and scenario outcomes, not secrets. Keep raw
+  diagnostics and test credentials out of evidence. A failed, skipped,
+  absent or incompatible row blocks v1.0.0 publication. Give the
+  published baseline tag and its asset digests to
+  [#589](https://github.com/jimcru21/pantalan/issues/589) for the API
+  migration reference. The broader readiness checklist remains #590;
+  human baseline selection and sign-off remain #586.
 
 ## Try it locally
 

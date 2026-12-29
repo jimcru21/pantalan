@@ -31,6 +31,14 @@ var (
 
 func TestMain(m *testing.M) {
 	os.Exit(func() int {
+		if os.Getenv("INSTALLTEST_QUALIFICATION_BASELINE") != "" || os.Getenv("INSTALLTEST_QUALIFICATION_BASELINE_DIR") != "" {
+			if os.Getenv("INSTALLTEST_QUALIFICATION_BASELINE") == "" || os.Getenv("INSTALLTEST_QUALIFICATION_BASELINE_DIR") == "" ||
+				os.Getenv("INSTALLTEST_RELEASE_DIR") == "" || os.Getenv("INSTALLTEST_RELEASE_TAG") != "v1.0.0" ||
+				os.Getenv("INSTALLTEST_SUBSTRATE") != "vm" || os.Getenv("INSTALLTEST_VM_REQUIRED") != "1" {
+				fmt.Fprintln(os.Stderr, "installtest: qualification needs mandatory KVM, the published baseline tag and both exact asset directories")
+				return 1
+			}
+		}
 		// VM tests can upgrade from the latest published release to a fake one.
 		published, publishedKnown := os.LookupEnv("INSTALLTEST_PUBLISHED_TAGS")
 		publishedTags := strings.Fields(published)

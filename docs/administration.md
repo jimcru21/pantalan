@@ -517,6 +517,8 @@ another.
 
 ## Upgrades
 
+Before an Upgrade, follow the [preparation and validation runbook](installation.md#prepare-and-validate-an-upgrade).
+
 **Settings → Upgrades** shows the **Release** Pantalan runs. When a newer
 Release is available, **Update available** in the sidebar links to that
 panel. The API reports the running Release at `GET /api/v1/upgrade`.
