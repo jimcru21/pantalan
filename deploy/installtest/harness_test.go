@@ -21,8 +21,9 @@ var (
 	// newerTag is the release after tag (N+1), for the upgrade and
 	// downgrade paths; empty when only one release is served (see
 	// startReleaseServer).
-	newerTag    string
-	captureTags []string // extra local-only fixture Releases for retention
+	newerTag     string
+	bootstrapTag string
+	captureTags  []string // extra local-only fixture Releases for retention
 	// previousTag is the newest published Release accepted by the exact
 	// candidate, or the declared published predecessor of a fixture.
 	previousTag, noPreviousReason string
@@ -104,6 +105,7 @@ func TestMain(m *testing.M) {
 		}
 		defer release.Close()
 		tag = tags[0]
+		bootstrapTag = fixtureBootstrap(tag)
 		if len(tags) == 4 {
 			captureTags = tags
 		}
@@ -117,6 +119,7 @@ func TestMain(m *testing.M) {
 				fmt.Fprintln(os.Stderr, "installtest: the exact candidate has no valid upgrade-path")
 				return 1
 			}
+			bootstrapTag = fields[1]
 			var publishedSources []string
 			for _, from := range fields[2:] {
 				if slices.Contains(publishedTags, from) {

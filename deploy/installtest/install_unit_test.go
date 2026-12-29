@@ -323,6 +323,41 @@ main
 	}
 }
 
+func TestInstallerRechecksReceiptAfterDownloadBeforeLocalRecoveryCapture(t *testing.T) {
+	r := runSourced(t, map[string]string{
+		"/usr/local/bin/pantalan": `#!/bin/sh
+case "$*" in
+version) echo v0.9.4;;
+'installation-backup require-receipt')
+	if [ -e "$0.revoked" ]; then
+		echo "The verifier was revoked." >&2
+		exit 1
+	fi;;
+*) exit 99;;
+esac
+`,
+	}, `
+DEFAULT_VERSION=v1.0.0
+RELEASE_POLICY='v1.0.0 v0.9.4 v0.9.4'
+require_root() { :; }
+lock_installer() { :; }
+refuse_ordinary_restore() { :; }
+mktemp() { mkdir "$HOST_ROOT/work"; echo "$HOST_ROOT/work"; }
+preflight() { echo "read-only preflight completed"; }
+download_release() { touch "$HOST_ROOT$BIN.revoked"; echo "target binary verified"; }
+download_railpack() { echo "passed the verified download boundary"; }
+collect_inputs() { echo "passed the verified download boundary"; }
+capture_recovery_point() { echo "passed the verified download boundary"; }
+restore_clean_work() { echo "passed the verified download boundary"; }
+start_log() { echo "passed the verified download boundary"; exit 0; }
+main
+`)
+	assertDecision(t, r, 43, "read-only preflight completed", "target binary verified", "The verifier was revoked", "Nothing was changed")
+	if strings.Contains(r.Output(), "passed the verified download boundary") || strings.Contains(r.Output(), "failed during") {
+		t.Fatalf("the installer did not defer before capture and mutation:\n%s", r.Output())
+	}
+}
+
 func TestInstallerDoesNotRepairWhenAnUpgradeRequestOutlivesItsSource(t *testing.T) {
 	r := runSourced(t, map[string]string{
 		"/usr/local/bin/pantalan": "#!/bin/sh\necho v1.3.0\n",

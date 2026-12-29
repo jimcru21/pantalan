@@ -539,10 +539,8 @@ type sshRequests struct {
 func sshChangeAPI(t *testing.T, dashboard Node, fingerprint, password, id string) sshRequests {
 	t.Helper()
 	addr := net.JoinHostPort(dashboard.Addr(), "8443")
-	return sshRequests{
-		t, pinned(fingerprint), signIn(t, addr, fingerprint, "alice", password),
-		"https://" + addr, "/api/v1/nodes/" + id + "/ssh",
-	}
+	return sshRequests{t, pinned(fingerprint), signIn(t, addr, fingerprint, "alice", password),
+		"https://" + addr, "/api/v1/nodes/" + id + "/ssh"}
 }
 
 func (a sshRequests) call(method, suffix, body string) (int, []byte, error) {

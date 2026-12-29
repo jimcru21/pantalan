@@ -87,7 +87,11 @@ func prepareVerifiedUpgrade(t *testing.T, n Node) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	kit := sh(t, n, "pantalan installation-backup-keys set-recipient "+shellQuote(key.Recipient().String()))
+	var current domain.InstallationBackupKeys
+	if err := json.Unmarshal([]byte(sh(t, n, "pantalan installation-backup-keys status")), &current); err != nil {
+		t.Fatal(err)
+	}
+	kit := sh(t, n, "pantalan installation-backup-keys set-recipient"+quoteAll([]string{key.Recipient().String(), current.Revision}))
 	copy := sh(t, n, `set -e
 		path=/var/lib/pantalan/upgrade-verification.backup
 		trap 'rm -f "$path"' EXIT
