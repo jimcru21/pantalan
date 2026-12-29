@@ -180,12 +180,16 @@ prompt appears only when there's no Admin.
 The installer compares the release it installs (the latest, or
 `--version vX.Y.Z`) with what `pantalan version` says is installed:
 
-- **Newer:** the binary is replaced atomically and the service restarted.
+- **Newer, supported starting Release:** the binary is replaced atomically
+  and the service restarted.
   The Admin, sessions, apps and the certificate carry over. If the new
   release changes the database schema, the service snapshots the database
   to `/var/lib/pantalan/pantalan.db.bak-<schema version>` before migrating
   it (the two most recent snapshots are kept). The summary opens with
   `Upgraded vA → vB` and has no Admin or password lines.
+- **Newer, unsupported starting Release:** refused before changing the
+  installation. Follow the starting Releases and any intermediate steps
+  in the target Release's notes rather than jumping to the newest tag.
 - **The same:** a repair. Anything missing is put back, and the service is
   restarted.
 - **Older:** refused, before anything changes. See
@@ -198,13 +202,16 @@ The unit file is rewritten on every run; your own changes in
 
 The Admin can Upgrade Pantalan from the Dashboard's Settings, on the
 Upgrades panel (see [administration](administration.md#upgrades)).
-Automation can do it over the API, with the Admin Token: `POST /api/v1/upgrade/check` finds the newest Release,
-then `POST /api/v1/upgrade` Upgrades to it. `GET /api/v1/upgrade` says
+Automation can do it over the API, with the Admin Token:
+`POST /api/v1/upgrade/check` finds the supported path (`upgrade_path`, in
+order; `path_error` explains when no path is supported). When `newer` is
+true, `latest` is the next supported step, and `POST /api/v1/upgrade`
+requests it. Check again after each hop. `GET /api/v1/upgrade` says
 whether an Upgrade is `running` and how the last one ended (`last_upgrade`:
 from and to which Release, ok or not, the installer step it failed at and
 the end of the installer's output). It refuses with 409 while an Upgrade
 waits or runs, for a development build, for an install without the Upgrade
-units and when there's no newer Release.
+units and when there's no supported next Release.
 `PUT /api/v1/upgrade/automatic` turns automatic Upgrades on or off.
 
 An Upgrade restarts Pantalan, which would cut short a build, a Backup or

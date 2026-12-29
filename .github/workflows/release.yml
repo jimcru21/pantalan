@@ -1,8 +1,8 @@
 name: release
 
 # Pushing a vX.Y.Z tag publishes the release the installer downloads:
-# pantalan_<tag>_linux_amd64, pantalan_<tag>_linux_arm64, install.sh with
-# the tag baked in, and SHA256SUMS over all three. Any other v* tag fails
+# both binaries, upgrade-path, install.sh with the tag and policy baked in,
+# and SHA256SUMS over all four. Any other v* tag fails
 # the run before anything is built.
 
 on:
@@ -30,6 +30,26 @@ jobs:
         env:
           TAG: ${{ github.ref_name }}
         run: sh deploy/release.sh check-tag "$TAG"
+
+      - name: Require an explicit supported Upgrade policy
+        env:
+          TAG: ${{ github.ref_name }}
+          BASELINE: ${{ vars.PANTALAN_UPGRADE_BASELINE }}
+        run: sh deploy/release.sh check-policy "$TAG" "$BASELINE"
+
+      - name: Require the bootstrap Release before v1.0.0
+        if: github.ref_name == 'v1.0.0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BASELINE: ${{ vars.PANTALAN_UPGRADE_BASELINE }}
+        run: |
+          bootstrap=$(gh release view "$BASELINE" --json isDraft,isPrerelease,assets \
+            --jq '(.isDraft or .isPrerelease | not) and any(.assets[]; .name == "upgrade-path")')
+          if [ "$bootstrap" != true ]; then
+            echo "::error::$BASELINE must be a published stable bootstrap Release with an upgrade-path asset"
+            exit 1
+          fi
 
   # The same gate a PR passes: make check, ShellCheck, the cross-build and
   # the installer matrix.
@@ -115,14 +135,14 @@ jobs:
       - name: Check the assets
         working-directory: release
         run: |
-          want="SHA256SUMS install.sh pantalan_${TAG}_linux_amd64 pantalan_${TAG}_linux_arm64"
+          want="SHA256SUMS install.sh pantalan_${TAG}_linux_amd64 pantalan_${TAG}_linux_arm64 upgrade-path"
           got=$(find . -mindepth 1 -printf '%P\n' | LC_ALL=C sort | paste -sd ' ')
           if [ "$got" != "$want" ]; then
             echo "::error::assets are '$got', want '$want'"
             exit 1
           fi
-          if grep -q '@VERSION@' install.sh; then
-            echo "::error::install.sh still holds the @VERSION@ placeholder"
+          if grep -Eq '@VERSION@|@UPGRADE_PATH@' install.sh; then
+            echo "::error::install.sh still holds an asset preparation placeholder"
             exit 1
           fi
           sha256sum -c --strict SHA256SUMS

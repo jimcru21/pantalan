@@ -75,6 +75,48 @@ func TestCheckNowFindsANewerRelease(t *testing.T) {
 	}
 }
 
+func TestDiscoveryAndAutomaticUpgradeFollowTheSupportedPath(t *testing.T) {
+	s := newSeam(t, withVersion("v0.9.4"))
+	s.github.publish("v1.1.0", "v1.0.0")
+	s.github.publish("v1.0.0", "v0.9.4")
+	s.setAutomaticUpgrades(true, withToken(adminToken))
+
+	got := s.do(http.MethodPost, "/api/v1/upgrade/check", "", withToken(adminToken))
+	if got.status != http.StatusOK || !strings.Contains(got.body, `"upgrade_path":["v1.0.0","v1.1.0"]`) {
+		t.Fatalf("check = %d %s, want the two-step path", got.status, got.body)
+	}
+	if st := decode[upgradeState](t, got); !st.Newer || st.Latest != "v1.0.0" {
+		t.Errorf("check = %+v, want the next hop v1.0.0", st)
+	}
+
+	tick(s.releaseTicks)
+	if req := s.requestedUpgrade(); req != "v1.0.0" {
+		t.Errorf("automatic Upgrade asked for %q, want v1.0.0", req)
+	}
+}
+
+func TestDiscoveryExplainsWhenNoNewerReleaseIsReachable(t *testing.T) {
+	s := newSeam(t, withVersion("v0.8.0"))
+	s.github.publish("v1.1.0", "v1.0.0")
+	s.github.publish("v1.0.0", "v0.9.4")
+	s.setAutomaticUpgrades(true, withToken(adminToken))
+
+	got := s.do(http.MethodPost, "/api/v1/upgrade/check", "", withToken(adminToken))
+	if st := decode[upgradeState](t, got); got.status != http.StatusOK || st.Newer ||
+		!strings.Contains(got.body, `"path_error":"No supported Upgrade path`) {
+		t.Errorf("check = %d %s, want an explanation and no Upgrade offer", got.status, got.body)
+	}
+	if got := s.do(http.MethodPost, "/api/v1/upgrade", "", withToken(adminToken)); got.status != http.StatusConflict ||
+		!strings.Contains(got.body, "No supported Upgrade path") {
+		t.Errorf("request = %d %s, want a refusal explaining the path", got.status, got.body)
+	}
+
+	tick(s.releaseTicks)
+	if req := s.requestedUpgrade(); req != "" {
+		t.Errorf("automatic Upgrade asked for %q, want no request", req)
+	}
+}
+
 func TestCheckNowFindsTheRunningReleaseUpToDate(t *testing.T) {
 	s := newSeam(t)
 	s.github.publish("v1.2.0")

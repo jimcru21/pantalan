@@ -35,8 +35,7 @@ const failed = () =>
   anUpgrade({
     running: "v1.2.0",
     checked_at: twoHoursAgo(),
-    check_error:
-      "github: GET /repos/jimcru21/pantalan/releases/latest: 403 API rate limit exceeded",
+    check_error: "github: GET /repos/jimcru21/pantalan/releases: 403 API rate limit exceeded",
   });
 
 describe("the sidebar update notice", () => {
@@ -73,14 +72,29 @@ describe("the sidebar update notice", () => {
 });
 
 describe("the Upgrades panel", () => {
-  it("shows the newest Release, when Pantalan last checked and Check now", async () => {
-    renderApp("/settings", { api: upgradeApi(newer()) });
+  it("offers the next supported Release and shows the remaining hops", async () => {
+    renderApp("/settings", {
+      api: upgradeApi({ ...newer(), upgrade_path: ["v1.3.0", "v1.4.0", "v1.5.0"] }),
+    });
 
     const panel = await screen.findByRole("region", { name: "Upgrades" });
-    expect(await within(panel).findByText(/available/)).toBeInTheDocument();
-    expect(panel).toHaveTextContent("Newestv1.3.0 available");
+    expect(await within(panel).findByRole("button", { name: "Upgrade to v1.3.0" })).toBeEnabled();
+    expect(panel).toHaveTextContent("Next Upgradev1.3.0 available");
+    expect(panel).toHaveTextContent("Thenv1.4.0, v1.5.0");
     expect(panel).toHaveTextContent("Last checked2h ago");
     expect(within(panel).getByRole("button", { name: "Check now" })).toBeEnabled();
+  });
+
+  it("explains an unreachable Release without offering an Upgrade", async () => {
+    const path_error = "No supported Upgrade path from v1.2.0 to a newer Release.";
+    renderApp("/settings", {
+      api: upgradeApi(anUpgrade({ latest: "v1.4.0", checked_at: twoHoursAgo(), path_error })),
+    });
+
+    const panel = await screen.findByRole("region", { name: "Upgrades" });
+    expect(await within(panel).findByText(path_error)).toBeVisible();
+    expect(within(panel).queryByRole("button", { name: /Upgrade to/ })).toBeNull();
+    expect(within(panel).queryByText(/up to date/i)).toBeNull();
   });
 
   it("says the running Release is up to date", async () => {
@@ -89,8 +103,7 @@ describe("the Upgrades panel", () => {
     });
 
     const panel = await screen.findByRole("region", { name: "Upgrades" });
-    expect(await within(panel).findByText(/up to date/)).toBeInTheDocument();
-    expect(panel).toHaveTextContent("Newestv1.2.0, up to date");
+    expect(await within(panel).findByText("Up to date")).toBeInTheDocument();
   });
 
   it("says Pantalan hasn't checked yet", async () => {
@@ -109,7 +122,7 @@ describe("the Upgrades panel", () => {
     ).toBeInTheDocument();
     expect(
       within(panel).getByText(
-        "github: GET /repos/jimcru21/pantalan/releases/latest: 403 API rate limit exceeded",
+        "github: GET /repos/jimcru21/pantalan/releases: 403 API rate limit exceeded",
       ),
     ).toBeInTheDocument();
     expect(panel).toHaveTextContent("Last checked2h ago");
@@ -129,7 +142,7 @@ describe("the Upgrades panel", () => {
     expect(await within(panel).findByRole("status")).toHaveTextContent(
       "Checked just now: v1.3.0 is available.",
     );
-    expect(panel).toHaveTextContent("Newestv1.3.0 available");
+    expect(panel).toHaveTextContent("Next Upgradev1.3.0 available");
     expect(await screen.findByRole("link", { name: "Update available" })).toBeInTheDocument();
   });
 
@@ -241,8 +254,10 @@ describe("Upgrading from the Upgrades panel", () => {
     });
 
     const panel = await screen.findByRole("region", { name: "Upgrades" });
-    expect(await within(panel).findByText(/sudo sh install.sh/)).toBeInTheDocument();
-    expect(panel).toHaveTextContent("Newestv1.3.0 available");
+    expect(await within(panel).findByText(/sudo sh install.sh/)).toHaveTextContent(
+      "/releases/download/v1.3.0/install.sh",
+    );
+    expect(panel).toHaveTextContent("Next Upgradev1.3.0 available");
     expect(within(panel).getByRole("button", { name: "Check now" })).toBeEnabled();
     expect(within(panel).queryByRole("button", { name: /Upgrade/ })).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Update available" })).toBeInTheDocument();

@@ -19,13 +19,6 @@ import { explainReleaseCheckError } from "@/lib/explain";
 import { Reading, SettingsSection } from "@/settings/SettingsSection";
 
 const releases = "https://github.com/jimcru21/pantalan/releases";
-// The one manual run of the installer that sets up the root runner's units.
-const installCommand = `curl -fL --max-time 120 -o install.sh ${releases}/latest/download/install.sh && sudo sh install.sh`;
-
-/**
- * The running Release, the newest one and when Pantalan last checked, the
- * last Upgrade, and Upgrade to the newest Release.
- */
 export function UpgradesPanel() {
   const query = useUpgrade();
   const upgrade = query.data;
@@ -33,11 +26,15 @@ export function UpgradesPanel() {
   const last = upgrade?.last_upgrade;
   const canCheck = upgrade?.cant_upgrade_reason !== CantUpgradeDevel;
   const canUpgrade = upgrade?.can_upgrade && upgrade.newer && upgrade.state === UpgradeIdle;
+  const installCommand =
+    upgrade?.newer &&
+    `curl -fL --max-time 120 -o install.sh ${releases}/download/${upgrade.latest}/install.sh && sudo sh install.sh`;
+  const later = upgrade?.upgrade_path?.slice(1) ?? [];
   return (
     <SettingsSection
       id="upgrades"
       title="Upgrades"
-      description={<p>The Release this Node runs, and the newest one published on GitHub.</p>}
+      description={<p>The Release this Node runs and its supported Upgrade path.</p>}
       learn={{ href: docs.upgrades, label: "How Upgrades work" }}
       api="/api/v1/upgrade"
     >
@@ -49,16 +46,31 @@ export function UpgradesPanel() {
             facts={[
               ["Running", <Release name={upgrade.running} />],
               [
-                "Newest",
-                upgrade.latest ? (
-                  <>
-                    <Release name={upgrade.latest} />
-                    {upgrade.newer ? " available" : ", up to date"}
-                  </>
-                ) : (
-                  "Not checked yet"
-                ),
+                "Next Upgrade",
+                upgrade.path_error ??
+                  (upgrade.newer ? (
+                    <>
+                      <Release name={upgrade.latest} /> available
+                    </>
+                  ) : upgrade.checked_at && !upgrade.check_error ? (
+                    "Up to date"
+                  ) : (
+                    "Not checked yet"
+                  )),
               ],
+              ...(later.length > 0
+                ? [
+                    [
+                      "Then",
+                      later.map((release, i) => (
+                        <span key={release}>
+                          {i > 0 && ", "}
+                          <Release name={release} />
+                        </span>
+                      )),
+                    ] as [string, ReactNode],
+                  ]
+                : []),
               ...(upgrade.checked_at
                 ? [["Last checked", <Time at={upgrade.checked_at} />] as [string, ReactNode]]
                 : []),
@@ -111,10 +123,11 @@ export function UpgradesPanel() {
               Development build: can't be Upgraded.
             </p>
           )}
-          {upgrade.cant_upgrade_reason === CantUpgradeNoUnit && (
+          {upgrade.cant_upgrade_reason === CantUpgradeNoUnit && installCommand && (
             <div className="grid gap-2 border-t px-4 py-3 text-meta">
               <p className="m-0 text-muted-foreground">
-                To Upgrade from the Dashboard, run the installer once on the Node, over SSH:
+                For this Upgrade, run the next Release's installer on the Node over SSH. It will
+                enable future Upgrades from the Dashboard.
               </p>
               <div className="flex items-start gap-2 rounded-sm border bg-background px-3 py-2">
                 <code className="min-w-0 flex-1 font-mono text-code [overflow-wrap:anywhere]">
@@ -147,7 +160,7 @@ export function UpgradesPanel() {
                   Check now
                 </button>
               )}
-              {check.isSuccess && !upgrade.check_error && (
+              {check.isSuccess && !upgrade.check_error && !upgrade.path_error && (
                 <p role="status" className="m-0 text-meta text-muted-foreground">
                   Checked just now:{" "}
                   {upgrade.newer ? (
@@ -191,7 +204,7 @@ function AutomaticUpgrades({ automatic }: { automatic: boolean }) {
         Automatic Upgrades
       </label>
       <p id="automatic-upgrades-details" className="m-0 text-muted-foreground">
-        Once a day, Upgrade to the newest Release found. An Upgrade restarts the Dashboard. If it
+        Once a day, take the next supported Upgrade step. An Upgrade restarts the Dashboard. If it
         fails, Pantalan sends a Notification but does not roll back.
       </p>
       {(save.isPending || save.isSuccess) && (

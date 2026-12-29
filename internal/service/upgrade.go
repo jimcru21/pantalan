@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -37,8 +38,11 @@ type UpgradeResult struct {
 
 // ReleaseCheck is what the last check for a newer Release found.
 type ReleaseCheck struct {
-	// Latest is the newest Release a check found; "" before one has.
+	// Latest is the next supported hop when there is a path, otherwise the
+	// newest published Release. Keep it as the offer for older API clients.
 	Latest string
+	Path   []string
+	NoPath string
 	// CheckedAt is when the last check tried, zero before any; Error why
 	// it failed, "" when it worked.
 	CheckedAt time.Time
@@ -51,7 +55,7 @@ type UpgradeStatus struct {
 	Running     string
 	CantUpgrade domain.CantUpgrade
 	Check       ReleaseCheck
-	// Newer is whether Check.Latest is newer than Running, a Release.
+	// Newer is whether there is a supported next hop.
 	Newer bool
 	State domain.UpgradeState
 	// WaitingFor is the work a waiting Upgrade waits for.
@@ -70,7 +74,7 @@ const requestPoll = 10 * time.Second
 // (install.sh): a request older than that, the root runner never ends.
 const upgradeTimeout = 30 * time.Minute
 
-// UpgradeService knows the newest Release, kept in memory, and asks the
+// UpgradeService knows the supported Upgrade path, kept in memory, and asks the
 // root runner for an Upgrade when its turn comes, which Turns knows.
 type UpgradeService struct {
 	releases      Releases
@@ -135,7 +139,7 @@ func (s *UpgradeService) Status(ctx context.Context) (UpgradeStatus, error) {
 	st.Check = s.last
 	s.mu.Unlock()
 	st.State, st.WaitingFor = s.turns.UpgradeState()
-	st.Newer = domain.NewerRelease(st.Check.Latest, s.version)
+	st.Newer = len(st.Check.Path) > 0
 	var err error
 	if st.Last, err = s.runner.Result(); err != nil {
 		return st, err
@@ -166,8 +170,10 @@ func (s *UpgradeService) running() bool {
 		s.log.Error("drop the stale Upgrade request", "err", err)
 		return true
 	}
-	r := UpgradeResult{StartedAt: since.UTC(), EndedAt: s.now().UTC(), From: s.version,
-		Error: "the root runner didn't end the Upgrade within 30 minutes: see systemctl status pantalan-upgrade.path pantalan-upgrade.service"}
+	r := UpgradeResult{
+		StartedAt: since.UTC(), EndedAt: s.now().UTC(), From: s.version,
+		Error: "the root runner didn't end the Upgrade within 30 minutes: see systemctl status pantalan-upgrade.path pantalan-upgrade.service",
+	}
 	if domain.IsRelease(to) {
 		r.To = to
 	}
@@ -177,7 +183,7 @@ func (s *UpgradeService) running() bool {
 	return false
 }
 
-// RequestUpgrade Upgrades to the newest Release found once no Deployment
+// RequestUpgrade Upgrades to the next supported Release once no Deployment
 // builds or starts and no Backup or restore runs: until then it waits,
 // and Deployments queue behind it. It returns domain.ErrConflict when it
 // can't: see upgradeTo and Turns.Upgrade.
@@ -202,25 +208,81 @@ func (s *UpgradeService) upgradeTo() (string, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !domain.NewerRelease(s.last.Latest, s.version) {
+	if s.last.NoPath != "" {
+		return "", fmt.Errorf("%w: %s", domain.ErrConflict, s.last.NoPath)
+	}
+	if len(s.last.Path) == 0 {
 		return "", fmt.Errorf("%w: no newer Release found to Upgrade to", domain.ErrConflict)
 	}
-	return s.last.Latest, nil
+	return s.last.Path[0], nil
 }
 
-// CheckReleases asks for the newest Release now. A failed check keeps the
-// Release found before and notifies no one.
+// CheckReleases finds the supported path now. A failed check keeps the
+// previous answer and notifies no one.
 func (s *UpgradeService) CheckReleases(ctx context.Context) ReleaseCheck {
-	latest, err := s.releases.LatestRelease(ctx)
+	releases, err := s.releases.PublishedReleases(ctx, s.version)
+	var check ReleaseCheck
+	if err == nil {
+		check = findUpgradePath(s.version, releases)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.last.CheckedAt, s.last.Error = s.now(), ""
 	if err != nil {
 		s.last.Error = err.Error()
 	} else {
-		s.last.Latest = latest
+		s.last = check
 	}
+	s.last.CheckedAt = s.now()
 	return s.last
+}
+
+// Use the shortest path to the highest reachable Release. Accepted edges
+// always go forward, so each source has already been considered.
+func findUpgradePath(running string, releases []Release) ReleaseCheck {
+	slices.SortFunc(releases, func(a, b Release) int {
+		switch {
+		case domain.NewerRelease(a.Tag, b.Tag):
+			return 1
+		case domain.NewerRelease(b.Tag, a.Tag):
+			return -1
+		default:
+			return 0
+		}
+	})
+	type hop struct {
+		from  string
+		steps int
+	}
+	reachable := map[string]hop{running: {}}
+	var latest, target string
+	for _, r := range releases {
+		latest = r.Tag
+		if !domain.NewerRelease(r.Tag, running) {
+			continue
+		}
+		best := hop{}
+		for _, from := range r.From {
+			prev, ok := reachable[from]
+			if ok && (best.steps == 0 || prev.steps+1 < best.steps ||
+				(prev.steps+1 == best.steps && domain.NewerRelease(from, best.from))) {
+				best = hop{from: from, steps: prev.steps + 1}
+			}
+		}
+		if best.steps > 0 {
+			reachable[r.Tag], target = best, r.Tag
+		}
+	}
+	check := ReleaseCheck{Latest: latest}
+	if target != "" {
+		check.Path = make([]string, reachable[target].steps)
+		for i := len(check.Path) - 1; i >= 0; i-- {
+			check.Path[i], target = target, reachable[target].from
+		}
+		check.Latest = check.Path[0]
+	} else if domain.NewerRelease(latest, running) {
+		check.NoPath = fmt.Sprintf("No supported Upgrade path from %s to a newer Release. Read the Release notes for %s before attempting an Upgrade.", running, latest)
+	}
+	return check
 }
 
 // RunChecks checks for a newer Release on each tick until ctx ends, and
@@ -252,7 +314,7 @@ func (s *UpgradeService) busy() bool {
 	return state != domain.UpgradeIdle
 }
 
-// upgradeAutomatically asks for an Upgrade to the newest Release found,
+// upgradeAutomatically asks for an Upgrade to the next supported Release,
 // when automatic Upgrades are on and it can.
 func (s *UpgradeService) upgradeAutomatically(ctx context.Context, check ReleaseCheck) {
 	if _, err := s.upgradeTo(); check.Error != "" || err != nil || s.busy() {

@@ -242,6 +242,72 @@ func TestRestoreInstallerRejectsOrdinaryInstallAndRemovalFlags(t *testing.T) {
 	assertDecision(t, runSourced(t, nil, "main --restore backup --recovery-kit kit --force"), 1, "unknown option --force")
 }
 
+func TestInstallerChecksTheUpgradePathBeforeChangingTheInstallation(t *testing.T) {
+	for _, c := range []struct {
+		name, from, policy string
+		code               int
+		bootstrap          bool
+		want               []string
+	}{
+		{
+			"unsupported jump", "v0.8.0", "v1.0.0 v0.9.4 v0.9.4", 1, false,
+			[]string{"v0.8.0", "v1.0.0", "v0.9.4", "Nothing was changed"},
+		},
+		{
+			"no policy", "v0.9.4", "@UPGRADE_PATH@", 1, false,
+			[]string{"no declared Upgrade policy", "Nothing was changed"},
+		},
+		{
+			"supported direct entry", "v0.9.4", "v1.0.0 v0.9.4 v0.9.4", 0, false,
+			[]string{"upgrading to v1.0.0"},
+		},
+		{
+			"supported bootstrap entry", "v0.8.0", "v0.9.4 v0.9.4 v0.8.0", 0, true,
+			[]string{"upgrading to v0.9.4"},
+		},
+		{
+			"unsupported bootstrap entry", "v0.7.0", "v0.9.4 v0.9.4 v0.8.0", 1, false,
+			[]string{"v0.8.0", "Nothing was changed"},
+		},
+		{
+			"same Release repair", "v1.0.0", "v1.0.0 v0.9.4 v0.9.4", 0, false,
+			[]string{"repairing"},
+		},
+		{
+			"downgrade", "v1.1.0", "v1.0.0 v0.9.4 v0.9.4", 1, false,
+			[]string{"v1.0.0 is older", "Nothing was changed"},
+		},
+		{"fresh install", "", "v1.0.0 v0.9.4 v0.9.4", 0, false, nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			files := map[string]string{}
+			if c.from != "" {
+				files["/usr/local/bin/pantalan"] = "#!/bin/sh\necho " + c.from + "\n"
+			}
+			target, _, _ := strings.Cut(c.policy, " ")
+			if target == "@UPGRADE_PATH@" {
+				target = "v1.0.0"
+			}
+			r := runSourced(t, files, `
+DEFAULT_VERSION=`+target+`
+RELEASE_POLICY='`+c.policy+`'
+require_root() { :; }
+lock_installer() { :; }
+refuse_ordinary_restore() { :; }
+restore_clean_work() { echo "installation preflight passed"; exit 0; }
+main
+`)
+			assertDecision(t, r, c.code, c.want...)
+			if strings.Contains(r.Output(), "installation preflight passed") != (c.code == 0) {
+				t.Error("the installer reached the mutation boundary only for an accepted request")
+			}
+			if strings.Contains(r.Output(), "supported Upgrade into the bootstrap Release") != c.bootstrap {
+				t.Errorf("bootstrap declaration = %q; want %t", r.Output(), c.bootstrap)
+			}
+		})
+	}
+}
+
 func TestExplicitReleaseUsesItsInstallerBeforeChangingTheNode(t *testing.T) {
 	source, err := os.ReadFile(installScript(t))
 	if err != nil {
@@ -279,20 +345,28 @@ printf 'Selected release installer: <%s>\n' "$@"
 		}
 	}
 	for _, c := range []struct {
-		name, builtIn, origin string
-		piped                 bool
-		want                  string
-		code                  int
+		name, builtIn, origin, installed string
+		piped                            bool
+		want                             string
+		code                             int
 	}{
 		{name: "piped newer installer", builtIn: "v1.3.0", piped: true, want: "Selected release installer: <--admin-user>\nSelected release installer: <Alice>\nSelected release installer: <--version=v1.2.0>\nSelected release installer: <--no-firewall>"},
 		{name: "downloaded newer installer", builtIn: "v1.3.0", want: "Selected release installer: <--version=v1.2.0>"},
 		{name: "downloaded older installer", builtIn: "v1.1.0", want: "Selected release installer: <--version=v1.2.0>"},
 		{name: "matching release doesn't delegate", builtIn: selected, want: "local installer reached install log", code: 97},
 		{name: "unverified installer doesn't run", builtIn: "v1.3.0", origin: "/bad", want: "checksum mismatch for install.sh", code: 1},
+		{name: "legacy installer cannot receive a newer-version request", builtIn: "v1.3.0", installed: "v1.0.0", want: "no declared Upgrade policy. Nothing was changed.", code: 1},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			dir := t.TempDir()
 			script := strings.Replace(string(source), "@VERSION@", c.builtIn, 1)
+			bin := filepath.Join(dir, "pantalan")
+			script = strings.Replace(script, "BIN=/usr/local/bin/pantalan\n", "BIN="+bin+"\n", 1)
+			if c.installed != "" {
+				if err := os.WriteFile(bin, []byte("#!/bin/sh\necho "+c.installed+"\n"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
 			script = strings.Replace(script, "INSTALLER_LOCK=/run/pantalan-installer.lock", "INSTALLER_LOCK="+filepath.Join(dir, "installer.lock"), 1)
 			script = strings.Replace(script, "LOG_FILE=/var/log/pantalan-install.log", "LOG_FILE="+filepath.Join(dir, "test.log"), 1)
 			flags := []string{"--admin-user", "Alice", "--version=" + selected, "--no-firewall"}
@@ -499,6 +573,7 @@ func TestTheInstalledVersionMakesARunAnUpgradeARepairOrARefusal(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			r := runSourced(t, c.files, `
 				VERSION=v1.2.0
+				RELEASE_POLICY='v1.2.0 v0.10.3 v1.1.9 v0.10.3'
 				compare_installed_version
 				echo "UPGRADED_FROM=$UPGRADED_FROM"`)
 			assertDecision(t, r, c.code, c.want...)

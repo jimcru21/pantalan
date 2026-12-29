@@ -200,6 +200,17 @@ func TestUpgradeFromThePreviousRelease(t *testing.T) {
 			t.Fatalf("installing the published %s exited %d", previousTag, r.Code)
 		}
 		first := parseSummary(t, r.Output())
+		if newerTag != "" {
+			r := (installer{release: newerTag}).run(t, n)
+			assertFailedNaming(t, r, "Cannot Upgrade directly", previousTag, newerTag, tag, "Nothing was changed")
+			sh(t, n, "test \"$(pantalan version)\" = "+shellQuote(previousTag))
+			assertServiceRunning(t, n)
+			sh(t, n, "test \"$(pantalan admin show)\" = alice")
+			assertAdminSignsIn(t, net.JoinHostPort(n.Addr(), "8443"), installed{
+				AdminUser: "alice", AdminPassword: first.AdminPassword,
+				Fingerprint: first.Fingerprint,
+			})
+		}
 		// Not assertBinaryVersion: a release before the Railpack pin installs no railpack.
 		if got := sh(t, n, "/usr/local/bin/pantalan version"); got != previousTag {
 			t.Errorf("pantalan version = %q, want the published %q", got, previousTag)

@@ -9,7 +9,7 @@ import (
 )
 
 // Upgrade is the body of GET /api/v1/upgrade: the Release Pantalan runs,
-// whether this install can Upgrade, and the newest Release found.
+// whether this install can Upgrade, and the supported Upgrade path.
 type Upgrade struct {
 	// Running is the running Release, v1.2.3; for a development build
 	// the binary's version, like (devel).
@@ -17,11 +17,13 @@ type Upgrade struct {
 	CanUpgrade bool   `json:"can_upgrade"`
 	// CantUpgradeReason says why it can't; "" when it can.
 	CantUpgradeReason domain.CantUpgrade `json:"cant_upgrade_reason" tstype:"domain.CantUpgrade"`
-	// Latest is the newest Release a check found, "" before one has;
-	// Newer is whether it is newer than Running, a Release; an install
-	// that can't Upgrade from the Dashboard is told too.
+	// Latest is the next supported Release when Newer is true, otherwise
+	// the newest published Release, or "" before a successful check.
 	Latest string `json:"latest"`
 	Newer  bool   `json:"newer"`
+	// UpgradePath lists the supported hops in order, not including Running.
+	UpgradePath []string `json:"upgrade_path,omitempty"`
+	PathError   string   `json:"path_error,omitempty"`
 	// CheckedAt is when Pantalan last checked for a newer Release,
 	// missing before its first check; CheckError why that check failed,
 	// "" when it worked.
@@ -33,8 +35,7 @@ type Upgrade struct {
 	WaitingFor *UpgradeWork        `json:"waiting_for,omitempty"`
 	// LastUpgrade is how the last Upgrade ended, missing before any.
 	LastUpgrade *UpgradeResult `json:"last_upgrade,omitempty"`
-	// Automatic is whether the daily check Upgrades to the newest
-	// Release; off by default.
+	// Automatic is whether the daily check takes the next supported hop.
 	Automatic bool `json:"automatic"`
 }
 
@@ -79,7 +80,7 @@ func (h *handler) checkReleases(w http.ResponseWriter, r *http.Request) {
 	h.writeUpgradeStatus(r.Context(), w, http.StatusOK)
 }
 
-// requestUpgrade asks for an Upgrade to the newest Release found.
+// requestUpgrade asks for an Upgrade to the next supported Release.
 func (h *handler) requestUpgrade(w http.ResponseWriter, r *http.Request) {
 	if err := h.deps.Upgrades.RequestUpgrade(); err != nil {
 		h.writeError(w, err)
@@ -108,7 +109,7 @@ func (h *handler) writeUpgradeStatus(ctx context.Context, w http.ResponseWriter,
 		h.writeError(w, err)
 		return
 	}
-	u := Upgrade{Running: st.Running, CanUpgrade: st.CantUpgrade == "", CantUpgradeReason: st.CantUpgrade, Latest: st.Check.Latest, Newer: st.Newer, CheckError: st.Check.Error, State: st.State, Automatic: st.Automatic}
+	u := Upgrade{Running: st.Running, CanUpgrade: st.CantUpgrade == "", CantUpgradeReason: st.CantUpgrade, Latest: st.Check.Latest, Newer: st.Newer, UpgradePath: st.Check.Path, PathError: st.Check.NoPath, CheckError: st.Check.Error, State: st.State, Automatic: st.Automatic}
 	if !st.Check.CheckedAt.IsZero() {
 		u.CheckedAt = &st.Check.CheckedAt
 	}

@@ -412,8 +412,33 @@ the evidence. A failed or skipped run is not acceptance.
 
 Move the `Unreleased` changes in `CHANGELOG.md` under the new version,
 with the date and an upgrade note for anything that breaks, and merge
-that first. Then push a `vX.Y.Z` tag. `.github/workflows/release.yml` refuses any other tag
-(no pre-releases), then starts regular CI and a clean asset build in parallel.
+that first. Before tagging, choose the exact supported starting Releases
+and name them in the Release notes, including any earlier intermediate
+steps. The maintainer selects the final stable v0.x tag containing the
+Upgrade safeguards and sets it as the repository Actions variable
+`PANTALAN_UPGRADE_BASELINE`. That tag is the bootstrap Release; publish it
+before v1.0.0. Do not select it by sorting existing tags.
+
+Generate and commit the policy in the tagged tree. Set `BASELINE` to the
+same maintainer-selected tag as the Actions variable:
+
+```sh
+policy=$(deploy/release.sh prepare-policy v1.0.0 "$BASELINE" "$BASELINE") &&
+  printf '%s\n' "$policy" > deploy/upgrade-path
+deploy/release.sh check-policy v1.0.0 "$BASELINE"
+```
+
+For the bootstrap and later Releases, pass the target tag, the same
+baseline, and the exact list of supported source tags after it. An empty
+list means fresh install and repair only. Only an Upgrade from a declared
+source into the bootstrap Release is exempt from the Verification receipt;
+the designation does not permit any otherwise unsupported jump. Release
+preparation publishes `upgrade-path` for discovery and bakes the same
+policy into that Release's installer.
+
+Then push the `vX.Y.Z` tag. `.github/workflows/release.yml` refuses
+pre-release tags and a missing or mismatched policy, then starts regular
+CI and a clean asset build in parallel.
 The installer's VM tier starts as soon as the build finishes and tests the
 exact assets that will be published. Only after the build, regular CI and VM
 tier succeed does the workflow attest the binaries' provenance, create a
