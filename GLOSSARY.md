@@ -41,6 +41,13 @@ _Avoid_: Version (alone), build, tag
 Pantalan, on the **Node** it is installed on, moving to a newer **Release**: when the **Admin** asks, or on its own once a day when the Admin has turned automatic Upgrades on. It waits for running builds, **Backups** and restores, never moves to an older Release and leaves that Node's Docker alone; added Nodes' Node agents follow on their own. Docker's daily package upgrade on an added Node is part of a **Node refresh**, not an Upgrade.
 _Avoid_: Update, self-update, auto-update
 
+**Supported Upgrade path**:
+The sequence of **Releases** an **Admin** can follow from the installed **Release** to a target **Release**, including any required intermediate steps.
+
+**Local recovery point**:
+A copy of Pantalan's **Release**, state, configuration and identity kept on its **Node** immediately before an **Upgrade**. It lets the **Admin** recover that installation without reverting **Volume** files or **Database** contents.
+_Avoid_: Installation Backup, migration snapshot, Deployment rollback
+
 **Node refresh**:
 Pantalan bringing what it runs on an added **Node** up to date: Docker's packages, and on the **Build Node** what builds with them. Once a day on its own, and on the Build Node also when the **Admin** asks. Not an **Upgrade**.
 _Avoid_: Docker upgrade, Node update
@@ -104,8 +111,12 @@ _Avoid_: Admin Token, recovery password
 The material the **Admin** keeps off the **Node** to identify, retrieve, verify and decrypt an **Installation Backup**. Its **Recovery Key** and trusted signing fingerprint also let the Admin verify and decrypt **Volume Backups** from that installation; it does not include credentials for the backup destination.
 _Avoid_: Installation Backup, Recovery Key
 
+**Verification receipt**:
+A signed statement from a verifier trusted by the **Admin** that it successfully checked a specific **Installation Backup** off the **Node** at a particular time. It does not guarantee that the copy is still available.
+_Avoid_: Upload confirmation, backup status
+
 **Recovery Mode**:
-The state of a restored Pantalan installation while the **Admin** checks its **Nodes** and workloads against the **Installation Backup**. Automatic changes remain suspended until the Admin completes recovery.
+The state of a restored Pantalan installation while the **Admin** checks its **Nodes** and workloads against the **Installation Backup** or **Local recovery point**. Automatic changes remain suspended until the Admin completes recovery.
 _Avoid_: Maintenance mode, safe mode
 
 **Backup**:
