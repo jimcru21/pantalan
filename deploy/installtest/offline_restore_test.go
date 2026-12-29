@@ -202,18 +202,19 @@ func runOfflineRecoveryDrill(t *testing.T, d Distro, variant Variant, from, to s
 	shEnv(t, n, `set -eu
 			rm /usr/local/bin/pantalan
 			# An independent SQLite user holds the existing installation-state lock.
-			# Kill recovery once systemd refuses normal startup even after a reload.
+			# Wait for recovery to stop the unit, not for a crash-loop restart delay.
 			exec 8</var/lib/pantalan
 			flock -x 8
 			printf '%s\n' "$ID" >/run/offline-confirm
 			setsid unshare -n /usr/local/sbin/pantalan-recover restore "$ID" </run/offline-confirm 8<&- >/run/offline-interrupted 2>&1 &
 			pid=$!
 			for i in $(seq 1 500); do
-				if test -f "$ROOT/restore-in-progress" && ! systemctl is-active --quiet pantalan.service; then
+				if test -f "$ROOT/restore-in-progress" &&
+				   test "$(systemctl show -p ActiveState --value pantalan.service)" = inactive; then
 					kill -KILL "-$pid"
 					wait "$pid" || :
 					systemctl daemon-reload
-					systemctl start pantalan.service || :
+					systemctl start pantalan.service
 					test "$(systemctl show -p ConditionResult --value pantalan.service)" = no
 					exit
 				fi

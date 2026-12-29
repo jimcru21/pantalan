@@ -297,9 +297,14 @@ installed_version() {
 				cat "$HOST_ROOT$RETAINED_RELEASE"
 				return 0
 			fi
-			path_present "$HOST_ROOT$ENV_FILE" || path_present "$HOST_ROOT$DATA_DIR" ||
-				path_present "$HOST_ROOT$FINISHED_FILE" || path_present "$HOST_ROOT$RETAINED_RELEASE" ||
+			if ! path_present "$HOST_ROOT$ENV_FILE" && ! path_present "$HOST_ROOT$DATA_DIR" &&
+				! path_present "$HOST_ROOT$FINISHED_FILE" && ! path_present "$HOST_ROOT$RETAINED_RELEASE"; then
+				# A preconfigured drop-in is not installation state, but it can hide relocated state.
 				path_present "$HOST_ROOT$DROPIN_DIR" || return 1
+				if (resolve_installed_layout; [ "$DATA_DIR" = "$DEFAULT_DATA_DIR" ]) 2>/dev/null; then
+					return 1
+				fi
+			fi
 			printf '%s\n' "nothing: retained installation state has no verified Release"
 			return 0
 		fi
@@ -700,6 +705,7 @@ resolve_installed_layout() {
 			[ -f "$vl_dropin" ] && [ ! -L "$vl_dropin" ] || exit 1
 			awk '
 				/^[[:space:]]*\[/ { service = $0 ~ /^[[:space:]]*\[Service\][[:space:]]*$/ }
+				service && /^[[:space:]]*(EnvironmentFile|PassEnvironment|RootDirectory|RootImage|BindPaths|BindReadOnlyPaths|TemporaryFileSystem)[[:space:]]*=/ { exit 1 }
 				service && sub(/^[[:space:]]*Environment[[:space:]]*=[[:space:]]*/, "") { print }
 			' "$vl_dropin" || exit 1
 		done) || defer_upgrade 42 "Cannot verify the persistent Pantalan drop-ins."

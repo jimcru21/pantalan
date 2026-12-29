@@ -60,16 +60,16 @@ prepare_policy() {
 	v0.*) ;;
 	*) die "the designated baseline must be a stable v0.x Release" ;;
 	esac
-	if [ "$pp_tag" = v1.0.0 ]; then
-		[ "$#" -eq 1 ] && [ "$1" = "$pp_baseline" ] ||
-			die "v1.0.0 must accept only the designated baseline $pp_baseline"
+	if [ "$pp_tag" = v1.0.0 ] && { [ "$#" -ne 1 ] || [ "$1" != "$pp_baseline" ]; }; then
+		die "v1.0.0 must accept only the designated baseline $pp_baseline"
 	fi
 	pp_sources=
 	for pp_from in "$@"; do
 		check_tag "$pp_from"
-		[ "$pp_from" != "$pp_tag" ] &&
-			[ "$(printf '%s\n%s\n' "$pp_from" "$pp_tag" | LC_ALL=C sort -V | tail -n 1)" = "$pp_tag" ] ||
+		if [ "$pp_from" = "$pp_tag" ] ||
+			[ "$(printf '%s\n%s\n' "$pp_from" "$pp_tag" | LC_ALL=C sort -V | tail -n 1)" != "$pp_tag" ]; then
 			die "$pp_from must be older than $pp_tag"
+		fi
 		case " $pp_sources " in
 		*" $pp_from "*) die "duplicate starting Release $pp_from" ;;
 		esac
@@ -85,7 +85,9 @@ read_policy() (
 	# Split the stored words as data; compare to the canonical output below.
 	# shellcheck disable=SC2046
 	set -- $(cat "$POLICY")
-	[ "${1:-}" = "$rp_tag" ] && [ "$#" -ge 2 ] || die "$POLICY must declare $rp_tag and its designated baseline"
+	if [ "${1:-}" != "$rp_tag" ] || [ "$#" -lt 2 ]; then
+		die "$POLICY must declare $rp_tag and its designated baseline"
+	fi
 	[ -z "$rp_expected" ] || [ "$2" = "$rp_expected" ] ||
 		die "$POLICY must use the maintainer-selected baseline $rp_expected"
 	rp_policy=$(prepare_policy "$@")
