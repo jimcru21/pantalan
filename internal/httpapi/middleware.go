@@ -17,12 +17,12 @@ import (
 // service.AdminService provides it and keeps every rule.
 type Sessions interface {
 	AdminExists(ctx context.Context) (bool, error)
-	// SignIn returns a new session token, or why it refused one:
-	// service.ErrNoAdmin, service.ErrBadCredentials, or a
-	// *service.RetryLaterError carrying its own wait whose reason is
-	// service.ErrThrottled or service.ErrBusy. Any other error is the
-	// server's own failure.
-	SignIn(ctx context.Context, username, password string) (token string, err error)
+	SignIn(ctx context.Context, username, password string) (service.SignInChallenge, error)
+	AuthorizeSetup(ctx context.Context, challenge, method, code string) (service.AuthenticatorSetup, error)
+	VerifyAuthenticator(ctx context.Context, token, challenge, code string) (string, service.RecoveryCodeSet, error)
+	ConfirmAuthenticator(ctx context.Context, token, challenge string, saved bool) error
+	ReplaceAuthenticator(ctx context.Context, token, current, code string) (service.AuthenticatorSetup, error)
+	RegenerateRecoveryCodes(ctx context.Context, token, current, code string) (service.RecoveryCodeSet, error)
 	// Authenticate returns service.ErrNoSession unless token names a live
 	// session, and extends it.
 	Authenticate(ctx context.Context, token string) error
@@ -32,11 +32,7 @@ type Sessions interface {
 	CheckSession(ctx context.Context, token string) (username string, err error)
 	// SignOut ends the session token names, if there is one.
 	SignOut(ctx context.Context, token string) error
-	// ChangePassword is a Password change by the session token names. It
-	// fails with service.ErrNoSession, a domain.FieldError on
-	// "currentPassword" or "newPassword", or a *service.RetryLaterError
-	// as SignIn does.
-	ChangePassword(ctx context.Context, token, current, next string) error
+	ChangePassword(ctx context.Context, token, current, next, code string) error
 }
 
 // requireCredential lets a request through with either credential:

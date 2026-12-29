@@ -77,6 +77,7 @@ func (b *syncBuffer) String() string {
 // running is a `pantalan serve` running in a goroutine.
 type running struct {
 	env    []string // the environment serve was started with
+	now    func() time.Time
 	stdout *syncBuffer
 	stop   context.CancelFunc
 	done   chan struct{}
@@ -133,7 +134,7 @@ func startServeAt(t *testing.T, env []string, clock *fakeClock) *running {
 func startServeOn(t *testing.T, env []string, world World) *running {
 	t.Helper()
 	ctx, stop := context.WithCancel(t.Context())
-	s := &running{env: env, stdout: &syncBuffer{}, stop: stop, done: make(chan struct{})}
+	s := &running{env: env, now: world.now, stdout: &syncBuffer{}, stop: stop, done: make(chan struct{})}
 	go func() {
 		defer close(s.done)
 		s.code = run(ctx, []string{"serve"}, env, Stdio{In: strings.NewReader(""), Out: s.stdout, Err: s.stdout}, world)

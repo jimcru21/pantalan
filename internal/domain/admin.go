@@ -59,8 +59,7 @@ func isUsernameRune(r rune) bool {
 }
 
 // A password the Admin chooses is MinPasswordLen to MaxPasswordLen
-// characters, of any kind: as the only sign-in factor it must be long
-// (NIST SP 800-63B rev 4), and there are no composition rules.
+// characters, of any kind, with no composition rules.
 const (
 	MinPasswordLen = 15
 	MaxPasswordLen = 256

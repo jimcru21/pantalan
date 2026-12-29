@@ -39,20 +39,27 @@ type SignInRequest struct {
 	Password string `json:"password"`
 }
 
-// signIn starts a session and sets its cookie: 204, or why not, as
-// 401 (any wrong credential, one message), 429 (throttled), 403 (no
-// Admin) or 503 (no hash slot). 429 and 503 carry Retry-After.
+// SignInResponse is a pending challenge, not a Dashboard session.
+type SignInResponse struct {
+	Challenge string `json:"challenge"`
+	Next      string `json:"next"` // totp or enrollment
+}
+
 func (h *handler) signIn(w http.ResponseWriter, r *http.Request) {
 	var req SignInRequest
 	if err := decodeJSON(w, r, &req); err != nil {
 		h.writeError(w, err)
 		return
 	}
-	token, err := h.deps.Sessions.SignIn(r.Context(), req.Username, req.Password)
+	pending, err := h.deps.Sessions.SignIn(r.Context(), req.Username, req.Password)
 	if err != nil {
 		h.writeError(w, err)
 		return
 	}
+	h.writeJSON(w, http.StatusAccepted, SignInResponse{Challenge: pending.Challenge, Next: pending.Next})
+}
+
+func (h *handler) setNewSession(w http.ResponseWriter, r *http.Request, token string) {
 	// Signing in again ends the session the browser's cookie named, as
 	// the form login before the SPA did: the new cookie replaces it, so
 	// nothing could use it again.
@@ -91,6 +98,7 @@ func (h *handler) checkSession(w http.ResponseWriter, r *http.Request) {
 type PasswordChangeRequest struct {
 	CurrentPassword string `json:"currentPassword"`
 	NewPassword     string `json:"newPassword"`
+	CurrentCode     string `json:"currentCode"`
 }
 
 // changePassword is a Password change by the browser's session: 204, the
@@ -105,7 +113,7 @@ func (h *handler) changePassword(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, err)
 		return
 	}
-	if err := h.deps.Sessions.ChangePassword(r.Context(), sessioncookie.Token(r), req.CurrentPassword, req.NewPassword); err != nil {
+	if err := h.deps.Sessions.ChangePassword(r.Context(), sessioncookie.Token(r), req.CurrentPassword, req.NewPassword, req.CurrentCode); err != nil {
 		h.writeError(w, err)
 		return
 	}

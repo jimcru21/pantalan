@@ -1143,6 +1143,13 @@ export interface SignInRequest {
   password: string;
 }
 /**
+ * SignInResponse is a pending challenge, not a Dashboard session.
+ */
+export interface SignInResponse {
+  challenge: string;
+  next: string; // totp or enrollment
+}
+/**
  * CurrentSession is GET /api/v1/sessions/current's body: whose session
  * it is. Only a live session reads the username; the sign-in screen's
  * LoginInfo never names it.
@@ -1157,6 +1164,57 @@ export interface CurrentSession {
 export interface PasswordChangeRequest {
   currentPassword: string;
   newPassword: string;
+  currentCode: string;
+}
+
+//////////
+// source: sessions_mfa.go
+
+/**
+ * SetupAuthorizationRequest uses method "enrollment" or "recovery" and
+ * the matching CLI Enrollment code or Sign-in recovery code.
+ */
+export interface SetupAuthorizationRequest {
+  challenge: string;
+  method: string;
+  code: string;
+}
+/**
+ * AuthenticatorSetupResponse gives browser-local QR input and a manual key.
+ */
+export interface AuthenticatorSetupResponse {
+  challenge: string;
+  secret: string;
+  otpauth_uri: string;
+}
+/**
+ * AuthenticatorVerificationRequest proves a six-digit TOTP for sign-in or setup.
+ */
+export interface AuthenticatorVerificationRequest {
+  challenge: string;
+  code: string;
+}
+/**
+ * RecoveryCodesResponse is shown once. A challenge is returned for setup
+ * and must be confirmed; regeneration replaces the old codes immediately.
+ */
+export interface RecoveryCodesResponse {
+  challenge?: string;
+  codes: string[];
+}
+/**
+ * RecoveryCodesConfirmationRequest confirms safekeeping and activates setup.
+ */
+export interface RecoveryCodesConfirmationRequest {
+  challenge: string;
+  saved: boolean;
+}
+/**
+ * AuthenticatorProofRequest requires fresh proof for an Account change.
+ */
+export interface AuthenticatorProofRequest {
+  currentPassword: string;
+  currentCode: string;
 }
 
 //////////

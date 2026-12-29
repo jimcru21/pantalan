@@ -46,7 +46,7 @@ func TestInstallationBackupVerificationAPI(t *testing.T) {
 			t.Fatalf("unauthenticated %s %s: %d", req.method, req.suffix, got.status)
 		}
 	}
-	session := sessionCookie(t, s.signIn("fixture-admin", installationAdminPassword)).Value
+	session := sessionCookie(t, s.completeSignIn("fixture-admin", installationAdminPassword)).Value
 	for _, req := range []struct{ method, suffix string }{{"PUT", "/verifier"}, {"POST", ""}} {
 		if got := s.do(req.method, path+req.suffix, `{}`, withSession(session), withHeader("Sec-Fetch-Site", "cross-site")); got.status != 403 {
 			t.Fatalf("cross-site %s %s: %d", req.method, req.suffix, got.status)

@@ -9,19 +9,22 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pantalan/pantalan/internal/adminmfa"
 	"github.com/pantalan/pantalan/internal/domain"
 	"github.com/pantalan/pantalan/internal/service"
 	"github.com/pantalan/pantalan/internal/store/sqlite"
+	"github.com/pantalan/pantalan/internal/testtotp"
 )
 
-func TestTheCreatedPasswordSignsInAndItsSessionAuthenticates(t *testing.T) {
+func TestTheCreatedPasswordAndAuthenticatorOpenASession(t *testing.T) {
 	a := newAdminHarness(t)
 	pw := a.create(t, "Alice")
-
-	token, err := a.svc.SignIn(t.Context(), "ALICE", pw)
+	a.enroll(t, pw)
+	challenge, err := a.svc.SignIn(t.Context(), "ALICE", pw)
 	if err != nil {
-		t.Fatalf("sign in with the created password: %v", err)
+		t.Fatal(err)
 	}
+	token := a.verifySignIn(t, challenge)
 	if err := a.svc.Authenticate(t.Context(), token); err != nil {
 		t.Errorf("authenticate the new session: %v", err)
 	}
@@ -98,11 +101,10 @@ func TestFailuresWithUnknownUsernamesCountTowardsTheSameWait(t *testing.T) {
 func TestASuccessfulSignInClearsTheFailureCount(t *testing.T) {
 	a := newAdminHarness(t)
 	pw := a.create(t, "alice")
+	a.enroll(t, pw)
 
 	a.failSignIns(t, 4)
-	if err := a.signIn("alice", pw); err != nil {
-		t.Fatalf("sign in after 4 failures: %v", err)
-	}
+	a.signedIn(t, pw)
 
 	// Five more are free again; only the sixth attempt waits.
 	a.failSignIns(t, 5)
@@ -111,25 +113,20 @@ func TestASuccessfulSignInClearsTheFailureCount(t *testing.T) {
 
 // Hashing the new password fails only when the Node does (no memory, no
 // randomness), so it is driven here and not over HTTP.
-func TestACorrectCurrentPasswordClearsTheFailureCountEvenWhenTheChangeFails(t *testing.T) {
+func TestPasswordChangeDoesNotClearFailuresOnPasswordProofAlone(t *testing.T) {
 	a := newAdminHarness(t)
 	pw := a.create(t, "alice")
-	token, err := a.svc.SignIn(t.Context(), "alice", pw)
-	if err != nil {
-		t.Fatal(err)
-	}
+	token := a.signedIn(t, pw)
 	a.failSignIns(t, 4)
 
 	a.hasher.mu.Lock()
 	a.hasher.hashErr = errors.New("out of memory")
 	a.hasher.mu.Unlock()
-	if err := a.svc.ChangePassword(t.Context(), token, pw, "a new password of my own"); err == nil {
+	code := testtotp.Code(t, a.secret, a.clock.Now().Add(30*time.Second))
+	if err := a.svc.ChangePassword(t.Context(), token, pw, "a new password of my own", code); err == nil {
 		t.Fatal("change password with a failing hasher succeeded")
 	}
-
-	// Five more are free again; only the sixth attempt waits.
-	a.failSignIns(t, 5)
-	wantRetryLater(t, a.signIn("alice", pw), service.ErrThrottled, time.Second, "after five failures since the correct current password")
+	wantRetryLater(t, a.signIn("alice", pw), service.ErrThrottled, time.Second, "after password proof without a successful change")
 }
 
 func TestAnAttemptInsideTheWaitIsRefusedUncheckedAndUncounted(t *testing.T) {
@@ -340,28 +337,30 @@ func (a *adminHarness) storedHash(t *testing.T) string {
 func TestAHashWithOutdatedParametersIsReplacedAtSignIn(t *testing.T) {
 	a := newAdminHarness(t)
 	pw := a.create(t, "alice")
+	a.enroll(t, pw)
 	a.plantHash(t, oldParams+pw)
-
-	if err := a.signIn("alice", pw); err != nil {
-		t.Fatalf("sign in against the outdated hash: %v", err)
+	challenge, err := a.svc.SignIn(t.Context(), "alice", pw)
+	if err != nil {
+		t.Fatal(err)
 	}
+	if got := a.storedHash(t); got != oldParams+pw {
+		t.Fatal("password alone rehashed the credential")
+	}
+	a.verifySignIn(t, challenge)
 
 	if got := a.storedHash(t); got != currentParams+pw {
 		t.Errorf("stored hash after sign-in = %q, want it rehashed to %q", got, currentParams+pw)
 	}
-	if err := a.signIn("alice", pw); err != nil {
-		t.Errorf("sign in after the rehash: %v", err)
-	}
+	a.signedIn(t, pw)
 }
 
 func TestAHashWithCurrentParametersIsKeptAtSignIn(t *testing.T) {
 	a := newAdminHarness(t)
 	pw := a.create(t, "alice")
+	a.enroll(t, pw)
 	_, hashes, _ := a.hasher.counts()
 
-	if err := a.signIn("alice", pw); err != nil {
-		t.Fatalf("sign in: %v", err)
-	}
+	a.signedIn(t, pw)
 
 	if _, now, _ := a.hasher.counts(); now != hashes {
 		t.Errorf("a sign-in against a current hash hashed %d times, want 0", now-hashes)
@@ -371,24 +370,78 @@ func TestAHashWithCurrentParametersIsKeptAtSignIn(t *testing.T) {
 	}
 }
 
-func TestTwoSignInsThatBothRehashTheSamePasswordBothGetASession(t *testing.T) {
+func TestTwoSignInsCanCompleteAcrossARehashWithDistinctCodes(t *testing.T) {
 	a := newAdminHarness(t)
 	pw := a.create(t, "alice")
+	a.enroll(t, pw)
 	a.plantHash(t, oldParams+pw)
-	a.hasher.closeGate()
-
-	first, second := a.signInAsync("alice", pw), a.signInAsync("alice", pw)
-	a.hasher.waitEntered(t, 2) // both checking pw against the outdated hash
-	a.hasher.openGate()
-
-	// Whichever rehashes second finds the first's rehash, not a reset.
-	for name, c := range map[string]<-chan error{"first": first, "second": second} {
-		if err := <-c; err != nil {
-			t.Errorf("%s sign-in with the right password: %v", name, err)
+	var pending [2]service.SignInChallenge
+	for i := range pending {
+		var err error
+		pending[i], err = a.svc.SignIn(t.Context(), "alice", pw)
+		if err != nil {
+			t.Fatal(err)
 		}
 	}
-	if got := a.storedHash(t); got != currentParams+pw {
-		t.Errorf("stored hash = %q, want it rehashed to %q", got, currentParams+pw)
+	for _, attempt := range pending {
+		if !a.live(t, a.verifySignIn(t, attempt)) {
+			t.Fatal("a concurrent password proof could not complete after rehash")
+		}
+	}
+}
+
+func TestResetMFAWinsAgainstAnInFlightPasswordProof(t *testing.T) {
+	a := newAdminHarness(t)
+	pw := a.create(t, "alice")
+	a.enroll(t, pw)
+	a.hasher.closeGate()
+	proof := a.signInAsync("alice", pw)
+	a.hasher.waitEntered(t, 1)
+	if _, err := a.svc.ResetMFA(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	a.hasher.openGate()
+	wantBadCredentials(t, <-proof, "Authenticator reset during password verification")
+	pending, err := a.svc.SignIn(t.Context(), "alice", pw)
+	if err != nil || pending.Next != "enrollment" {
+		t.Fatal("Authenticator reset did not preserve the password and require fresh enrollment")
+	}
+}
+
+func TestDiscardingRestoredMFADoesNotRevivePendingSetupOrCodes(t *testing.T) {
+	a := newAdminHarness(t)
+	pw := a.create(t, "alice")
+	codes := a.enroll(t, pw)
+	sess := a.signedIn(t, pw)
+	ctx := t.Context()
+	pending, err := a.svc.SignIn(ctx, "alice", pw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	setup, err := a.svc.AuthorizeSetup(ctx, pending.Challenge, "recovery", codes[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, issued, err := a.svc.VerifyAuthenticator(ctx, "", setup.Challenge, testtotp.Code(t, setup.Secret, a.clock.Now()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.svc.DiscardMFA(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if a.live(t, sess) {
+		t.Fatal("restored session survived MFA discard")
+	}
+	if err := a.svc.ConfirmAuthenticator(ctx, "", issued.Challenge, true); !errors.Is(err, service.ErrStaleChallenge) {
+		t.Fatalf("restored recovery confirmation = %v, want stale", err)
+	}
+	a.enroll(t, pw)
+	pending, err = a.svc.SignIn(ctx, "alice", pw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.svc.AuthorizeSetup(ctx, pending.Challenge, "recovery", codes[1]); !errors.Is(err, domain.ErrInvalid) {
+		t.Fatalf("a restored unused recovery code granted access: %v", err)
 	}
 }
 
@@ -415,11 +468,50 @@ func TestARehashDoesNotUndoAResetThatLandsMeanwhile(t *testing.T) {
 // signedIn signs in as alice with pw and returns the session token.
 func (a *adminHarness) signedIn(t *testing.T, pw string) string {
 	t.Helper()
-	token, err := a.svc.SignIn(t.Context(), "alice", pw)
+	if a.secret == "" {
+		a.enroll(t, pw)
+	}
+	challenge, err := a.svc.SignIn(t.Context(), "alice", pw)
 	if err != nil {
-		t.Fatalf("sign in: %v", err)
+		t.Fatalf("start sign-in: %v", err)
+	}
+	return a.verifySignIn(t, challenge)
+}
+
+func (a *adminHarness) verifySignIn(t *testing.T, challenge service.SignInChallenge) string {
+	t.Helper()
+	a.clock.advance(time.Minute)
+	token, _, err := a.svc.VerifyAuthenticator(t.Context(), "", challenge.Challenge, testtotp.Code(t, a.secret, a.clock.Now()))
+	if err != nil || token == "" {
+		t.Fatalf("complete sign-in: %v", err)
 	}
 	return token
+}
+
+func (a *adminHarness) enroll(t *testing.T, pw string) []string {
+	t.Helper()
+	ctx := t.Context()
+	code, err := a.svc.IssueEnrollmentCode(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pending, err := a.svc.SignIn(ctx, "alice", pw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	setup, err := a.svc.AuthorizeSetup(ctx, pending.Challenge, "enrollment", code)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, codes, err := a.svc.VerifyAuthenticator(ctx, "", setup.Challenge, testtotp.Code(t, setup.Secret, a.clock.Now()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.svc.ConfirmAuthenticator(ctx, "", codes.Challenge, true); err != nil {
+		t.Fatal(err)
+	}
+	a.secret = setup.Secret
+	return codes.Codes
 }
 
 // live reports whether token still names a live session.
@@ -609,6 +701,8 @@ func TestAnUnknownUsernameIsCheckedLikeAWrongPassword(t *testing.T) {
 // clock, a hasher and a hash-slot timer the test controls.
 type adminHarness struct {
 	store  *sqlite.Store
+	seeds  adminmfa.Key
+	secret string
 	clock  *fakeClock
 	hasher *fakeHasher
 	timer  *fakeTimer
@@ -617,7 +711,7 @@ type adminHarness struct {
 
 func newAdminHarness(t *testing.T) *adminHarness {
 	t.Helper()
-	a := &adminHarness{store: openStore(t), clock: newFakeClock(), hasher: newFakeHasher(), timer: newFakeTimer()}
+	a := &adminHarness{store: openStore(t), seeds: adminmfa.Key{Dir: t.TempDir()}, clock: newFakeClock(), hasher: newFakeHasher(), timer: newFakeTimer()}
 	// Registered after the store's cleanup, so it runs first: a test that
 	// fails mid-way doesn't leave checks stuck at the gate.
 	t.Cleanup(a.hasher.openGate)
@@ -631,6 +725,7 @@ func (a *adminHarness) restart() {
 	a.svc = service.NewAdminService(service.AdminDeps{
 		Credentials: a.store,
 		Hasher:      a.hasher,
+		Seeds:       a.seeds,
 		Now:         a.clock.Now,
 		After:       a.timer.after,
 	})

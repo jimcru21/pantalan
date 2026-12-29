@@ -25,10 +25,10 @@ func TestAPasswordResetDuringAPasswordChangeWins(t *testing.T) {
 	}
 	release()
 
-	fieldError(t, <-changed, "currentPassword")
-	if got := s.signIn("alice", reset); got.status != http.StatusNoContent {
-		t.Errorf("sign-in with the reset's password = %d %q, want 204", got.status, got.body)
+	if got := <-changed; got.status != http.StatusUnauthorized {
+		t.Errorf("Password change after its session was revoked = %d, want 401", got.status)
 	}
+	s.signInAs(reset)
 	if got := s.signIn("alice", chosenPassword); got.status != http.StatusUnauthorized {
 		t.Errorf("sign-in with the password the change tried to set = %d, want 401", got.status)
 	}

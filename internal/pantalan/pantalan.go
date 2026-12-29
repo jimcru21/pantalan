@@ -216,6 +216,7 @@ type Edges struct {
 	// every service's but these two: SettleAfter, the Deployer's settle
 	// period, and HashAfter, the AdminService's wait for a hash slot.
 	After, SettleAfter, HashAfter func(time.Duration) <-chan time.Time
+	AdminSeeds                    service.AdminSeedCipher
 	// BuildLimit is how long a Deployment may build; 0 is an hour.
 	BuildLimit time.Duration
 }
@@ -463,7 +464,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		After:                   e.SettleAfter,
 		BuildLimit:              e.BuildLimit,
 	})
-	admins := service.NewAdminService(service.AdminDeps{Credentials: store, Hasher: e.Hasher, Now: e.Now, After: e.HashAfter})
+	admins := service.NewAdminService(service.AdminDeps{Credentials: store, Hasher: e.Hasher, Seeds: e.AdminSeeds, Now: e.Now, After: e.HashAfter})
 	// Each time an added App Node's Node agent connects: it keeps its
 	// Domains in memory only, so it is sent them, and its Certificates and
 	// DNS records are taken up; and while it is connected, its Docker's events are heard

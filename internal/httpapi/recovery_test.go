@@ -82,7 +82,7 @@ func TestRecoveryModeProtectsSurvivorsAndReleasesOnlyResolvedApps(t *testing.T) 
 	defer revision.Close()
 	s.runtime.listenAt(strings.TrimPrefix(revision.URL, "http://"))
 	password := s.adminPassword()
-	oldSession := sessionCookie(t, s.signIn("alice", password)).Value
+	oldSession := s.signInAs(password)
 	exact := s.createPrivateApp("exact")
 	s.mustAddDomain(exact, "exact.example.test")
 	exactDep := s.deployNow(exact, "v1")
@@ -131,7 +131,7 @@ func TestRecoveryModeProtectsSurvivorsAndReleasesOnlyResolvedApps(t *testing.T) 
 	if got := s.get("/api/v1/recovery", withSession(oldSession)); got.status != http.StatusUnauthorized {
 		t.Fatalf("copied session: %d %s", got.status, got.body)
 	}
-	newSession := sessionCookie(t, s.signIn("alice", password)).Value
+	newSession := s.signInAs(password)
 	if got := s.get("/api/v1/recovery", withSession(newSession)); got.status != http.StatusOK {
 		t.Fatalf("restored Admin: %d %s", got.status, got.body)
 	}

@@ -67,6 +67,7 @@ packages:
       - recovery.go
       - respond.go
       - sessions.go
+      - sessions_mfa.go
       - stream_events.go
       - template_review.go
       - template_setup.go

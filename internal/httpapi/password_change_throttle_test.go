@@ -52,7 +52,7 @@ func TestWrongCurrentPasswordsAndFailedSignInsShareOneBackOff(t *testing.T) {
 	}
 }
 
-func TestACorrectCurrentPasswordClearsTheFailureCount(t *testing.T) {
+func TestASuccessfulPasswordChangeClearsTheFailureCount(t *testing.T) {
 	s := newSeam(t)
 	old := s.adminPassword()
 	session := s.signInAs(old)
@@ -73,7 +73,7 @@ func TestACorrectCurrentPasswordClearsTheFailureCount(t *testing.T) {
 	for range 4 {
 		fail()
 	}
-	if got := s.signIn("alice", chosenPassword); got.status != http.StatusNoContent {
+	if got := s.completeSignIn("alice", chosenPassword); got.status != http.StatusNoContent {
 		t.Errorf("sign-in after 4 failures since the Password change = %d Retry-After %q %q, want 204", got.status, got.header.Get("Retry-After"), got.body)
 	}
 }
@@ -101,7 +101,5 @@ func TestAPasswordChangeThatGetsNoHashSlotIsA503WithRetryAfter5(t *testing.T) {
 	}
 	release()
 	wg.Wait()
-	if got := s.signIn("alice", old); got.status != http.StatusNoContent {
-		t.Errorf("sign-in with the unchanged password = %d %q, want 204", got.status, got.body)
-	}
+	s.signInAs(old)
 }

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/pantalan/pantalan/deploy"
+	"github.com/pantalan/pantalan/internal/adminmfa"
 	"github.com/pantalan/pantalan/internal/backupstorage"
 	"github.com/pantalan/pantalan/internal/build"
 	"github.com/pantalan/pantalan/internal/cloudflare"
@@ -207,6 +208,7 @@ func serve(ctx context.Context, log *slog.Logger, cfg config.Config, store *sqli
 	running, err := pantalan.Start(ctx, pantalan.Edges{
 		Store: store, RecoveryMode: recovering, RecoveryInventory: runtime.RecoveryInventory,
 		VolumeCapture: docker.LocalVolumeCapturer(runtime, cfg.DataDir),
+		AdminSeeds:    adminmfa.Key{Dir: cfg.DataDir},
 		VolumeSets:    volumeSets,
 		Source:        source.Git{},
 		Builders: map[domain.BuildType]service.Builder{

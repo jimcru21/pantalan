@@ -47,9 +47,9 @@ func TestSigningInSetsTheSessionCookie(t *testing.T) {
 	s := newSeam(t)
 	password := s.adminPassword()
 
-	got := s.signIn("alice", password)
+	got := s.completeSignIn("alice", password)
 	if got.status != http.StatusNoContent {
-		t.Fatalf("POST /api/v1/sessions with the right password = %d %q, want 204", got.status, got.body)
+		t.Fatalf("verifying the authenticator = %d, want 204", got.status)
 	}
 	c := sessionCookie(t, got)
 	if c.Name != "__Host-pantalan_session" || !c.Secure || !c.HttpOnly || c.SameSite != http.SameSiteLaxMode || c.Path != "/" || c.Domain != "" {
@@ -66,9 +66,9 @@ func TestSigningInSetsTheSessionCookie(t *testing.T) {
 func TestSigningInAgainEndsTheSessionTheBrowserHad(t *testing.T) {
 	s := newSeam(t)
 	password := s.adminPassword()
-	old := sessionCookie(t, s.signIn("alice", password)).Value
+	old := s.signInAs(password)
 
-	got := s.signIn("alice", password, withSession(old))
+	got := s.completeSignIn("alice", password, withSession(old))
 	if got.status != http.StatusNoContent {
 		t.Fatalf("signing in again = %d %q, want 204", got.status, got.body)
 	}
@@ -151,8 +151,8 @@ func TestAThrottledSignInIsA429WithRetryAfterBeforeThePasswordIsChecked(t *testi
 	}
 
 	s.clock.advance(1500 * time.Millisecond)
-	if got := s.signIn("alice", password); got.status != http.StatusNoContent {
-		t.Errorf("the right password once the wait is over = %d %q, want 204", got.status, got.body)
+	if got := s.signIn("alice", password); got.status != http.StatusAccepted {
+		t.Errorf("the right password once the wait is over = %d, want 202", got.status)
 	}
 }
 
@@ -247,7 +247,7 @@ func TestTheSessionEndpointsRefuseCrossOriginRequests(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			s := newSeam(t)
 			password := s.adminPassword()
-			session := sessionCookie(t, s.signIn("alice", password)).Value
+			session := s.signInAs(password)
 
 			if got := s.signIn("alice", password, from); got.status != http.StatusForbidden || got.header.Get("Set-Cookie") != "" {
 				t.Errorf("cross-origin POST /api/v1/sessions = %d Set-Cookie %q, want 403 and no cookie", got.status, got.header.Get("Set-Cookie"))

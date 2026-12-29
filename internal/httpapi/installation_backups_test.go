@@ -167,10 +167,7 @@ func TestInstallationBackupLocalDownloadRetentionAndDeletion(t *testing.T) {
 			t.Fatalf("retained Backup lost its file or metadata: %+v", backup)
 		}
 	}
-	session, err := s.admins.SignIn(t.Context(), "fixture-admin", installationAdminPassword)
-	if err != nil {
-		t.Fatalf("sign in as the capture fixture Admin: %v", err)
-	}
+	session := sessionCookie(t, s.completeSignIn("fixture-admin", installationAdminPassword)).Value
 	got := s.get(path+"/download", withSession(session))
 	disposition, params, err := mime.ParseMediaType(got.header.Get("Content-Disposition"))
 	if got.status != http.StatusOK || err != nil || disposition != "attachment" || params["filename"] == "" {

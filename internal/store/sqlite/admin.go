@@ -32,92 +32,14 @@ func (s *Store) GetAdmin(ctx context.Context) (domain.Admin, error) {
 // ResetPassword runs in one transaction, so a running service sees either
 // the old password and sessions or the new password and none.
 func (s *Store) ResetPassword(ctx context.Context, hash string, at time.Time) error {
-	return s.inTx(ctx, func(tx *sql.Tx) error {
-		res, err := tx.ExecContext(ctx, `UPDATE admin SET password_hash = ?, password_changed_at = ?,
-			failed_logins = 0, last_failed_at = NULL WHERE id = 1`, hash, formatTime(at))
-		if err != nil {
-			return err
-		}
-		if err := touchedRow(res, fmt.Errorf("admin: %w", domain.ErrNotFound)); err != nil {
-			return err
-		}
-		_, err = tx.ExecContext(ctx, `DELETE FROM sessions`)
-		return err
-	})
-}
-
-// ChangePassword checks the hash, replaces it and ends the other sessions
-// under one write lock, so a password reset commits either before (and
-// the change is refused with domain.ErrConflict) or after (and wins).
-func (s *Store) ChangePassword(ctx context.Context, checked, hash string, at time.Time, keep string) error {
-	return s.inTx(ctx, func(tx *sql.Tx) error {
-		res, err := tx.ExecContext(ctx, `UPDATE admin SET password_hash = ?, password_changed_at = ?,
-			failed_logins = 0, last_failed_at = NULL WHERE id = 1 AND password_hash = ?`, hash, formatTime(at), checked)
-		if err != nil {
-			return err
-		}
-		if err := touchedRow(res, fmt.Errorf("%w: the password changed", domain.ErrConflict)); err != nil {
-			return err
-		}
-		_, err = tx.ExecContext(ctx, `DELETE FROM sessions WHERE token_hash != ?`, keep)
-		return err
-	})
-}
-
-// ClearFailures clears the failure count.
-func (s *Store) ClearFailures(ctx context.Context) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE admin SET failed_logins = 0, last_failed_at = NULL WHERE id = 1`)
-	return err
-}
-
-// ReserveAttempt reads the Admin and counts the failure under one write
-// lock, so no other attempt can be counted in between.
-func (s *Store) ReserveAttempt(ctx context.Context, at time.Time, admit func(domain.Admin) error) (domain.Admin, error) {
-	var admin domain.Admin
-	err := s.inTx(ctx, func(tx *sql.Tx) (err error) {
-		if admin, err = getAdmin(ctx, tx); err != nil {
-			return err
-		}
-		if err := admit(admin); err != nil {
-			return err
-		}
-		_, err = tx.ExecContext(ctx, `UPDATE admin SET failed_logins = failed_logins + 1, last_failed_at = ?
-			WHERE id = 1`, formatTime(at))
-		return err
-	})
-	if err != nil {
-		return domain.Admin{}, err
-	}
-	return admin, nil
-}
-
-// StartSession checks the hash and inserts the session under one write
-// lock, so a password reset commits either before (and the session is
-// refused with domain.ErrConflict) or after (and ends it). Sessions
-// created at the same time are ordered by insertion. A rehash leaves
-// password_changed_at alone: the password is the same, only its hash
-// changes.
-func (s *Store) StartSession(ctx context.Context, checked, rehashed string, sess domain.Session, keep int) error {
-	return s.inTx(ctx, func(tx *sql.Tx) error {
-		hash := checked
-		if rehashed != "" {
-			hash = rehashed
-		}
-		res, err := tx.ExecContext(ctx, `UPDATE admin SET password_hash = ?, failed_logins = 0, last_failed_at = NULL
-			WHERE id = 1 AND password_hash = ?`, hash, checked)
-		if err != nil {
-			return err
-		}
-		if err := touchedRow(res, fmt.Errorf("%w: the password changed", domain.ErrConflict)); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO sessions (token_hash, created_at, last_seen_at) VALUES (?, ?, ?)`,
-			sess.TokenHash, formatTime(sess.CreatedAt), formatTime(sess.LastSeenAt)); err != nil {
-			return err
-		}
-		_, err = tx.ExecContext(ctx, `DELETE FROM sessions WHERE rowid NOT IN
-			(SELECT rowid FROM sessions ORDER BY created_at DESC, rowid DESC LIMIT ?)`, keep)
-		return err
+	return s.UpdateAdminAuth(ctx, "", func(admin *domain.Admin, auth *domain.AdminAuth, _ domain.Session) (domain.AdminSessionChange, error) {
+		admin.PasswordHash, admin.PasswordChangedAt = hash, at
+		admin.FailedLogins, admin.LastFailedAt = 0, time.Time{}
+		auth.Epoch++
+		auth.Pending = nil
+		auth.EnrollmentHash, auth.EnrollmentExpires = "", time.Time{}
+		keep := ""
+		return domain.AdminSessionChange{Keep: &keep}, nil
 	})
 }
 

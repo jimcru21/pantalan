@@ -5,8 +5,10 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/pantalan/pantalan/internal/httpapi"
+	"github.com/pantalan/pantalan/internal/testtotp"
 )
 
 // A Password change: the Admin, signed in, chooses a new password in
@@ -15,7 +17,11 @@ import (
 // changeAdminPassword is the Password panel's PUT /api/v1/sessions/current/password.
 func (s *seam) changeAdminPassword(current, next string, opts ...option) response {
 	s.t.Helper()
-	body, err := json.Marshal(map[string]string{"currentPassword": current, "newPassword": next})
+	var code string
+	if s.mfaSecret != "" {
+		code = testtotp.Code(s.t, s.mfaSecret, s.clock.Now().Add(30*time.Second))
+	}
+	body, err := json.Marshal(httpapi.PasswordChangeRequest{CurrentPassword: current, NewPassword: next, CurrentCode: code})
 	if err != nil {
 		s.t.Fatal(err)
 	}
@@ -25,7 +31,7 @@ func (s *seam) changeAdminPassword(current, next string, opts ...option) respons
 // signInAs signs in with password and returns the session token.
 func (s *seam) signInAs(password string) string {
 	s.t.Helper()
-	got := s.signIn("alice", password)
+	got := s.completeSignIn("alice", password)
 	if got.status != http.StatusNoContent {
 		s.t.Fatalf("sign-in = %d %q, want 204", got.status, got.body)
 	}
@@ -57,7 +63,7 @@ func TestAPasswordChangeReplacesThePasswordAtSignIn(t *testing.T) {
 	if got := s.signIn("alice", old); got.status != http.StatusUnauthorized {
 		t.Errorf("sign-in with the old password = %d, want 401", got.status)
 	}
-	if got := s.signIn("alice", chosenPassword); got.status != http.StatusNoContent {
+	if got := s.completeSignIn("alice", chosenPassword); got.status != http.StatusNoContent {
 		t.Errorf("sign-in with the new password = %d %q, want 204", got.status, got.body)
 	}
 }
@@ -98,9 +104,7 @@ func TestAWrongCurrentPasswordIsAFieldErrorAndKeepsTheSession(t *testing.T) {
 	if got := s.get("/api/v1/sessions/current", withSession(session)); got.status != http.StatusOK {
 		t.Errorf("session check after a wrong current password = %d, want 200", got.status)
 	}
-	if got := s.signIn("alice", old); got.status != http.StatusNoContent {
-		t.Errorf("sign-in with the unchanged password = %d %q, want 204", got.status, got.body)
-	}
+	s.signInAs(old)
 }
 
 func TestTheNewPasswordIs15To256Characters(t *testing.T) {
@@ -127,15 +131,13 @@ func TestTheNewPasswordIs15To256Characters(t *testing.T) {
 				if got.status != http.StatusNoContent {
 					t.Fatalf("PUT /api/v1/sessions/current/password = %d %q, want 204", got.status, got.body)
 				}
-				if got := s.signIn("alice", tc.password); got.status != http.StatusNoContent {
+				if got := s.completeSignIn("alice", tc.password); got.status != http.StatusNoContent {
 					t.Errorf("sign-in with the new password = %d, want 204", got.status)
 				}
 				return
 			}
 			fieldError(t, got, "newPassword")
-			if got := s.signIn("alice", old); got.status != http.StatusNoContent {
-				t.Errorf("sign-in with the unchanged password = %d, want 204", got.status)
-			}
+			s.signInAs(old)
 		})
 	}
 }
@@ -164,9 +166,7 @@ func TestOnlyASessionCanChangeThePassword(t *testing.T) {
 			t.Errorf("%s: PUT /api/v1/sessions/current/password = %d %q, want 401", name, got.status, got.body)
 		}
 	}
-	if got := s.signIn("alice", old); got.status != http.StatusNoContent {
-		t.Errorf("sign-in with the unchanged password = %d, want 204", got.status)
-	}
+	s.signInAs(old)
 }
 
 func TestAPasswordChangeRefusesCrossOriginRequests(t *testing.T) {
@@ -179,9 +179,7 @@ func TestAPasswordChangeRefusesCrossOriginRequests(t *testing.T) {
 			if got := s.changeAdminPassword(old, chosenPassword, withSession(session), from); got.status != http.StatusForbidden {
 				t.Errorf("cross-origin PUT /api/v1/sessions/current/password = %d %q, want 403", got.status, got.body)
 			}
-			if got := s.signIn("alice", old); got.status != http.StatusNoContent {
-				t.Errorf("sign-in with the unchanged password = %d, want 204", got.status)
-			}
+			s.signInAs(old)
 		})
 	}
 }

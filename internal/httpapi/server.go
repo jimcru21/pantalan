@@ -300,11 +300,18 @@ func NewHandler(deps Deps) http.Handler {
 	// credential it carries.
 	sameOrigin := http.NewCrossOriginProtection()
 	mux.HandleFunc("GET /api/v1/login-info", h.loginInfo)
-	mux.Handle("POST /api/v1/sessions", sameOrigin.Handler(http.HandlerFunc(h.signIn)))
 	mux.Handle("DELETE /api/v1/sessions/current", sameOrigin.Handler(http.HandlerFunc(h.signOut)))
-	// Only the session cookie may change the password: the Admin Token is
-	// no credential for it.
-	mux.Handle("PUT /api/v1/sessions/current/password", sameOrigin.Handler(http.HandlerFunc(h.changePassword)))
+	for route, handle := range map[string]http.HandlerFunc{
+		"POST /api/v1/sessions":                        h.signIn,
+		"POST /api/v1/sessions/authorize":              h.authorizeSetup,
+		"POST /api/v1/sessions/verify":                 h.verifyAuthenticator,
+		"POST /api/v1/sessions/confirm":                h.confirmAuthenticator,
+		"PUT /api/v1/sessions/current/password":        h.changePassword,
+		"POST /api/v1/sessions/current/authenticator":  h.replaceAuthenticator,
+		"POST /api/v1/sessions/current/recovery-codes": h.regenerateRecoveryCodes,
+	} {
+		mux.Handle(route, sameOrigin.Handler(dashboardOnly(handle)))
+	}
 	// Checking the session must not extend it, as requireCredential's
 	// Authenticate would, so it is out here too.
 	mux.HandleFunc("GET /api/v1/sessions/current", h.checkSession)
