@@ -461,6 +461,10 @@ type NotificationRepository interface {
 	// none is set; SetNotificationWebhook saves it, "" removing it.
 	NotificationWebhook(ctx context.Context) (string, error)
 	SetNotificationWebhook(ctx context.Context, url string) error
+	LatestAdminNotification(ctx context.Context) (string, error)
+	NextAdminWebhookDelivery(ctx context.Context, now time.Time) (domain.Notification, string, error)
+	// A zero retryAt acknowledges delivery; a nonzero time defers another attempt.
+	FinishAdminWebhookDelivery(ctx context.Context, id string, retryAt time.Time) error
 }
 
 // NodeReader reads the Node for its status.

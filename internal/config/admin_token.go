@@ -10,6 +10,9 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
+
+	"github.com/pantalan/pantalan/internal/domain"
 )
 
 const adminTokenKey = "PANTALAN_ADMIN_TOKEN"
@@ -77,10 +80,9 @@ func InstalledAdminToken(ctx context.Context, path string) func() string {
 	}
 }
 
-// RotateInstalledAdminToken replaces only the Admin Token assignments in
-// the installed settings. The caller holds the installer and Firewall locks.
-// The result is not disclosed until the new configuration is durable.
-func RotateInstalledAdminToken(path string) (string, error) {
+// RotateInstalledAdminToken replaces the Admin Token and journals the rotation
+// in the installed settings. The caller holds the installer and Firewall locks.
+func RotateInstalledAdminToken(path string, at time.Time) (string, error) {
 	dir := filepath.Dir(path)
 	parent, err := os.Lstat(dir)
 	if err != nil || !parent.IsDir() || parent.Mode().Perm()&0o022 != 0 || !ownedByCaller(parent) {
@@ -104,18 +106,50 @@ func RotateInstalledAdminToken(path string) (string, error) {
 	rand.Read(secret[:])
 	token := fmt.Sprintf("%x", secret)
 	var next strings.Builder
+	var journal []string
+	var dataDir string
 	found := false
-	if err := walkEnvironmentFile(data, func(key, _, record string) {
-		if key != adminTokenKey {
+	if err := walkEnvironmentFile(data, func(key, value, record string) {
+		switch key {
+		case adminTokenKey:
+			if !found {
+				fmt.Fprintf(&next, "%s=%s\n", adminTokenKey, token)
+				found = true
+			}
+		case "PANTALAN_DATA_DIR":
+			dataDir = value
 			next.WriteString(record)
-		} else if !found {
-			fmt.Fprintf(&next, "%s=%s\n", adminTokenKey, token)
-			found = true
+		case "":
+			if id, _ := rotationEvent(record); id != "" {
+				journal = append(journal, record)
+			} else {
+				next.WriteString(record)
+			}
+		default:
+			next.WriteString(record)
 		}
 	}); err != nil {
 		return "", err
 	}
-	if !found || next.Len() > environmentFileLimit {
+	if len(journal) > 0 {
+		receipt := rotationReceipt(DataDir(func(string) string { return dataDir }))
+		for i, record := range journal {
+			if id, _ := rotationEvent(record); id == receipt {
+				journal = journal[i+1:]
+				break
+			}
+		}
+	}
+	var events strings.Builder
+	for _, record := range journal {
+		events.WriteString(record)
+		if !strings.HasSuffix(record, "\n") {
+			events.WriteByte('\n')
+		}
+	}
+	// The token and a credential-free event are published by the same rename.
+	fmt.Fprintf(&events, "%s%s %s\n", rotationEventPrefix, domain.NewID(), at.UTC().Format(time.RFC3339Nano))
+	if !found || events.Len()+next.Len() > environmentFileLimit {
 		return "", errors.New("the installed settings are missing the Admin Token assignment or would exceed the supported size")
 	}
 	directory, err := os.Open(dir)
@@ -128,7 +162,9 @@ func RotateInstalledAdminToken(path string) (string, error) {
 		return "", fmt.Errorf("create replacement settings: %w", err)
 	}
 	defer os.Remove(stage.Name())
-	_, err = stage.WriteString(next.String())
+	if _, err = stage.WriteString(events.String()); err == nil {
+		_, err = stage.WriteString(next.String())
+	}
 	owner := info.Sys().(*syscall.Stat_t)
 	if err := errors.Join(err, stage.Chown(-1, int(owner.Gid)), stage.Chmod(0o640), stage.Sync(), stage.Close()); err != nil {
 		return "", fmt.Errorf("write replacement settings: %w", err)

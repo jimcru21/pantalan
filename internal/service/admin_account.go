@@ -31,7 +31,8 @@ func (s *AdminService) ChangePassword(ctx context.Context, token, current, next,
 		admin.PasswordHash, admin.PasswordChangedAt = hash, now
 		auth.Epoch++
 		auth.Pending = nil
-		return domain.AdminSessionChange{Keep: &sess.TokenHash}, nil
+		n := domain.AdminPasswordChanged.Notification(domain.NewID(), now)
+		return domain.AdminSessionChange{Keep: &sess.TokenHash, Notification: &n}, nil
 	})
 }
 
@@ -59,11 +60,12 @@ func (s *AdminService) RegenerateRecoveryCodes(ctx context.Context, token, curre
 		return RecoveryCodeSet{}, err
 	}
 	var result RecoveryCodeSet
-	err = s.withCurrentTOTP(ctx, token, code, proof, func(_ *domain.Admin, auth *domain.AdminAuth, _ domain.Session, _ time.Time) (domain.AdminSessionChange, error) {
+	err = s.withCurrentTOTP(ctx, token, code, proof, func(_ *domain.Admin, auth *domain.AdminAuth, _ domain.Session, now time.Time) (domain.AdminSessionChange, error) {
 		result.Codes, auth.RecoveryHashes = newRecoveryCodes()
 		auth.Epoch++
 		auth.Pending = nil // a recovery authorization based on the old set must not survive
-		return domain.AdminSessionChange{}, nil
+		n := domain.AdminRecoveryCodesRenewed.Notification(domain.NewID(), now)
+		return domain.AdminSessionChange{Notification: &n}, nil
 	})
 	return result, err
 }

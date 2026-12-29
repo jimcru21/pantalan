@@ -63,6 +63,9 @@ func (s *Store) UpdateAdminAuth(ctx context.Context, sessionHash string, update 
 				return err
 			}
 		}
+		if change.Notification != nil {
+			return addAdminNotification(ctx, tx, *change.Notification)
+		}
 		return nil
 	})
 }

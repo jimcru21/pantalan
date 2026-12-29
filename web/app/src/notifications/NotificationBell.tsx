@@ -75,8 +75,7 @@ function NotificationList() {
   if (data.length === 0)
     return (
       <p className="m-0 px-4 py-6 text-center text-muted-foreground">
-        No Notifications. Pantalan tells you here when something fails while you aren&apos;t
-        watching.
+        No Notifications. Pantalan reports failures and Admin security changes here.
       </p>
     );
   return (

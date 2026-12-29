@@ -60,8 +60,10 @@ func TestRotateAdminTokenOnRunningService(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(data) != otherSettings+"PANTALAN_ADMIN_TOKEN="+token+"\n" {
-		t.Fatal("the installed configuration did not change just the Admin Token")
+	event, settings, _ := strings.Cut(string(data), "\n")
+	if !strings.HasPrefix(event, "# Pantalan Admin Token rotation: ") || strings.Contains(event, token) ||
+		settings != otherSettings+"PANTALAN_ADMIN_TOKEN="+token+"\n" {
+		t.Fatal("the installed configuration did not preserve the unrelated settings and a secret-free rotation event")
 	}
 	if info, err := os.Stat(world.installedEnv); err != nil || info.Mode().Perm() != 0o640 {
 		t.Fatal("rotation did not preserve the service-readable restricted settings mode")

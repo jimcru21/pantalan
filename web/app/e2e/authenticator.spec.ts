@@ -97,6 +97,21 @@ test("sets up two-factor sign-in under the production CSP and signs in with a fr
   await page.screenshot({ path: info.outputPath("account-phone.png"), fullPage: true });
   await page.setViewportSize({ width: 1200, height: 900 });
   await page.screenshot({ path: info.outputPath("account-desktop.png"), fullPage: true });
+  await page.getByRole("button", { name: /Notifications/ }).click();
+  const panel = page.getByRole("dialog", { name: "Notifications" });
+  const enrollmentNotice = panel
+    .getByRole("listitem")
+    .filter({ hasText: "Authenticator enrolled." });
+  await expect(enrollmentNotice).toBeVisible();
+  await expect(enrollmentNotice.getByRole("heading", { name: "Admin security" })).toBeVisible();
+  await expect(
+    enrollmentNotice.getByRole("link", { name: "Open Account settings" }),
+  ).toHaveAttribute("href", "/settings/account");
+  for (const credential of [password, secret, enrollment, ...contents.trim().split("\n")]) {
+    expect((await enrollmentNotice.textContent())?.includes(credential)).toBe(false);
+  }
+  await expect(enrollmentNotice).not.toContainText("otpauth://");
+  await page.keyboard.press("Escape");
   await page.getByLabel("Current password", { exact: true }).fill(password);
   await page.getByRole("button", { name: "Sign out" }).click();
   await expect(page).toHaveURL("/login");

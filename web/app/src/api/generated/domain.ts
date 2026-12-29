@@ -1310,7 +1310,11 @@ export interface SSHKey {
 // source: notification.go
 
 /**
- * NotificationKind is what failed, for a Notification.
+ * MaxNotifications is the number of Notifications kept in the Dashboard.
+ */
+export const MaxNotifications = 100;
+/**
+ * NotificationKind classifies a Notification.
  */
 export type NotificationKind = string;
 /**
@@ -1385,6 +1389,22 @@ export const NotificationUpgradeDeferred: NotificationKind = "upgrade_deferred";
  */
 export const NotificationImageCleanupFailed: NotificationKind = "image_cleanup_failed";
 /**
+ * NotificationAdminSecurity reports a successful Admin credential or recovery action.
+ */
+export const NotificationAdminSecurity: NotificationKind = "admin_security";
+/**
+ * AdminSecurityEvent is fixed, credential-free operator copy, never request data.
+ */
+export type AdminSecurityEvent = string;
+export const AdminPasswordChanged: AdminSecurityEvent = "Password changed.";
+export const AdminPasswordReset: AdminSecurityEvent = "Password reset.";
+export const AdminAuthenticatorEnrolled: AdminSecurityEvent = "Authenticator enrolled.";
+export const AdminAuthenticatorReplaced: AdminSecurityEvent = "Authenticator replaced.";
+export const AdminAuthenticatorReset: AdminSecurityEvent = "Authenticator reset.";
+export const AdminRecoveryCodeConsumed: AdminSecurityEvent = "Sign-in recovery code consumed; authenticator replacement is not yet complete.";
+export const AdminRecoveryCodesRenewed: AdminSecurityEvent = "Sign-in recovery codes regenerated.";
+export const AdminTokenRotated: AdminSecurityEvent = "Admin Token rotated.";
+/**
  * NotificationSubject is what a Notification is about, as it was named
  * when the Notification was recorded: the thing may since be renamed or
  * deleted.
@@ -1402,8 +1422,7 @@ export interface NotificationSubject {
   app_id?: string;
 }
 /**
- * Notification is a short message Pantalan keeps for the Admin when
- * something fails while nobody is watching (see GLOSSARY.md).
+ * Notification is a short message Pantalan keeps for the Admin (see GLOSSARY.md).
  */
 export interface Notification {
   id: string;

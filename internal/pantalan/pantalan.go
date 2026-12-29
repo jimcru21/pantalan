@@ -625,6 +625,10 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		r.workers.Go(func() { nodes.ServeBuildNodeRegistry(ctx, buildNodeRegistry, e.BuildNodeRegistry, log) })
 	}
 	started = true
+	r.spawn(func() { notifications.WatchAdminNotifications(ctx) })
+	if webhook != nil && recovery == nil {
+		r.spawn(func() { notifications.DeliverAdminNotifications(ctx) })
+	}
 	if recovery != nil {
 		r.adminTools = http.NotFoundHandler()
 		r.spawn(func() { e.Sampler.Run(ctx, e.SampleTicks) })

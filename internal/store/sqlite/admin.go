@@ -39,7 +39,8 @@ func (s *Store) ResetPassword(ctx context.Context, hash string, at time.Time) er
 		auth.Pending = nil
 		auth.EnrollmentHash, auth.EnrollmentExpires = "", time.Time{}
 		keep := ""
-		return domain.AdminSessionChange{Keep: &keep}, nil
+		n := domain.AdminPasswordReset.Notification(domain.NewID(), at)
+		return domain.AdminSessionChange{Keep: &keep, Notification: &n}, nil
 	})
 }
 

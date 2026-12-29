@@ -1,5 +1,6 @@
 import { Link } from "react-router";
 import {
+  NotificationAdminSecurity,
   NotificationBackupFailed,
   NotificationCertificateFailed,
   NotificationCrashed,
@@ -23,7 +24,7 @@ import {
 type Kind = {
   /** A card's title in the bell's panel. */
   title: string | ((subject: NotificationSubject) => string);
-  /** The page of what failed, and its name in the link. */
+  /** The related page and its name in the link. */
   page: (subject: NotificationSubject) => { to: string; name: string };
 };
 
@@ -40,6 +41,10 @@ const overview = () => ({ to: "/", name: "Overview" });
 
 // Every kind's title and page in one table, so a new kind gets both.
 const kinds: Record<NotificationKind, Kind> = {
+  [NotificationAdminSecurity]: {
+    title: "Admin security",
+    page: () => ({ to: "/settings/account", name: "Account settings" }),
+  },
   [NotificationDeploymentFailed]: { title: "Deployment failed", page: app },
   [NotificationBackupFailed]: { title: "Backup failed", page: database },
   [NotificationVolumeBackupFailed]: { title: "Scheduled Volume Backup failed", page: appBackups },
@@ -116,7 +121,7 @@ export function notificationTitle(n: Notification): string {
   return typeof title === "string" ? title : title(n.subject);
 }
 
-/** The link to the page of what failed: its Database, its App, its Node, or the Overview. */
+/** The link to the Notification's related page. */
 export function NotificationLink({ notification: n }: { notification: Notification }) {
   const { to, name } = notificationKind(n.kind).page(n.subject);
   return <Link to={to}>Open {name}</Link>;

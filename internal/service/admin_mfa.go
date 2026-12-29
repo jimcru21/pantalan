@@ -124,11 +124,14 @@ func (s *AdminService) discardMFA(ctx context.Context, code string) error {
 	return s.updateAuth(ctx, "", func(admin *domain.Admin, auth *domain.AdminAuth, _ domain.Session, now time.Time) (domain.AdminSessionChange, error) {
 		*auth = domain.AdminAuth{Epoch: auth.Epoch + 1}
 		clearFailures(admin, auth)
+		keep := ""
+		change := domain.AdminSessionChange{Keep: &keep}
 		if code != "" {
 			auth.EnrollmentHash, auth.EnrollmentExpires = tokenHash(code), now.Add(enrollmentLife)
+			n := domain.AdminAuthenticatorReset.Notification(domain.NewID(), now)
+			change.Notification = &n
 		}
-		keep := ""
-		return domain.AdminSessionChange{Keep: &keep}, nil
+		return change, nil
 	})
 }
 
@@ -164,6 +167,10 @@ func (s *AdminService) AuthorizeSetup(ctx context.Context, challenge, method, co
 		}
 		clearFailures(admin, auth)
 		delete(auth.Pending, tokenHash(challenge))
+		if method == "recovery" {
+			n := domain.AdminRecoveryCodeConsumed.Notification(domain.NewID(), now)
+			return domain.AdminSessionChange{Notification: &n}, nil
+		}
 		return domain.AdminSessionChange{}, nil
 	})
 	return result, err
@@ -214,7 +221,7 @@ func (s *AdminService) ConfirmAuthenticator(ctx context.Context, token, challeng
 	if !saved {
 		return domain.InvalidField("saved", "confirm that you saved the Sign-in recovery codes")
 	}
-	return s.useChallenge(ctx, token, challenge, func(_ *domain.Admin, auth *domain.AdminAuth, p domain.AdminChallenge, _ time.Time) (domain.AdminSessionChange, error) {
+	return s.useChallenge(ctx, token, challenge, func(_ *domain.Admin, auth *domain.AdminAuth, p domain.AdminChallenge, now time.Time) (domain.AdminSessionChange, error) {
 		if p.Stage != stageConfirm {
 			return domain.AdminSessionChange{}, ErrStaleChallenge
 		}
@@ -222,10 +229,15 @@ func (s *AdminService) ConfirmAuthenticator(ctx context.Context, token, challeng
 		if _, err := s.openSeed(p.Seed); err != nil {
 			return domain.AdminSessionChange{}, err
 		}
+		event := domain.AdminAuthenticatorEnrolled
+		if len(auth.Seed) != 0 {
+			event = domain.AdminAuthenticatorReplaced
+		}
 		auth.Seed, auth.LastStep, auth.RecoveryHashes = p.Seed, p.Step, p.RecoveryHashes
 		auth.Epoch++
 		auth.Pending = nil
-		return domain.AdminSessionChange{Keep: &p.SessionHash}, nil
+		n := event.Notification(domain.NewID(), now)
+		return domain.AdminSessionChange{Keep: &p.SessionHash, Notification: &n}, nil
 	})
 }
 

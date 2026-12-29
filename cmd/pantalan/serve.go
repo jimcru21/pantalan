@@ -337,6 +337,9 @@ func serve(ctx context.Context, log *slog.Logger, cfg config.Config, store *sqli
 		running.Wait()
 	}()
 
+	if world.installedEnv != "" && getenv("INVOCATION_ID") != "" {
+		renewals.Go(func() { importAdminTokenRotations(ctx, log, store, world.installedEnv, cfg.DataDir) })
+	}
 	if !recovering {
 		renewCertificate(ctx, log, certs, running.Notifications)
 		renewals.Go(func() {

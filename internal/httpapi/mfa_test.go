@@ -315,6 +315,7 @@ func TestAccountRequiresFreshProofAndRetainsOnlyTheReplacingSession(t *testing.T
 	wantStatus(t, got, http.StatusOK)
 	setup := decode[httpapi.AuthenticatorSetupResponse](t, got)
 	fieldError(t, s.postMFA("/current/recovery-codes", proof, owner), "currentCode")
+	s.wantAdminMessages("Authenticator enrolled.")
 	// A working authenticator is still usable during its replacement.
 	s.signInAs(pw)
 	next := testtotp.Code(t, setup.Secret, s.clock.Now())
@@ -324,6 +325,7 @@ func TestAccountRequiresFreshProofAndRetainsOnlyTheReplacingSession(t *testing.T
 	codes := decode[httpapi.RecoveryCodesResponse](t, got)
 	wantStatus(t, s.confirm(codes.Challenge, true, other), http.StatusUnauthorized)
 	wantStatus(t, s.confirm(codes.Challenge, true, owner), http.StatusNoContent)
+	s.wantAdminMessages("Authenticator replaced.", "Authenticator enrolled.")
 	wantStatus(t, s.get(sessionsPath+"/current", owner), http.StatusOK)
 	wantStatus(t, s.get(sessionsPath+"/current", other), http.StatusUnauthorized)
 	s.mfaSecret = setup.Secret

@@ -93,6 +93,22 @@ already be invalid. Fix the problem and rotate again from a private
 terminal before updating clients. Do not restore an exposed token to
 resume automation.
 
+### Admin security Notifications
+
+The Dashboard records successful Password changes and resets, authenticator
+enrollments, replacements and resets, Sign-in recovery code use and
+regeneration, and Admin Token rotations. Using a Sign-in recovery code
+makes its own Notification even if you don't complete the replacement.
+Failed attempts don't make these Notifications. The messages never
+include credentials, submitted codes, or authorization links.
+
+Changes made at the command line while Pantalan is stopped appear when
+the service starts. If a Notification Webhook is set, Pantalan retries
+failed Admin security deliveries across restarts without undoing the
+change. Clearing a Notification in the Dashboard doesn't cancel delivery.
+Turning off or replacing the webhook cancels outstanding deliveries to
+the previous destination.
+
 ## Dashboard certificate
 
 The Dashboard, `/api/v1`, `/webhooks/github` and `/healthz` share one HTTPS

@@ -31,6 +31,7 @@ type AdminChallenge struct {
 // AdminSessionChange is committed atomically with an authenticator transition.
 // A non-nil Keep deletes all sessions except the given hash (empty means all).
 type AdminSessionChange struct {
-	Keep  *string
-	Start *Session
+	Keep         *string
+	Start        *Session
+	Notification *Notification
 }
