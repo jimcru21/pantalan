@@ -363,8 +363,9 @@ func assertRecoveryHTTP(t *testing.T, n Node, want string) {
 }
 
 type drillAPI struct {
-	addr, token string
-	client      *http.Client
+	addr, token   string
+	client        *http.Client
+	omitErrorBody bool
 }
 
 func (a drillAPI) request(t *testing.T, method, path string, body any, cookie *http.Cookie, want int) string {
@@ -399,6 +400,9 @@ func (a drillAPI) request(t *testing.T, method, path string, body any, cookie *h
 	defer res.Body.Close()
 	data, err := io.ReadAll(res.Body)
 	if err != nil || res.StatusCode != want {
+		if a.omitErrorBody {
+			data = nil
+		}
 		t.Fatalf("%s %s: HTTP %d, want %d: %s %v", method, path, res.StatusCode, want, data, err)
 	}
 	return string(data)
@@ -447,6 +451,9 @@ func (a drillAPI) deploy(t *testing.T, path string) string {
 		var status deployment
 		mustJSON(t, a.request(t, "GET", path, nil, nil, 200), &status)
 		if status.Status == "failed" {
+			if a.omitErrorBody {
+				t.Fatalf("Deployment failed: %s", path)
+			}
 			t.Fatalf("Deployment failed: %s\n%s", status.Error, a.request(t, "GET", path+"/log", nil, nil, 200))
 		}
 		return status.Status == "live"

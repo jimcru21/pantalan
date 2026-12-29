@@ -123,23 +123,8 @@ func qualifyPopulated(t *testing.T, d Distro, baseline string) {
 	t.Log("qualification-pass: reboot")
 
 	control := appNode{Node: n, token: api.token}
-	add := func(role string) (Node, string) {
-		t.Helper()
-		other := substrate.Boot(t, d, Bare)
-		trustPantalan(t, other, "root", control.publicKey(t), false)
-		if _, state := control.addNode(t, other, role, "root", ""); state != "ready" {
-			t.Fatalf("%s Node setup = %q", role, state)
-		}
-		for _, row := range control.addedNodes(t) {
-			if row["address"] == other.Addr() {
-				return other, row["id"].(string)
-			}
-		}
-		t.Fatalf("missing %s Node registration", role)
-		return nil, ""
-	}
-	remote, remoteID := add("app")
-	build, buildID := add("build")
+	remote, remoteID := control.addQualificationNode(t, d, "app")
+	build, buildID := control.addQualificationNode(t, d, "build")
 	var project struct{ ID string }
 	mustJSON(t, api.request(t, "POST", "/api/v1/projects", map[string]string{"name": "Release qualification"}, nil, 201), &project)
 	projectPath := "/api/v1/projects/" + project.ID
@@ -468,12 +453,7 @@ func qualifyFencedFallback(t *testing.T, d Distro, n *vm, build Node, buildID st
 		Action: service.RecoveryReconcileNodeAgent, ID: buildID, Token: tag,
 	}, nil, 204)
 	awaitRecovery(t, "Build Node serves the restored Release", func() bool { return buildState(original).AgentRelease == baseline })
-	if _, err := virsh(t.Context(), "destroy", n.spec.Name); err != nil {
-		t.Fatal("could not fence original VM: ", err)
-	}
-	if state, err := virsh(t.Context(), "domstate", n.spec.Name); err != nil || strings.TrimSpace(state) != "shut off" {
-		t.Fatal("original VM is not fenced")
-	}
+	fenceVM(t, n)
 	dest := substrate.Boot(t, d, Bare)
 	if dest.Addr() == n.Addr() {
 		t.Fatal("replacement VM must have a distinct IP")

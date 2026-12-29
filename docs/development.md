@@ -454,6 +454,90 @@ the evidence. A failed or skipped run is not acceptance.
 
 **Operator procedure:** [Recover App Volumes](administration.md#recover-app-volumes).
 
+### Drill Node loss
+
+Run on a disposable native Linux KVM host. Use Go 1.26+, read/write
+access to `/dev/kvm`, an active `default` network on system libvirt,
+`virsh`, `virt-install`, `qemu-img`, `cloud-localds`, a writable VM
+directory that QEMU can access, Docker for Garage, and OpenSSL. The
+guests need access to the release fixture and Garage's HTTPS listener
+on the libvirt network, and network access for Debian cloud images,
+packages and container images. Use the standard API-only installer
+fixtures, not the browser recovery fixtures. Do not point the harness
+at production Nodes, storage or DNS.
+
+```sh
+git rev-parse HEAD
+git status --short
+go test -tags installtest -c -o /dev/null ./deploy/installtest/
+INSTALLTEST_NODE_LOSS=1 INSTALLTEST_VM_REQUIRED=1 INSTALLTEST_SUBSTRATE=vm \
+  INSTALLTEST_DISTROS=debian-12 INSTALLTEST_VM_DIR=/var/lib/libvirt/images/pantalan-installtest \
+  go test -tags installtest -count=1 -v -timeout 60m ./deploy/installtest/ -run '^TestVMNodeLossDrill$'
+```
+
+The drill creates five Debian 12 guests, at most three powered on at
+once: the surviving controller, an original and replacement App Node,
+and an original and replacement Build Node. It powers off only guests
+it created and never restarts either fenced guest.
+
+- **Management only:** Block the source App Node's outbound management
+  link, not its workloads, for at least 10 seconds after it is confirmed
+  unreachable. Probe public HTTPS every 500 ms with fresh connections
+  and a 2-second timeout. Require at least three successful samples per
+  stable phase, no failures or gaps over 3 seconds, and identical
+  container IDs and start times. Separate PostgreSQL clients sample
+  held and fresh connections about once per second; fresh connection
+  setup is limited to 2 seconds and each query attempt to 4 seconds.
+  Require the local backend and reads to persist, the remote held
+  session to end and fresh queries to fail during the cut, and new
+  cross-Node connections to work after reconnect. Missing samples,
+  hung helpers and wrong data fail the drill. The first successful
+  management operation is a protected Volume Backup; its intentional
+  capture downtime is measured separately.
+- **Fenced App Node:** Check that both selected Backups are readable
+  with independent read-only credentials after powering off the
+  source. Verify pre-mutation data after restoring the Database and
+  Volumes, the Volume activation hold and explicit Deployment, both
+  private clients, and trusted HTTPS with the original certificate
+  leaf. HTTPS uses a host-local name-to-guest mapping and a trusted
+  P-256 fixture Certificate, not public DNS or public CA issuance.
+- **Build Node:** Keep the same HTTPS sampling and the recovered App's
+  container identity through fencing, removal, fresh registration,
+  build, registry pull and response verification. Require the new
+  builder's name in both Log entries, a new Deployment and Docker
+  image ID, and the changed response. Setup's test build and controller
+  fallback do not count.
+
+For [#587](https://github.com/jimcru21/pantalan/issues/587), keep a sanitized
+record of the exact revision and working-tree status, date, architecture
+and tool versions, fixture tags, commands and phase outcomes. Include
+the measured interruption windows, sample counts and longest gaps,
+SQL reconnect timing, protected Backup and restore checks, and build
+attribution. Do not include raw logs, credentials, private keys or
+artifacts. An explicit `TestVMNodeLossDrill` PASS with every phase run
+and zero skips is required. Containers are not a substitute.
+
+#### Node-loss verification record
+
+On 2026-12-29 (UTC), the commands above ran from `edb36a30798d3deca1e140824cc0759e5002f973`
+with uncommitted drill and installer-harness changes on Linux x86_64.
+Host tools: Go 1.26.11, Docker client/server 29.10.2, virsh 10.0.0,
+qemu-img 8.2.2, and OpenSSL 3.0.13. The normal API-only fixture tags
+would be `v0.0.1` and `v0.0.2` with no published tags configured, but no
+Release fixtures were built for this attempt.
+
+- **PASS:** Compilation with `-tags installtest`.
+- **FAIL before the named test started:** `TestMain` could not open
+  `/dev/kvm` for read/write (`permission denied`). Preflight also found
+  system libvirt socket access denied, `virt-install` and `cloud-localds`
+  missing, and `/var/lib/libvirt/images` not writable by the test user.
+- **Not run:** No guest or TLS storage fixture started. There were no
+  measured samples, interruption windows, reconnect operation, restore
+  checks or build attribution. No test ran or skipped; this is not
+  acceptance evidence for #587.
+
+**Operator procedure:** [Respond to Node loss](administration.md#respond-to-node-loss).
+
 ### Release
 
 Move the `Unreleased` changes in `CHANGELOG.md` under the new version,

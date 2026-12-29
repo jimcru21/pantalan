@@ -289,6 +289,21 @@ type vm struct {
 
 func (n *vm) Addr() string { return n.addr }
 
+func fenceVM(t *testing.T, n *vm) {
+	t.Helper()
+	if _, err := virsh(t.Context(), "destroy", n.spec.Name); err != nil {
+		t.Fatal("could not fence original VM: ", err)
+	}
+	assertVMFenced(t, n)
+}
+
+func assertVMFenced(t *testing.T, n *vm) {
+	t.Helper()
+	if state, err := virsh(t.Context(), "domstate", n.spec.Name); err != nil || strings.TrimSpace(state) != "shut off" {
+		t.Fatal("original VM is not fenced")
+	}
+}
+
 // Run runs c over a new SSH login as vmUser, through `sudo`, with no
 // terminal: `ssh node sudo sh -c ...`, the way an operator would run the
 // installer. A new login each time also means every command is a check

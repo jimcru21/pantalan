@@ -32,6 +32,17 @@ var (
 
 func TestMain(m *testing.M) {
 	os.Exit(func() int {
+		if os.Getenv("INSTALLTEST_NODE_LOSS") == "1" {
+			if os.Getenv("INSTALLTEST_SUBSTRATE") != "vm" || os.Getenv("INSTALLTEST_VM_REQUIRED") != "1" ||
+				os.Getenv("INSTALLTEST_DISTROS") != "debian-12" {
+				fmt.Fprintln(os.Stderr, "installtest: Node loss requires INSTALLTEST_SUBSTRATE=vm, INSTALLTEST_VM_REQUIRED=1 and INSTALLTEST_DISTROS=debian-12")
+				return 1
+			}
+			if _, buildOnly := os.LookupEnv("INSTALLTEST_BUILD_FIXTURES_DIR"); buildOnly {
+				fmt.Fprintln(os.Stderr, "installtest: Node loss cannot run in build-only fixture mode")
+				return 1
+			}
+		}
 		if os.Getenv("INSTALLTEST_QUALIFICATION_BASELINE") != "" || os.Getenv("INSTALLTEST_QUALIFICATION_BASELINE_DIR") != "" {
 			if os.Getenv("INSTALLTEST_QUALIFICATION_BASELINE") == "" || os.Getenv("INSTALLTEST_QUALIFICATION_BASELINE_DIR") == "" ||
 				os.Getenv("INSTALLTEST_RELEASE_DIR") == "" || os.Getenv("INSTALLTEST_RELEASE_TAG") != "v1.0.0" ||

@@ -138,6 +138,22 @@ func (a appNode) addNode(t *testing.T, b Node, role, user, privateKey string) (l
 	return text.String(), done
 }
 
+func (a appNode) addQualificationNode(t *testing.T, d Distro, role string) (Node, string) {
+	t.Helper()
+	n := substrate.Boot(t, d, Bare)
+	trustPantalan(t, n, "root", a.publicKey(t), false)
+	if _, state := a.addNode(t, n, role, "root", ""); state != "ready" {
+		t.Fatalf("%s Node setup = %q", role, state)
+	}
+	for _, row := range a.addedNodes(t) {
+		if id, ok := row["id"].(string); row["address"] == n.Addr() && ok && id != "" {
+			return n, id
+		}
+	}
+	t.Fatalf("missing %s Node registration", role)
+	return nil, ""
+}
+
 // addBody is POST /api/v1/nodes's body adding b as a Node of role,
 // signing in as user with privateKey ("" for Pantalan's key).
 func (a appNode) addBody(b Node, role, user, privateKey string) string {
