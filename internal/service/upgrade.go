@@ -93,9 +93,8 @@ type UpgradeStatus struct {
 	RecoveryMode    bool
 }
 
-// requestPoll is how often a Deployment held by a running Upgrade, and
-// the wait for an automatic Upgrade's result, look whether the root
-// runner is done: a failed Upgrade can leave Pantalan up.
+// requestPoll is how often a Deployment held by a running Upgrade checks
+// whether the root runner is done: a failed Upgrade can leave Pantalan up.
 const requestPoll = 10 * time.Second
 
 // upgradeTimeout is pantalan-upgrade.service's TimeoutStartSec
@@ -114,7 +113,6 @@ type UpgradeService struct {
 	// version is the running binary's: a Release, or (devel).
 	version    string
 	now        func() time.Time
-	after      func(time.Duration) <-chan time.Time
 	log        *slog.Logger
 	dataDir    string
 	recovering bool
@@ -135,8 +133,7 @@ type UpgradeDeps struct {
 	// Version is the running binary's: a Release, or (devel).
 	Version string
 	Now     func() time.Time
-	// After times the looks at whether the root runner is done; nil is
-	// time.After.
+	// After times checks by Deployments held by a running Upgrade; nil is time.After.
 	After        func(time.Duration) <-chan time.Time
 	Log          *slog.Logger
 	DataDir      string // keeps the automatic Upgrade marker across restarts
@@ -147,8 +144,8 @@ func NewUpgradeService(d UpgradeDeps) *UpgradeService {
 	if d.After == nil {
 		d.After = time.After
 	}
-	s := &UpgradeService{releases: d.Releases, settings: d.Settings, runner: d.Runner, notifications: d.Notifications, verification: d.Verification, turns: d.Turns, version: d.Version, now: d.Now, after: d.After, log: d.Log, dataDir: d.DataDir, recovering: d.RecoveryMode}
-	s.turns.FollowUpgrades(s.running, s.after)
+	s := &UpgradeService{releases: d.Releases, settings: d.Settings, runner: d.Runner, notifications: d.Notifications, verification: d.Verification, turns: d.Turns, version: d.Version, now: d.Now, log: d.Log, dataDir: d.DataDir, recovering: d.RecoveryMode}
+	s.turns.FollowUpgrades(s.running, d.After)
 	return s
 }
 
@@ -401,15 +398,13 @@ func findUpgradePath(running string, releases []Release) ReleaseCheck {
 	return check
 }
 
-// RunChecks checks for a newer Release on each tick until ctx ends, and
-// with automatic Upgrades on, Upgrades to it. Each tick first reads how
-// an automatic Upgrade ended, for a failed one that left Pantalan up;
-// while one is asked for, it also looks every requestPoll, so its result
-// is read once the root runner ends it, after the restart too.
-func (s *UpgradeService) RunChecks(ctx context.Context, ticks <-chan time.Time) {
+// RunChecks checks for a newer Release on release ticks and, with automatic
+// Upgrades on, asks for it. Poll ticks read results and suspensions even
+// when Pantalan stayed up and the Upgrade was started over SSH.
+func (s *UpgradeService) RunChecks(ctx context.Context, releases, polls <-chan time.Time) {
 	for {
 		select {
-		case _, ok := <-ticks:
+		case _, ok := <-releases:
 			if !ok {
 				return
 			}
@@ -417,7 +412,10 @@ func (s *UpgradeService) RunChecks(ctx context.Context, ticks <-chan time.Time) 
 			if !s.recovering {
 				s.upgradeAutomatically(ctx, s.CheckReleases(ctx))
 			}
-		case <-s.after(requestPoll):
+		case _, ok := <-polls:
+			if !ok {
+				return
+			}
 			s.ReadAutomaticUpgrade(ctx)
 		case <-ctx.Done():
 			return

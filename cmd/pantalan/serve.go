@@ -177,6 +177,8 @@ func serve(ctx context.Context, log *slog.Logger, cfg config.Config, store *sqli
 	}
 	releaseChecks := time.NewTicker(releaseInterval)
 	defer releaseChecks.Stop()
+	upgradePoll := time.NewTicker(10 * time.Second)
+	defer upgradePoll.Stop()
 
 	buildNode := &build.BuildNode{Socket: filepath.Join(cfg.DataDir, "build-node", "docker.sock")}
 
@@ -305,6 +307,7 @@ func serve(ctx context.Context, log *slog.Logger, cfg config.Config, store *sqli
 		NodeTicks:               nodeTicks.C,
 		RefreshTicks:            refreshes.C,
 		ReleaseTicks:            releaseChecks.C,
+		UpgradePollTicks:        upgradePoll.C,
 		UsageTicks:              minuteTicks(ctx),
 		SampleTicks:             world.SampleTicks,
 		EventsBackoff:           world.EventsBackoff,

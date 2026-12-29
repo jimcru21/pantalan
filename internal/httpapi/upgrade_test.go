@@ -419,8 +419,8 @@ func TestTheLastUpgradeIsWhatTheRootRunnerLeft(t *testing.T) {
 }
 
 // Automatic Upgrades: a stored switch, off by default. When on, the daily
-// check Upgrades to the newest Release it finds; a failed automatic
-// Upgrade, and only that, makes an upgrade_failed Notification.
+// check asks for the next supported Release. A failed Upgrade that suspends
+// automatic Upgrades makes an upgrade_failed Notification.
 
 type automaticState struct {
 	Automatic bool   `json:"automatic"`
@@ -626,15 +626,27 @@ func TestAFailedAutomaticUpgradeNotifiesOnceTheRunnerEndsAfterTheRestart(t *test
 	s.restart()
 	s.wantNoNotification("while the root runner still runs")
 	s.runnerEnds(false)
+	tick(s.upgradePollTicks)
 
-	for deadline := time.Now().Add(5 * time.Second); len(s.listNotifications()) == 0; time.Sleep(10 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatal("no Notification 5s after the root runner ended the failed automatic Upgrade")
-		}
-		s.clock.advance(time.Minute)
-	}
 	if n := s.onlyNotification("after the runner ended"); n.Kind != "upgrade_failed" {
 		t.Errorf("Notification = %+v, want an upgrade_failed", n)
+	}
+}
+
+func TestAFailedSSHUpgradeSuspensionNotifiesOnThePoll(t *testing.T) {
+	s := newSeam(t)
+	const reason = "The Upgrade from v1.2.0 to v1.3.0 failed at Installing packages: the installer exited 1"
+	// The SSH installer writes a suspension without a Dashboard request or automatic marker.
+	s.upgrader.mu.Lock()
+	s.upgrader.suspended = reason
+	s.upgrader.mu.Unlock()
+	s.wantNoNotification("before the poll")
+
+	tick(s.upgradePollTicks)
+
+	n := s.onlyNotification("after polling for a suspension")
+	if n.Kind != "upgrade_failed" || n.Message != "Automatic Upgrades suspended. "+reason {
+		t.Errorf("Notification = %+v, want an upgrade_failed with the SSH failure reason", n)
 	}
 }
 
@@ -681,7 +693,7 @@ func TestAnAutomaticUpgradeThatWorkedNotifiesNoOne(t *testing.T) {
 	s.wantNoNotification("after an automatic Upgrade that worked")
 }
 
-func TestAFailedUpgradeTheAdminStartedNotifiesNoOne(t *testing.T) {
+func TestAFailedUpgradeTheAdminStartedNotifiesOnTheNextStart(t *testing.T) {
 	s := newSeam(t)
 	s.installUpgradeReceipt()
 	s.setAutomaticUpgrades(true, withToken(adminToken))
@@ -691,8 +703,13 @@ func TestAFailedUpgradeTheAdminStartedNotifiesNoOne(t *testing.T) {
 	s.runnerEnds(false)
 
 	s.restart()
-	s.github.publish("v1.2.0") // nothing newer: the check asks for no Upgrade
-	tick(s.releaseTicks)
+	if n := s.onlyNotification("after a failed Upgrade the Admin started"); n.Kind != "upgrade_failed" {
+		t.Errorf("Notification = %+v, want an upgrade_failed", n)
+	}
 
-	s.wantNoNotification("after a failed Upgrade the Admin started")
+	tick(s.releaseTicks)
+	s.onlyNotification("after the daily check read the same suspension")
+	if req := s.requestedUpgrade(); req != "" {
+		t.Errorf("the runner was asked for %q despite suspension", req)
+	}
 }

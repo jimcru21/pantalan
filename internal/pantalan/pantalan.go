@@ -203,6 +203,8 @@ type Edges struct {
 	RefreshTicks <-chan time.Time
 	// ReleaseTicks check for a newer Release, daily.
 	ReleaseTicks <-chan time.Time
+	// UpgradePollTicks read Upgrade results and suspensions between Release checks.
+	UpgradePollTicks <-chan time.Time
 	// UsageTicks record the Usage of the minute each names; they come
 	// at each whole minute.
 	UsageTicks <-chan time.Time
@@ -626,7 +628,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		r.adminTools = http.NotFoundHandler()
 		r.spawn(func() { e.Sampler.Run(ctx, e.SampleTicks) })
 		r.spawn(func() { databases.RunSchedule(ctx, e.BackupTicks) })
-		r.spawn(func() { upgrades.RunChecks(ctx, e.ReleaseTicks) })
+		r.spawn(func() { upgrades.RunChecks(ctx, e.ReleaseTicks, e.UpgradePollTicks) })
 		r.spawn(func() { e.Queue.Run(ctx, e.Workers, deployer.Run, log) })
 		return r, nil
 	}
@@ -635,7 +637,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	for _, run := range []func(){
 		func() { daily(ctx, e.DailyTicks, log, certificates, admins, imageCleanup) },
 		func() { nodes.RunRefreshes(ctx, e.RefreshTicks, e.Now, log) },
-		func() { upgrades.RunChecks(ctx, e.ReleaseTicks) },
+		func() { upgrades.RunChecks(ctx, e.ReleaseTicks, e.UpgradePollTicks) },
 		func() { databases.RunSchedule(ctx, e.BackupTicks) },
 		func() { installationBackups.RunSchedule(ctx, e.InstallationBackupTicks) },
 		func() { deployer.RunVolumeBackupSchedules(ctx, e.VolumeBackupTicks) },
