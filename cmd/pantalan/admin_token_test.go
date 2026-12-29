@@ -9,11 +9,14 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestRotateAdminTokenOnRunningService(t *testing.T) {
 	env := append(serveEnv(t), "INVOCATION_ID=test")
 	world := tokenRotationWorld(t)
+	clock := newFakeClock()
+	world.Clock = clock.Now
 	const otherSettings = "# Pantalan settings\nPANTALAN_WEBHOOK_SECRET='hook\nPANTALAN_ADMIN_TOKEN=part of the hook'\nPANTALAN_FIREWALL=off\n"
 	if err := os.WriteFile(world.installedEnv, []byte(otherSettings+"PANTALAN_ADMIN_TOKEN=obsolete\n  PANTALAN_ADMIN_TOKEN='test-token'\n"), 0o640); err != nil {
 		t.Fatal(err)
@@ -22,6 +25,7 @@ func TestRotateAdminTokenOnRunningService(t *testing.T) {
 	s := startServeOn(t, env, world)
 	b := newBrowser(t, s)
 	pw := createServedAdmin(t, s, "alice")
+	b.enroll(s, "alice", pw)
 	if got := b.login("alice", pw); got.StatusCode != http.StatusNoContent {
 		t.Fatalf("sign-in before rotation = %d, want 204", got.StatusCode)
 	}
@@ -45,8 +49,11 @@ func TestRotateAdminTokenOnRunningService(t *testing.T) {
 	if !b.signedInStill() {
 		t.Fatal("rotation signed out an existing Dashboard session")
 	}
-	if got := newBrowser(t, s).login("alice", pw); got.StatusCode != http.StatusNoContent {
-		t.Fatalf("the existing password did not work after rotation: sign-in = %d", got.StatusCode)
+	clock.advance(time.Minute)
+	next := newBrowser(t, s)
+	next.secret = b.secret
+	if got := next.login("alice", pw); got.StatusCode != http.StatusNoContent {
+		t.Fatalf("the existing password and authenticator did not work after rotation: sign-in = %d", got.StatusCode)
 	}
 
 	data, err := os.ReadFile(world.installedEnv)
