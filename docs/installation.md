@@ -204,14 +204,13 @@ The unit file is rewritten on every run; your own changes in
 ### Prepare and validate an Upgrade
 
 1. Read the target Release's notes and `upgrade-path` asset before choosing
-   a hop. v1.0.0 accepts only the maintainer-selected final stable v0.x
-   Release containing the safeguards. **That tag has not yet been
-   published; v0.21.0 is not the baseline.** The v1.0.0 notes must name
-   the exact tag and supported earlier hops before publication. From an
-   older Release, follow each hop's declared starting Releases, not the
-   latest download URL. Only a declared hop **into** the bootstrap
-   Release can omit a Verification receipt. If no path is offered or
-   documented, do not attempt a direct jump.
+   a hop. The supported path is **v0.21.0 → v0.22.0 → v1.0.0**. Only
+   v0.21.0 can enter the bootstrap Release, v0.22.0, and only this hop
+   can omit the Verification receipt. v1.0.0 accepts only v0.22.0 and
+   requires a fresh receipt. A direct v0.21.0 → v1.0.0 Upgrade is refused.
+   Use each hop's specific installer, not the latest download URL.
+   From an older Release, follow the published starting Releases for
+   each intermediate hop. If no supported path is documented, stop.
 2. Confirm a fresh SSH login with working `sudo` and an independent
    console or other way back in. Inventory both running and stopped
    workloads, their App Nodes, the Build Node, Domains, Certificates
@@ -233,8 +232,9 @@ The unit file is rewritten on every run; your own changes in
    units still watch the old path.
 3. [Make and retrieve an Installation Backup](administration.md#create-and-verify-an-installation-backup)
    off the Node. Check that you can retrieve it and use the matching
-   Recovery Kit. [Verify and submit a fresh receipt](administration.md#submit-a-verification-receipt)
-   from a separately trusted verifier. Keep the Recovery Key and
+   Recovery Kit. Except for v0.21.0 → v0.22.0,
+   [verify and submit a fresh receipt](administration.md#submit-a-verification-receipt)
+   from a separately trusted verifier before each hop. Keep the Recovery Key and
    verifier private key off Pantalan. Also take separate
    [Database Backups](administration.md#recover-database-contents) and
    [Volume Backups](administration.md#recover-app-volumes), and verify

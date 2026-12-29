@@ -460,27 +460,35 @@ Move the `Unreleased` changes in `CHANGELOG.md` under the new version,
 with the date and an upgrade note for anything that breaks, and merge
 that first. Before tagging, choose the exact supported starting Releases
 and name them in the Release notes, including any earlier intermediate
-steps. The maintainer selects the final stable v0.x tag containing the
-Upgrade safeguards and sets it as the repository Actions variable
-`PANTALAN_UPGRADE_BASELINE`. That tag is the bootstrap Release; publish it
-before v1.0.0. Do not select it by sorting existing tags.
+steps. Set the repository Actions variable `PANTALAN_UPGRADE_BASELINE` to
+the maintainer-selected final stable v0.x Release, `v0.22.0`. Publish this
+bootstrap Release before v1.0.0. Its only supported starting Release is
+v0.21.0.
 
-Generate and commit the policy in the tagged tree. Set `BASELINE` to the
-same maintainer-selected tag as the Actions variable:
+Generate and commit the policy for the bootstrap tag:
 
 ```sh
-policy=$(deploy/release.sh prepare-policy v1.0.0 "$BASELINE" "$BASELINE") &&
-  printf '%s\n' "$policy" > deploy/upgrade-path
-deploy/release.sh check-policy v1.0.0 "$BASELINE"
+policy=$(deploy/release.sh prepare-policy v0.22.0 v0.22.0 v0.21.0) &&
+  printf '%s\n' "$policy" > deploy/upgrade-path &&
+  deploy/release.sh check-policy v0.22.0 v0.22.0
 ```
 
-For the bootstrap and later Releases, pass the target tag, the same
+When preparing the v1.0.0 tag after the bootstrap is published, generate
+and commit its replacement policy:
+
+```sh
+policy=$(deploy/release.sh prepare-policy v1.0.0 v0.22.0 v0.22.0) &&
+  printf '%s\n' "$policy" > deploy/upgrade-path &&
+  deploy/release.sh check-policy v1.0.0 v0.22.0
+```
+
+Only v0.21.0 → v0.22.0 is exempt from the Verification receipt. The
+v0.22.0 → v1.0.0 hop requires a fresh receipt, and v0.21.0 → v1.0.0
+is unsupported. For later Releases, pass the target tag, the same
 baseline, and the exact list of supported source tags after it. An empty
-list means fresh install and repair only. Only an Upgrade from a declared
-source into the bootstrap Release is exempt from the Verification receipt;
-the designation does not permit any otherwise unsupported jump. Release
-preparation publishes `upgrade-path` for discovery and bakes the same
-policy into that Release's installer.
+list means fresh install and repair only. Release preparation publishes
+`upgrade-path` for discovery and bakes the same policy into that Release's
+installer.
 
 Then push the `vX.Y.Z` tag. `.github/workflows/release.yml` refuses
 pre-release tags and a missing or mismatched policy, then starts regular
@@ -528,8 +536,8 @@ publication does not depend on running the v1.0.0 qualification against it.
   same procedure; a manual result does not override the publication gate.
 - For a reproduction on either host, supply the already downloaded exact
   asset directories as absolute paths, pick one distro, and run from the
-  repository root. Set `BASELINE` to the maintainer-selected tag,
-  `DISTRO` to a matrix row, and `SOURCE_ASSETS` and `CANDIDATE_ASSETS` to
+  repository root. Set `BASELINE` to `v0.22.0`, `DISTRO` to a matrix row,
+  and `SOURCE_ASSETS` and `CANDIDATE_ASSETS` to
   the two directories. `INSTALLTEST_VM_DIR` must be usable by libvirt.
 
   ```sh
