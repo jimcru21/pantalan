@@ -3,10 +3,12 @@ package service
 import "github.com/pantalan/pantalan/internal/domain"
 
 type RecoveryChecklist struct {
-	State         domain.RecoveryState `json:"state"`
-	Inventory     RecoveryInspection   `json:"inventory"`
-	Domains       []RecoveryDomain     `json:"domains"`
-	AccessWarning string               `json:"access_warning"`
+	State           domain.RecoveryState `json:"state"`
+	Inventory       RecoveryInspection   `json:"inventory"`
+	Domains         []RecoveryDomain     `json:"domains"`
+	AccessWarning   string               `json:"access_warning"`
+	LocalPoint      string               `json:"local_point,omitempty"`
+	RestoredRelease string               `json:"restored_release,omitempty"`
 }
 
 type RecoveryDomain struct {
@@ -23,6 +25,7 @@ const (
 	RecoveryConfirmPublicIP     = "confirm-public-ip"
 	RecoveryActivate            = "activate"
 	RecoveryAcknowledgeNode     = "acknowledge-node"
+	RecoveryReconcileNodeAgent  = "reconcile-node-agent"
 	RecoveryAcknowledgeApp      = "acknowledge-app"
 	RecoveryAcknowledgeDatabase = "acknowledge-database"
 	RecoveryAcknowledgeDomain   = "acknowledge-domain"
@@ -47,6 +50,7 @@ const (
 	RecoveryAdoptedPrefix    = "adopt:"
 	RecoveryEmptyPrefix      = "empty:"
 	RecoveryContainerRunning = "running"
+	RecoveryContainerExited  = "exited"
 )
 
 type RecoveryDecision struct {

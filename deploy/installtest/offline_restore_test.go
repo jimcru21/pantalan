@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/pantalan/pantalan/internal/domain"
+	"github.com/pantalan/pantalan/internal/httpapi"
+	"github.com/pantalan/pantalan/internal/service"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -37,7 +39,50 @@ func TestVMLocalRecoveryRestoreOffline(t *testing.T) {
 		}
 		oldSession := signIn(t, api.addr, first.Fingerprint, "alice", first.AdminPassword)
 		api.request(t, "GET", "/api/v1/sessions/current", nil, oldSession, http.StatusOK)
-		api.request(t, "POST", "/api/v1/projects", map[string]string{"name": "Before Upgrade"}, nil, http.StatusCreated)
+		var project struct{ ID string }
+		mustJSON(t, api.request(t, "POST", "/api/v1/projects", map[string]string{"name": "Before Upgrade"}, nil, http.StatusCreated), &project)
+		api.request(t, "PUT", "/api/v1/upgrade/automatic", httpapi.AutomaticUpgrades{Automatic: true}, nil, http.StatusOK)
+		control := appNode{Node: n, token: api.token}
+		add := func(role string) (Node, string) {
+			t.Helper()
+			remote := substrate.Boot(t, d, variant)
+			trustPantalan(t, remote, "root", control.publicKey(t), false)
+			if _, state := control.addNode(t, remote, role, "root", ""); state != "ready" {
+				t.Fatalf("add %s Node = %q", role, state)
+			}
+			for _, row := range control.addedNodes(t) {
+				if row["address"] == remote.Addr() {
+					return remote, row["id"].(string)
+				}
+			}
+			t.Fatalf("missing registration for the %s Node", role)
+			return nil, ""
+		}
+		build, buildID := add("build")
+		unavailable, unavailableID := add("app")
+		var ledger struct{ ID, State string }
+		persistent := true
+		ledgerPassword := "Drill" + randomHex(12)
+		mustJSON(t, api.request(t, "POST", "/api/v1/databases", httpapi.DatabaseSettings{
+			ProjectID: project.ID, NodeID: unavailableID, Name: "remote-ledger", Engine: "redis", Version: "8.4", Password: ledgerPassword, Persistence: &persistent,
+		}, nil, http.StatusCreated), &ledger)
+		ledgerPath := "/api/v1/databases/" + ledger.ID
+		awaitRecovery(t, "remote ledger running", func() bool {
+			mustJSON(t, api.request(t, "GET", ledgerPath, nil, nil, http.StatusOK), &ledger)
+			return ledger.State == "running"
+		})
+		ledgerState := func() string {
+			return sh(t, unavailable, "docker inspect -f '{{.Id}} {{.State.StartedAt}}' "+shellQuote(domain.DatabaseContainerPrefix+ledger.ID))
+		}
+		ledgerBefore := ledgerState()
+		ledgerRedis := func(command string) string {
+			t.Helper()
+			return shEnv(t, unavailable, "docker exec -e REDISCLI_AUTH "+shellQuote(domain.DatabaseContainerPrefix+ledger.ID)+" redis-cli --raw "+command,
+				"REDISCLI_AUTH="+ledgerPassword)
+		}
+		if ledgerRedis("SET revision before") != "OK" {
+			t.Fatal("could not seed the managed ledger")
+		}
 		sh(t, n, `set -eu
 			docker run -d --name offline-ledger --network none -v offline-ledger:/data redis:8.4
 			for i in $(seq 1 50); do docker exec offline-ledger redis-cli SET revision before && exit 0; sleep .1; done
@@ -50,10 +95,27 @@ func TestVMLocalRecoveryRestoreOffline(t *testing.T) {
 		}
 		installationID, signingFP := identity()
 		source := localRecoverySource(t, n)
+		assertFailedNaming(t, (installer{release: newerTag, origin: corruptOrigin}).run(t, n), "checksum mismatch")
+		var failed httpapi.Upgrade
+		mustJSON(t, api.request(t, "GET", "/api/v1/upgrade", nil, nil, http.StatusOK), &failed)
+		if !failed.Automatic || !strings.Contains(failed.SuspendedReason, "failed during Downloading Pantalan") {
+			t.Fatalf("direct SSH Upgrade did not suspend automatic Upgrades: %+v", failed)
+		}
 		if r := (installer{release: newerTag}).run(t, n); r.Code != 0 {
 			t.Fatalf("Upgrade exited %d", r.Code)
 		}
 		point := assertLocalRecoveryPoint(t, n, tag, source)
+		for _, remote := range []Node{build, unavailable} {
+			awaitRecovery(t, "Node agent upgraded", func() bool {
+				return sh(t, remote, "pantalan version") == newerTag
+			})
+		}
+		sh(t, unavailable, "systemctl stop pantalan-agent.service")
+		if ledgerRedis("SET revision newer") != "OK" {
+			t.Fatal("could not advance the managed ledger after Upgrade")
+		}
+		postUpgradePassword := sh(t, n, "pantalan admin reset-password")
+		postUpgradeSession := signIn(t, api.addr, first.Fingerprint, "alice", postUpgradePassword)
 		api.request(t, "POST", "/api/v1/projects", map[string]string{"name": "After Upgrade"}, nil, http.StatusCreated)
 		writes := sh(t, n, `set -eu
 			docker exec offline-ledger redis-cli SET revision after >/dev/null
@@ -174,6 +236,7 @@ func TestVMLocalRecoveryRestoreOffline(t *testing.T) {
 			t.Fatal("recovery did not restore the installation's signing identity")
 		}
 		api.request(t, "GET", "/api/v1/sessions/current", nil, oldSession, http.StatusUnauthorized)
+		api.request(t, "GET", "/api/v1/sessions/current", nil, postUpgradeSession, http.StatusUnauthorized)
 		fresh := signIn(t, api.addr, first.Fingerprint, "alice", first.AdminPassword)
 		api.request(t, "GET", "/api/v1/sessions/current", nil, fresh, http.StatusOK)
 		projects := api.request(t, "GET", "/api/v1/projects", nil, nil, http.StatusOK)
@@ -189,6 +252,75 @@ func TestVMLocalRecoveryRestoreOffline(t *testing.T) {
 			docker inspect -f '{{.Id}} {{.State.StartedAt}}' offline-ledger`); got != "after\nnewer\n"+writes {
 			t.Fatalf("recovery rewound or replaced the workload: %s", got)
 		}
+		decision := func(action, id, token string, want int) {
+			t.Helper()
+			api.request(t, "POST", "/api/v1/recovery/actions", service.RecoveryDecision{Action: action, ID: id, Token: token}, fresh, want)
+		}
+		node := func(id string) service.RecoveryNodeInspection {
+			t.Helper()
+			for _, state := range api.checklist(t).Inventory.Nodes {
+				if state.NodeID == id {
+					return state
+				}
+			}
+			t.Fatalf("lost Node registration %s", id)
+			return service.RecoveryNodeInspection{}
+		}
+		awaitRecovery(t, "mixed Node report", func() bool {
+			return node(buildID).AgentRelease == newerTag && node(unavailableID).Status == service.RecoveryUnreachable
+		})
+		decision(service.RecoveryActivate, "", "", http.StatusConflict)
+		decision(service.RecoveryReviewAccess, "", "", http.StatusNoContent)
+		decision(service.RecoveryActivate, "", "", http.StatusNoContent)
+		decision(service.RecoveryReconcileNodeAgent, buildID, newerTag, http.StatusNoContent)
+		awaitRecovery(t, "Build Node back on restored Release", func() bool { return node(buildID).AgentRelease == tag })
+		decision(service.RecoveryAcknowledgeNode, unavailableID, "", http.StatusNoContent)
+		decision(service.RecoveryComplete, "", "", http.StatusNoContent)
+		sh(t, n, "systemctl restart pantalan.service")
+		if s := api.checklist(t).State; !s.PartiallyComplete || s.Complete || s.Resolution(domain.RecoveryNodePrefix, unavailableID) != service.RecoveryAcknowledged {
+			t.Fatalf("unavailable Node acknowledgement was not durable: %+v", s)
+		}
+		api.request(t, "POST", ledgerPath+"/backups", nil, fresh, http.StatusConflict)
+		reason := "local-recovery: " + point.ID
+		resume := httpapi.ResumeAutomaticUpgrades{Reason: reason}
+		api.request(t, "POST", "/api/v1/upgrade/automatic/resume", resume, fresh, http.StatusConflict)
+		sh(t, unavailable, "systemctl start pantalan-agent.service")
+		awaitRecovery(t, "acknowledged Node reconnects", func() bool { return node(unavailableID).AgentRelease == newerTag })
+		decision(service.RecoveryReconcileNodeAgent, unavailableID, newerTag, http.StatusNoContent)
+		awaitRecovery(t, "App Node back on restored Release", func() bool {
+			state := node(unavailableID)
+			return state.AgentRelease == tag && state.Status == service.RecoveryAvailable
+		})
+		if ledgerState() != ledgerBefore || ledgerRedis("GET revision") != "newer" {
+			t.Fatal("Node agent reconciliation replaced or rewound the surviving Database")
+		}
+		decision(service.RecoveryAdoptDatabase, ledger.ID, strings.Fields(ledgerBefore)[0], http.StatusConflict)
+		decision(service.RecoveryReconcileNodeAgent, unavailableID, tag, http.StatusNoContent)
+		decision(service.RecoveryAdoptDatabase, ledger.ID, strings.Fields(ledgerBefore)[0], http.StatusNoContent)
+		decision(service.RecoveryComplete, "", "", http.StatusNoContent)
+		if !api.checklist(t).State.Complete {
+			t.Fatal("all reviewed resources did not complete recovery")
+		}
+		sh(t, n, "systemctl restart pantalan.service")
+		status := func() httpapi.Upgrade {
+			t.Helper()
+			var u httpapi.Upgrade
+			mustJSON(t, api.request(t, "GET", "/api/v1/upgrade", nil, fresh, http.StatusOK), &u)
+			return u
+		}
+		if u := status(); u.RecoveryMode || !u.Automatic || u.SuspendedReason != reason {
+			t.Fatalf("normal startup did not preserve the saved setting and exact suspension: %+v", u)
+		}
+		notifications := api.request(t, "GET", "/api/v1/notifications", nil, fresh, http.StatusOK)
+		if !strings.Contains(notifications, reason) {
+			t.Fatalf("suspension Notification missing after recovery: %s", notifications)
+		}
+		api.request(t, "POST", "/api/v1/upgrade/automatic/resume", resume, fresh, http.StatusAccepted)
+		awaitRecovery(t, "root runner clears the suspension after explicit resumption", func() bool {
+			u := status()
+			return u.Automatic && u.SuspendedReason == "" && !u.ResumePending
+		})
+		sh(t, n, "test ! -e /etc/pantalan/automatic-upgrades-suspended && test ! -e /var/lib/pantalan/upgrade-request")
 	})
 }
 

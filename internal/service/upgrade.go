@@ -19,7 +19,10 @@ import (
 // automatic Upgrade, until it has read how that Upgrade ended.
 const automaticUpgradeFile = "upgrade-automatic"
 
-const automaticUpgradeBlockerFile = "upgrade-automatic-blocker"
+const (
+	automaticUpgradeBlockerFile  = "upgrade-automatic-blocker"
+	automaticUpgradeNotifiedFile = "upgrade-suspension-notified"
+)
 
 // UpgradeResult is how the last Upgrade ended.
 type UpgradeResult struct {
@@ -65,8 +68,9 @@ func (b *UpgradeBlocker) Error() string { return b.Message }
 func (b *UpgradeBlocker) Unwrap() error { return domain.ErrConflict }
 
 const (
-	UpgradePathBlocker    = "upgrade_path"
-	UpgradeReceiptBlocker = "verification_receipt"
+	UpgradePathBlocker      = "upgrade_path"
+	UpgradeReceiptBlocker   = "verification_receipt"
+	UpgradeSuspendedBlocker = "automatic_suspended"
 )
 
 // UpgradeStatus is what the Upgrades panel shows.
@@ -82,8 +86,11 @@ type UpgradeStatus struct {
 	// WaitingFor is the work a waiting Upgrade waits for.
 	WaitingFor UpgradeWork
 	// Last is how the last Upgrade ended, nil before any.
-	Last      *UpgradeResult
-	Automatic bool
+	Last            *UpgradeResult
+	Automatic       bool
+	SuspendedReason string
+	ResumePending   bool
+	RecoveryMode    bool
 }
 
 // requestPoll is how often a Deployment held by a running Upgrade, and
@@ -105,11 +112,12 @@ type UpgradeService struct {
 	verification  *InstallationBackupVerificationService
 	turns         *Turns
 	// version is the running binary's: a Release, or (devel).
-	version string
-	now     func() time.Time
-	after   func(time.Duration) <-chan time.Time
-	log     *slog.Logger
-	dataDir string
+	version    string
+	now        func() time.Time
+	after      func(time.Duration) <-chan time.Time
+	log        *slog.Logger
+	dataDir    string
+	recovering bool
 
 	mu   sync.Mutex
 	last ReleaseCheck
@@ -129,16 +137,17 @@ type UpgradeDeps struct {
 	Now     func() time.Time
 	// After times the looks at whether the root runner is done; nil is
 	// time.After.
-	After   func(time.Duration) <-chan time.Time
-	Log     *slog.Logger
-	DataDir string // keeps the automatic Upgrade marker across restarts
+	After        func(time.Duration) <-chan time.Time
+	Log          *slog.Logger
+	DataDir      string // keeps the automatic Upgrade marker across restarts
+	RecoveryMode bool
 }
 
 func NewUpgradeService(d UpgradeDeps) *UpgradeService {
 	if d.After == nil {
 		d.After = time.After
 	}
-	s := &UpgradeService{releases: d.Releases, settings: d.Settings, runner: d.Runner, notifications: d.Notifications, verification: d.Verification, turns: d.Turns, version: d.Version, now: d.Now, after: d.After, log: d.Log, dataDir: d.DataDir}
+	s := &UpgradeService{releases: d.Releases, settings: d.Settings, runner: d.Runner, notifications: d.Notifications, verification: d.Verification, turns: d.Turns, version: d.Version, now: d.Now, after: d.After, log: d.Log, dataDir: d.DataDir, recovering: d.RecoveryMode}
 	s.turns.FollowUpgrades(s.running, s.after)
 	return s
 }
@@ -157,7 +166,7 @@ func (s *UpgradeService) cantUpgrade() domain.CantUpgrade {
 
 // Status is what the Upgrades panel shows.
 func (s *UpgradeService) Status(ctx context.Context) (UpgradeStatus, error) {
-	st := UpgradeStatus{Running: s.version, CantUpgrade: s.cantUpgrade(), Check: s.checkedRelease()}
+	st := UpgradeStatus{Running: s.version, CantUpgrade: s.cantUpgrade(), Check: s.checkedRelease(), RecoveryMode: s.recovering}
 	st.State, st.WaitingFor = s.turns.UpgradeState()
 	st.Newer = len(st.Check.Path) > 0
 	st.Blocker = s.prerequisite(ctx, st.Check)
@@ -165,12 +174,33 @@ func (s *UpgradeService) Status(ctx context.Context) (UpgradeStatus, error) {
 	if st.Last, err = s.runner.Result(); err != nil {
 		return st, err
 	}
+	st.SuspendedReason, err = s.runner.Suspension()
+	if err != nil {
+		return st, err
+	}
+	st.ResumePending = s.runner.ResumePending()
 	st.Automatic, err = s.settings.AutomaticUpgrades(ctx)
 	return st, err
 }
 
 func (s *UpgradeService) SetAutomatic(ctx context.Context, on bool) error {
+	if on {
+		reason, err := s.runner.Suspension()
+		if err != nil {
+			return err
+		}
+		if reason != "" {
+			return fmt.Errorf("%w: automatic Upgrades are suspended; explicitly resume them in Upgrades", domain.ErrConflict)
+		}
+	}
 	return s.settings.SetAutomaticUpgrades(ctx, on)
+}
+
+func (s *UpgradeService) ResumeAutomatic(reason string) error {
+	if s.recovering || s.cantUpgrade() != "" || s.busy() {
+		return fmt.Errorf("%w: finish Recovery Mode and any pending Upgrade before resuming automatic Upgrades", domain.ErrConflict)
+	}
+	return s.runner.RequestResume(reason)
 }
 
 // running says whether an Upgrade is asked for and not yet done: the
@@ -222,7 +252,7 @@ func (s *UpgradeService) RequestUpgrade(ctx context.Context) error {
 	if len(check.Path) == 0 {
 		return fmt.Errorf("%w: no newer Release found to Upgrade to", domain.ErrConflict)
 	}
-	return s.queueUpgrade(context.WithoutCancel(ctx), check.Latest)
+	return s.queueUpgrade(context.WithoutCancel(ctx), check.Latest, false)
 }
 
 func (s *UpgradeService) checkedRelease() ReleaseCheck {
@@ -253,8 +283,17 @@ func (s *UpgradeService) receiptBlocker(ctx context.Context) *UpgradeBlocker {
 	return &UpgradeBlocker{Reason: status.Reason, Message: status.Message + " If the Recovery Kit is lost, replace it, then capture and verify a new Installation Backup."}
 }
 
-func (s *UpgradeService) queueUpgrade(ctx context.Context, release string) error {
+func (s *UpgradeService) queueUpgrade(ctx context.Context, release string, automatic bool) error {
 	return s.turns.Upgrade(func() error {
+		if automatic {
+			reason, err := s.runner.Suspension()
+			if err != nil {
+				return err
+			}
+			if reason != "" {
+				return domain.ErrConflict
+			}
+		}
 		check := s.checkedRelease()
 		if len(check.Path) == 0 || check.Latest != release {
 			return &UpgradeBlocker{Reason: UpgradePathBlocker, Message: "The next supported Upgrade step changed while waiting. Check Releases and request the supported step again."}
@@ -263,7 +302,7 @@ func (s *UpgradeService) queueUpgrade(ctx context.Context, release string) error
 			return blocker
 		}
 		// The root installer checks its baked path and the installed receipt again.
-		return s.runner.Request(release)
+		return s.runner.Request(release, automatic)
 	}, func(err error) {
 		var blocker *UpgradeBlocker
 		if errors.As(err, &blocker) {
@@ -359,15 +398,16 @@ func findUpgradePath(running string, releases []Release) ReleaseCheck {
 // is read once the root runner ends it, after the restart too.
 func (s *UpgradeService) RunChecks(ctx context.Context, ticks <-chan time.Time) {
 	for {
-		var poll <-chan time.Time
-		if _, err := os.Stat(filepath.Join(s.dataDir, automaticUpgradeFile)); err == nil {
-			poll = s.after(requestPoll)
-		}
 		select {
-		case <-ticks:
+		case _, ok := <-ticks:
+			if !ok {
+				return
+			}
 			s.ReadAutomaticUpgrade(ctx)
-			s.upgradeAutomatically(ctx, s.CheckReleases(ctx))
-		case <-poll:
+			if !s.recovering {
+				s.upgradeAutomatically(ctx, s.CheckReleases(ctx))
+			}
+		case <-s.after(requestPoll):
 			s.ReadAutomaticUpgrade(ctx)
 		case <-ctx.Done():
 			return
@@ -398,6 +438,9 @@ func (s *UpgradeService) upgradeAutomatically(ctx context.Context, check Release
 	// The runner may have finished during the release check. Consume its
 	// result before replacing the marker for the next request.
 	s.ReadAutomaticUpgrade(ctx)
+	if reason, err := s.runner.Suspension(); err != nil || reason != "" {
+		return
+	}
 	blocker := s.prerequisite(ctx, check)
 	s.noteAutomaticBlocker(ctx, blocker, len(check.Path) != 0)
 	if blocker != nil || len(check.Path) == 0 {
@@ -409,7 +452,7 @@ func (s *UpgradeService) upgradeAutomatically(ctx context.Context, check Release
 		s.log.Error("automatic Upgrade", "to", check.Latest, "err", err)
 		return
 	}
-	if err := s.queueUpgrade(ctx, check.Latest); err != nil {
+	if err := s.queueUpgrade(ctx, check.Latest, true); err != nil {
 		os.Remove(marker)
 		if errors.As(err, &blocker) {
 			s.noteAutomaticBlocker(ctx, blocker, false)
@@ -453,10 +496,12 @@ func (s *UpgradeService) noteAutomaticBlocker(ctx context.Context, blocker *Upgr
 	}
 }
 
-// ReadAutomaticUpgrade reads how the automatic Upgrade asked for ended,
-// once the root runner is done with it, and notifies when deferred or failed. An
-// Upgrade the Admin started notifies no one: they are watching it.
+// ReadAutomaticUpgrade publishes durable suspension and automatic deferrals.
 func (s *UpgradeService) ReadAutomaticUpgrade(ctx context.Context) {
+	s.notifySuspension(ctx)
+	if s.recovering {
+		return
+	}
 	marker := filepath.Join(s.dataDir, automaticUpgradeFile)
 	b, err := os.ReadFile(marker)
 	if errors.Is(err, os.ErrNotExist) || s.busy() {
@@ -483,6 +528,9 @@ func (s *UpgradeService) ReadAutomaticUpgrade(ctx context.Context) {
 		return
 	}
 	if r.Deferred != "" {
+		if r.Deferred == UpgradeSuspendedBlocker {
+			return // the durable suspension has its own Notification
+		}
 		blocker := &UpgradeBlocker{Reason: r.Deferred, Message: r.Error}
 		if r.Deferred == UpgradeReceiptBlocker {
 			if live := s.receiptBlocker(ctx); live != nil {
@@ -493,16 +541,33 @@ func (s *UpgradeService) ReadAutomaticUpgrade(ctx context.Context) {
 		return
 	}
 	s.noteAutomaticBlocker(ctx, nil, false)
-	if r.OK {
+}
+
+func (s *UpgradeService) notifySuspension(ctx context.Context) {
+	if s.runner.ResumePending() {
 		return
 	}
-	msg := fmt.Sprintf("The automatic Upgrade from %s to %s failed", r.From, r.To)
-	if r.Step != "" {
-		msg += " at " + r.Step
+	reason, err := s.runner.Suspension()
+	if err != nil {
+		s.log.Error("read automatic Upgrade suspension", "err", err)
+		return
+	}
+	marker := filepath.Join(s.dataDir, automaticUpgradeNotifiedFile)
+	if reason == "" {
+		if err := os.Remove(marker); err != nil && !errors.Is(err, os.ErrNotExist) {
+			s.log.Error("clear the automatic Upgrade suspension notification marker", "err", err)
+		}
+		return
+	}
+	if previous, _ := os.ReadFile(marker); string(previous) == reason {
+		return
 	}
 	subject := domain.NotificationSubject{ID: "upgrade", Name: "Upgrades"}
-	// Its marker is gone: a stop now must not lose the Notification.
-	if err := s.notifications.Notify(context.WithoutCancel(ctx), domain.NotificationUpgradeFailed, subject, msg+": "+r.Error); err != nil {
-		s.log.Error("automatic Upgrade: notify its failure", "err", err)
+	if err := s.notifications.Notify(context.WithoutCancel(ctx), domain.NotificationUpgradeFailed, subject, "Automatic Upgrades suspended. "+reason); err != nil {
+		s.log.Error("notify automatic Upgrade suspension", "err", err)
+		return
+	}
+	if err := os.WriteFile(marker, []byte(reason), 0o600); err != nil {
+		s.log.Error("record automatic Upgrade suspension notification", "err", err)
 	}
 }

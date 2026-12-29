@@ -72,6 +72,9 @@ func (s *NotificationService) webhook(ctx context.Context) (*url.URL, error) {
 // sendToWebhook sends n to the Notification Webhook, if one is set, in
 // the background, so a slow or broken one never holds up what failed.
 func (s *NotificationService) sendToWebhook(ctx context.Context, n domain.Notification) {
+	if s.webhookSender == nil {
+		return
+	}
 	u, err := s.webhook(ctx)
 	if err != nil {
 		s.log.Error("read the notification webhook", "err", err)

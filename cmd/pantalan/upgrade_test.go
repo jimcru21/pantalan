@@ -14,6 +14,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/pantalan/pantalan/internal/upgrader"
 )
 
 func TestUpgradeCommandRecordsInstallerOutcome(t *testing.T) {
@@ -75,8 +77,20 @@ func TestUpgradeCommandRecordsInstallerOutcome(t *testing.T) {
 				world:  World{Clock: func() time.Time { return time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC) }},
 			}
 
-			if code := runUpgrade(t.Context(), inv, "v1.2.0"); code != c.code {
+			runner := upgrader.Files{Dir: dir, SuspensionPath: filepath.Join(dir, "automatic-upgrades-suspended")}
+			if code := runUpgrade(t.Context(), inv, "v1.2.0", runner); code != c.code {
 				t.Fatalf("exit code = %d, want %d (stderr %q)", code, c.code, stderr.String())
+			}
+			reason, err := runner.Suspension()
+			if err != nil {
+				t.Fatal(err)
+			}
+			var wantReason string
+			if c.code != 0 && c.deferred == "" {
+				wantReason = "The Upgrade from v1.2.0 to v1.3.0 failed at Installing packages: the installer failed: exit status 3"
+			}
+			if reason != wantReason {
+				t.Errorf("suspension = %q, want %q", reason, wantReason)
 			}
 
 			if _, err := os.Lstat(request); !errors.Is(err, os.ErrNotExist) {

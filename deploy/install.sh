@@ -38,6 +38,7 @@ ENV_FILE=$CONFIG_DIR/pantalan.env
 # Written once an install has run to its end, its firewall step included: the
 # env file is there earlier, so it doesn't tell a finished install.
 FINISHED_FILE=$CONFIG_DIR/installed
+UPGRADE_SUSPENSION=$CONFIG_DIR/automatic-upgrades-suspended
 DATA_DIR=/var/lib/pantalan
 LOCAL_RECOVERY_DIR=/var/lib/pantalan-recovery
 UNIT_FILE=/etc/systemd/system/pantalan.service
@@ -102,6 +103,7 @@ VERSION=
 UPGRADED_FROM=       # the older version installed before, on an upgrade
 UPGRADE_RECEIPT_EXEMPT=0 # set only after accepting the source of a bootstrap Upgrade
 UPGRADE_DEFERRED=
+UPGRADE_ATTEMPT=
 ARCH=
 OS_ID=
 OS_CODENAME=
@@ -425,6 +427,17 @@ stop_log() {
 
 on_exit() {
 	oe_code=$?
+	if [ -n "$UPGRADED_FROM" ]; then
+		if [ "$oe_code" -eq 0 ] || [ -n "$UPGRADE_DEFERRED" ] ||
+			suspend_automatic_upgrades "The Upgrade from $UPGRADED_FROM to $VERSION failed during $STEP. See $LOG_FILE or the installer's output."; then
+			if [ -n "$UPGRADE_ATTEMPT" ]; then
+				rm -f "$UPGRADE_SUSPENSION.attempt"
+				sync -f "$CONFIG_DIR"
+			fi
+		else
+			warn "Could not write the automatic Upgrade suspension to $UPGRADE_SUSPENSION."
+		fi
+	fi
 	if [ "$oe_code" -ne 0 ] && [ -z "$UPGRADE_DEFERRED" ]; then
 		printf '\npantalan-install: failed during "%s".\n' "$STEP" >&2
 		[ -z "$TEE_PID" ] || printf 'The full log is %s.\n' "$LOG_FILE" >&2
@@ -632,6 +645,33 @@ check_upgrade_receipt() {
 	defer_upgrade 43 "${cur_error:-The installed Release could not confirm a fresh Verification receipt.}"
 }
 
+# Publish only complete, root-owned reasons. Retain the first unresolved one.
+suspend_automatic_upgrades() (
+	path_present "$UPGRADE_SUSPENSION" && return 0
+	su_tmp=$(mktemp "$CONFIG_DIR/.upgrade-suspended.XXXXXX") || return
+	trap 'rm -f "$su_tmp"' EXIT
+	printf '%s\n' "$1" >"$su_tmp" &&
+		chmod 0644 "$su_tmp" && sync -f "$su_tmp" &&
+		{ ln "$su_tmp" "$UPGRADE_SUSPENSION" || path_present "$UPGRADE_SUSPENSION"; } &&
+		sync -f "$CONFIG_DIR"
+)
+
+# A catchable failure records its step in on_exit. A power loss or SIGKILL
+# instead leaves this locked marker, which becomes readable as a failure.
+begin_upgrade_attempt() {
+	path_present "$UPGRADE_SUSPENSION" || path_present "$UPGRADE_SUSPENSION.attempt" || {
+		bu_tmp=$(mktemp "$CONFIG_DIR/.upgrade-attempt.XXXXXX")
+		exec 6<>"$bu_tmp"
+		flock -x 6
+		printf '%s\n' "The Upgrade from $UPGRADED_FROM to $VERSION was interrupted. Check the service and installer logs before resuming." >&6
+		chmod 0644 "$bu_tmp"
+		sync -f "$bu_tmp"
+		mv -f "$bu_tmp" "$UPGRADE_SUSPENSION.attempt"
+		sync -f "$CONFIG_DIR"
+		UPGRADE_ATTEMPT=1
+	}
+}
+
 # The root runner recognizes these preflight exits as deferrals, not failures.
 defer_upgrade() {
 	UPGRADE_DEFERRED=1
@@ -809,7 +849,19 @@ check_port() {
 run_release_installer() (
 	check_tools
 	ri_dir=$(mktemp -d /tmp/pantalan-install.XXXXXX)
-	trap 'rm -rf "$ri_dir"' EXIT
+	ri_installed=$(installed_version || :)
+	ri_attempt=
+	if is_release_tag "$ri_installed" && [ "$ri_installed" != "$VERSION" ] &&
+		[ "$(printf '%s\n%s\n' "$ri_installed" "$VERSION" | LC_ALL=C sort -V | tail -n 1)" = "$VERSION" ]; then
+		ri_attempt=1
+	fi
+	trap 'ri_status=$?
+		if [ "$ri_status" -ne 0 ] && [ -n "$ri_attempt" ]; then
+			suspend_automatic_upgrades "The Upgrade from $ri_installed to $VERSION could not download or verify its installer." ||
+				warn "Could not write the automatic Upgrade suspension to $UPGRADE_SUSPENSION."
+		fi
+		rm -rf "$ri_dir"
+		exit "$ri_status"' EXIT
 	ri_base=$RELEASE_BASE_URL/$VERSION
 	fetch "$ri_base/install.sh" "$ri_dir/install.sh"
 	fetch "$ri_base/SHA256SUMS" "$ri_dir/SHA256SUMS"
@@ -818,6 +870,7 @@ run_release_installer() (
 		die "checksum mismatch for install.sh in $VERSION. Nothing was installed."
 	grep -Fxq "DEFAULT_VERSION=$VERSION" "$ri_dir/install.sh" ||
 		die "install.sh from $VERSION doesn't declare that release. Nothing was installed."
+	ri_attempt= # the verified target installer owns eligibility and outcomes from here
 	if ri_installed=$(installed_version); then
 		require_release_binary "$ri_installed"
 		if [ "$ri_installed" != "$VERSION" ] &&
@@ -1190,6 +1243,7 @@ Documentation=$REPO_URL
 
 [Path]
 PathExists=$DATA_DIR/upgrade-request
+PathExists=$DATA_DIR/upgrade-resume-request
 
 [Install]
 WantedBy=multi-user.target
@@ -2124,7 +2178,12 @@ turn_on_live_restore() {
 lock_installer() {
 	(umask 077; : >>"$INSTALLER_LOCK")
 	exec 7<"$INSTALLER_LOCK"
-	flock -n 7 || die "another Pantalan installer is running; try again"
+	if ! flock -n 7; then
+		if [ -n "${PANTALAN_UPGRADE_FROM:-}" ]; then
+			defer_upgrade 45 "Another Pantalan installer or recovery is running; try again."
+		fi
+		die "another Pantalan installer is running; try again"
+	fi
 }
 
 path_present() { [ -e "$1" ] || [ -L "$1" ]; }
@@ -2453,6 +2512,10 @@ main() {
 	refuse_ordinary_restore
 	if [ -z "$OPT_UNINSTALL$OPT_PURGE" ]; then
 		resolve_version
+		if [ -n "${PANTALAN_AUTOMATIC_UPGRADE:-}" ] &&
+			{ path_present "$UPGRADE_SUSPENSION" || path_present "$UPGRADE_SUSPENSION.attempt"; }; then
+			defer_upgrade 44 "Automatic Upgrades are suspended. Review the reason and explicitly resume them."
+		fi
 		if [ -n "${PANTALAN_UPGRADE_FROM:-}" ] && [ "$(installed_version || :)" != "$PANTALAN_UPGRADE_FROM" ]; then
 			defer_upgrade 42 "The installed Release changed while this Upgrade was waiting. Check Releases and request the supported step again."
 		fi
@@ -2481,6 +2544,7 @@ main() {
 	collect_inputs
 	if [ -n "$UPGRADED_FROM" ]; then
 		step "Capturing a Local recovery point"
+		begin_upgrade_attempt
 		capture_recovery_point
 	fi
 	restore_clean_work

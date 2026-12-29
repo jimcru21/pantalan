@@ -13,6 +13,7 @@ import {
   RecoveryAdoptedPrefix,
   RecoveryAvailable,
   RecoveryConflict,
+  RecoveryContainerExited,
   RecoveryContainerRunning,
   RecoveryDeployStateless,
   RecoveryEmptyPrefix,
@@ -21,6 +22,7 @@ import {
   RecoveryNodeMissing,
   RecoveryPublishNodeRoutes,
   RecoveryRecreateEphemeral,
+  RecoveryReconcileNodeAgent,
   RecoveryRestoreAppData,
   RecoveryRestoreDatabaseData,
   RecoveryRoutesReviewed,
@@ -108,10 +110,12 @@ export function RecoveryNodes({
   inventory,
   state,
   disabled,
+  restoredRelease,
 }: {
   inventory: RecoveryInspection;
   state: RecoveryState;
   disabled: boolean;
+  restoredRelease?: string;
 }) {
   return (
     <Rows>
@@ -120,8 +124,15 @@ export function RecoveryNodes({
         const connected = node.status === RecoveryAvailable && node.state === NodeReady;
         const orphans = inventory.orphans.filter((o) => o.node_id === id);
         const volumes = inventory.orphan_volumes.filter((v) => v.node_id === id);
-        const unresolved = !connected || !!(orphans.length || volumes.length);
         const acknowledged = nodeResolution(state, id) === RecoveryAcknowledged;
+        const mismatched =
+          !!restoredRelease && id !== FirstNodeID && node.agent_release !== restoredRelease;
+        const unresolved =
+          !connected || mismatched || acknowledged || !!(orphans.length || volumes.length);
+        const canReconcile =
+          state.activated &&
+          (mismatched || acknowledged) &&
+          (id === FirstNodeID ? connected : !!node.agent_release);
         const canPublish =
           id !== FirstNodeID &&
           node.role === NodeRoleApp &&
@@ -146,6 +157,22 @@ export function RecoveryNodes({
                   ? "Unavailable to inspection"
                   : `Unavailable (${node.state.replaceAll("_", " ")})`}
             </p>
+            {restoredRelease && id !== FirstNodeID && node.agent_release && (
+              <p className="m-0">
+                Node agent: <code className="font-mono">{node.agent_release}</code>
+                {mismatched && (
+                  <>
+                    {" "}
+                    · restored Release: <code className="font-mono">{restoredRelease}</code>
+                  </>
+                )}
+              </p>
+            )}
+            {node.agent_update && (
+              <p className="m-0" role="status">
+                {node.agent_update}
+              </p>
+            )}
             {!!orphans.length && <Evidence heading="Unrecognized containers" observed={orphans} />}
             {!!volumes.length && (
               <p className="m-0">
@@ -172,6 +199,20 @@ export function RecoveryNodes({
                         id,
                         label: "Acknowledge and leave blocked",
                         accessibleName: `Acknowledge Node ${id}`,
+                      },
+                    ]
+                  : []),
+                ...(canReconcile
+                  ? [
+                      {
+                        action: RecoveryReconcileNodeAgent,
+                        id,
+                        token: node.agent_release,
+                        label: mismatched ? "Reconcile Node agent" : "Review reconnected Node",
+                        accessibleName: `Reconcile Node ${id}`,
+                        attestation: mismatched
+                          ? "Replaces only the Node agent with the restored Release; it does not replace Docker workloads"
+                          : "Clears this Node's acknowledgement so its workloads can be reviewed individually",
                       },
                     ]
                   : []),
@@ -208,7 +249,9 @@ export function RecoveryNodes({
 export function appVerified(a: RecoveryAppInspection, state: RecoveryState) {
   return (
     appCanAdopt(a) &&
-    appResolution(state, a.app_id) === RecoveryAdoptedPrefix + a.saved_container_id
+    nodeResolution(state, a.node_id) !== RecoveryAcknowledged &&
+    (!a.saved_node_id || nodeResolution(state, a.saved_node_id) !== RecoveryAcknowledged) &&
+    appResolution(state, a.app_id) === RecoveryAdoptedPrefix + (a.saved_container_id ?? "")
   );
 }
 
@@ -222,11 +265,14 @@ export function appAcknowledged(app: RecoveryAppInspection, state: RecoveryState
 
 function appCanAdopt(a: RecoveryAppInspection) {
   return (
-    a.status === RecoveryExact &&
-    !!a.saved_container_id &&
-    !a.missing_volume_ids.length &&
-    a.observed.length === 1 &&
-    a.observed[0]?.container.state === RecoveryContainerRunning
+    a.idle ||
+    (!a.restored_stopped &&
+      a.status === RecoveryExact &&
+      !!a.saved_container_id &&
+      !a.missing_volume_ids.length &&
+      a.observed.length === 1 &&
+      a.observed[0]?.container.state ===
+        (a.saved_stopped ? RecoveryContainerExited : RecoveryContainerRunning))
   );
 }
 
@@ -243,8 +289,14 @@ export function AppRecovery({
   const resolution = appResolution(state, id);
   const verified = appVerified(app, state);
   const acknowledged = appAcknowledged(app, state);
+  const nodeHeld =
+    nodeResolution(state, app.node_id) === RecoveryAcknowledged ||
+    (!!app.saved_node_id && nodeResolution(state, app.saved_node_id) === RecoveryAcknowledged);
   const absent =
-    app.status === RecoveryMissing && (!app.saved_node_id || app.saved_node_id === app.node_id);
+    !nodeHeld &&
+    !app.idle &&
+    app.status === RecoveryMissing &&
+    (!app.saved_node_id || app.saved_node_id === app.node_id);
   const missing = app.missing_volume_ids;
   const token = [...missing].sort().join(",");
   const approval = missing.length
@@ -267,12 +319,14 @@ export function AppRecovery({
       status={verified ? "verified" : acknowledged ? "acknowledged" : "required"}
     >
       <p className="m-0">
-        <NodeName id={app.node_id} /> · {inventoryMessage[app.status]}
+        <NodeName id={app.node_id} /> ·{" "}
+        {app.idle
+          ? "No saved or observed Deployment. Review the App before leaving it undeployed."
+          : inventoryMessage[app.status]}
       </p>
       {app.saved_deployment_id && (
         <p className="m-0 text-meta text-muted-foreground">
-          The Installation Backup recorded Deployment{" "}
-          <code className="font-mono">{app.saved_deployment_id}</code> on{" "}
+          Saved Deployment <code className="font-mono">{app.saved_deployment_id}</code> on{" "}
           <NodeName id={app.saved_node_id ?? app.node_id} />
           {app.saved_container_id && (
             <>
@@ -341,13 +395,17 @@ export function AppRecovery({
                 },
               ]
             : []),
-          ...(!verified && appCanAdopt(app)
+          ...(!nodeHeld && !verified && appCanAdopt(app)
             ? [
                 {
                   action: RecoveryAdoptApp,
                   id,
                   token: app.saved_container_id,
-                  label: "Adopt observed App",
+                  label: app.idle
+                    ? "Keep App undeployed"
+                    : app.saved_stopped
+                      ? "Adopt stopped App"
+                      : "Adopt observed App",
                 },
               ]
             : []),
@@ -403,16 +461,18 @@ export function DatabaseRecovery({
 }) {
   const id = db.database_id;
   const container = db.observed.length === 1 ? db.observed[0]?.container : undefined;
+  const nodeHeld = nodeResolution(state, db.node_id) === RecoveryAcknowledged;
   const canAdopt =
+    !nodeHeld &&
     db.status === RecoveryUnverified &&
-    container?.state === RecoveryContainerRunning &&
+    container?.state === (db.saved_stopped ? RecoveryContainerExited : RecoveryContainerRunning) &&
     (!db.volume_name || db.volume_present);
   const resolution = databaseResolution(state, id);
   const verified = canAdopt && resolution === RecoveryAdoptedPrefix + container.id;
   const acknowledged =
     resolution === RecoveryAcknowledged ||
     nodeResolution(state, db.node_id) === RecoveryAcknowledged;
-  const canStart = db.status === RecoveryMissing && !db.observed.length;
+  const canStart = !nodeHeld && db.status === RecoveryMissing && !db.observed.length;
   const empty = !!db.volume_name && !db.volume_present;
   const label = empty
     ? "Start with empty storage"
@@ -469,7 +529,7 @@ export function DatabaseRecovery({
                   action: RecoveryAdoptDatabase,
                   id,
                   token: container.id,
-                  label: "Adopt observed Database",
+                  label: db.saved_stopped ? "Adopt stopped Database" : "Adopt observed Database",
                 },
               ]
             : []),

@@ -31,7 +31,11 @@ export function RecoveryPage() {
   const state = checklist?.state;
   const disabled = query.isError || !!state?.complete;
   const inventory = checklist?.inventory;
-  const canActivate = !!(state?.access_reviewed && state.original_fenced && state.public_ip);
+  const localPoint = checklist?.local_point;
+  const canActivate = !!(
+    state?.access_reviewed &&
+    (localPoint || (state.original_fenced && state.public_ip))
+  );
   return (
     <Page
       title="Recovery checklist"
@@ -55,8 +59,16 @@ export function RecoveryPage() {
         <>
           <p className={guidance}>
             Review what is actually running before bringing this installation back into service.
-            Restored records describe the Installation Backup, not current availability. Pantalan
-            does not automatically relocate workloads or restore data.
+            {localPoint ? (
+              <>
+                Release <code className="font-mono">{checklist.restored_release}</code> was restored
+                from Local recovery point <code className="font-mono">{localPoint}</code>. Newer
+                Deployments and writes can still exist on the Nodes. Pantalan will not replace
+                surviving workloads to match restored records.
+              </>
+            ) : (
+              "Restored records describe the Installation Backup, not current availability. Pantalan does not automatically relocate workloads or restore data."
+            )}
           </p>
           <Panel title="Identity and access">
             <div className={body}>
@@ -64,15 +76,23 @@ export function RecoveryPage() {
               <p className={guidance}>
                 Review the Admin account in <Link to="/settings/account">Account settings</Link>.
                 Check <code className="font-mono">PANTALAN_ADMIN_TOKEN</code> in{" "}
-                <code className="font-mono">/etc/pantalan/pantalan.env</code> on the replacement
-                Node. If the restored Token was revoked or exposed, replace it, restart Pantalan,
-                and update authorized API clients before marking access reviewed. Verify Node trust.
-                Old Dashboard sessions cannot sign in.
+                <code className="font-mono">/etc/pantalan/pantalan.env</code> on this Node. If the
+                restored Token was revoked or exposed, replace it, restart Pantalan, and update
+                authorized API clients before marking access reviewed. Verify Node trust. Old
+                Dashboard sessions cannot sign in.
               </p>
-              <p className={guidance}>
-                Fence the original Node before activating: shut it down or isolate it from traffic,
-                agents and shared services. Pantalan cannot verify fencing for you.
-              </p>
+              {localPoint ? (
+                <p className={guidance}>
+                  If the restored Admin password is no longer safe, rotate it in Account settings.
+                  Review Database passwords, App secrets, registry credentials and Node keys
+                  separately. Do not overwrite credentials still in use by surviving workloads.
+                </p>
+              ) : (
+                <p className={guidance}>
+                  Fence the original Node before activating: shut it down or isolate it from
+                  traffic, agents and shared services. Pantalan cannot verify fencing for you.
+                </p>
+              )}
               {state.access_reviewed && (
                 <p className="m-0" role="status">
                   Access review acknowledged.
@@ -83,7 +103,7 @@ export function RecoveryPage() {
                   Original Node fencing acknowledged.
                 </p>
               )}
-              {(!state.access_reviewed || !state.original_fenced) && (
+              {(!state.access_reviewed || (!localPoint && !state.original_fenced)) && (
                 <p className="m-0 font-semibold text-warn">Action required</p>
               )}
               <RecoveryActions
@@ -99,7 +119,7 @@ export function RecoveryPage() {
                         },
                       ]
                     : []),
-                  ...(!state.original_fenced
+                  ...(!localPoint && !state.original_fenced
                     ? [
                         {
                           action: RecoveryFenceOriginal,
@@ -129,7 +149,12 @@ export function RecoveryPage() {
                 not evidence that its workloads or data are missing.
               </p>
             </div>
-            <RecoveryNodes inventory={inventory} state={state} disabled={disabled} />
+            <RecoveryNodes
+              inventory={inventory}
+              state={state}
+              disabled={disabled}
+              restoredRelease={checklist.restored_release}
+            />
           </Panel>
           <Panel title="Workloads and missing data">
             <div className={body}>
@@ -183,7 +208,12 @@ export function RecoveryPage() {
           </Panel>
           <Panel title="Public IP and DNS">
             <div className={body}>
-              <PublicIP key={state.public_ip} state={state} disabled={disabled} />
+              <PublicIP
+                key={state.public_ip}
+                state={state}
+                disabled={disabled}
+                local={!!localPoint}
+              />
               <p className={guidance}>
                 Review the current records and proposed changes for each Domain. Pantalan will not
                 replace conflicting records. If the replacement Node detects the wrong address, set{" "}
@@ -199,7 +229,15 @@ export function RecoveryPage() {
                 <p className="m-0" role="status">
                   <strong>Recovery complete.</strong> Run{" "}
                   <code className="font-mono">sudo systemctl restart pantalan.service</code> on the
-                  replacement Node to resume normal operation.
+                  {localPoint ? "installation Node" : "replacement Node"} to resume normal
+                  operation.
+                  {localPoint && (
+                    <>
+                      {" "}
+                      Automatic Upgrades stay suspended until you explicitly resume them under{" "}
+                      <Link to="/settings#upgrades">Upgrades</Link>.
+                    </>
+                  )}
                 </p>
               ) : (
                 <>
@@ -221,7 +259,9 @@ export function RecoveryPage() {
                     <p className="m-0">
                       {canActivate
                         ? "Activate to allow reviewed resources to resume. Unresolved resources stay blocked."
-                        : "Action required: review access, acknowledge fencing, and confirm the replacement Public IP before activating."}
+                        : localPoint
+                          ? "Action required: review the risk of revived credentials before activating."
+                          : "Action required: review access, acknowledge fencing, and confirm the replacement Public IP before activating."}
                     </p>
                   )}
                   <p className={guidance}>
@@ -239,7 +279,7 @@ export function RecoveryPage() {
                             {
                               action: RecoveryComplete,
                               label: "Check completion",
-                              disabled: !state.public_ip,
+                              disabled: !localPoint && !state.public_ip,
                             },
                           ]
                         : [
@@ -263,7 +303,15 @@ export function RecoveryPage() {
   );
 }
 
-function PublicIP({ state, disabled }: { state: RecoveryState; disabled: boolean }) {
+function PublicIP({
+  state,
+  disabled,
+  local,
+}: {
+  state: RecoveryState;
+  disabled: boolean;
+  local: boolean;
+}) {
   const [ip, setIP] = useState(state.public_ip);
   const change = useRecoveryDecision();
   const form = useRef<HTMLFormElement>(null);
@@ -274,10 +322,15 @@ function PublicIP({ state, disabled }: { state: RecoveryState; disabled: boolean
       <p className="m-0" role="status">
         {state.public_ip ? (
           <>
-            Confirmed replacement Public IP: <code className="font-mono">{state.public_ip}</code>
+            Confirmed {local ? "" : "replacement "}Public IP:{" "}
+            <code className="font-mono">{state.public_ip}</code>
           </>
         ) : (
-          <strong className="text-warn">Action required: confirm the replacement Public IP.</strong>
+          <strong className="text-warn">
+            {local
+              ? "Confirm the current Public IP before changing DNS or Certificates."
+              : "Action required: confirm the replacement Public IP."}
+          </strong>
         )}
       </p>
       {!state.complete && (
@@ -291,7 +344,10 @@ function PublicIP({ state, disabled }: { state: RecoveryState; disabled: boolean
           }}
         >
           {other && <FormAlert>{other}</FormAlert>}
-          <Field label="Replacement Public IPv4" error={byField.public_ip}>
+          <Field
+            label={local ? "Current Public IPv4" : "Replacement Public IPv4"}
+            error={byField.public_ip}
+          >
             {(control) => (
               <Input
                 {...control}

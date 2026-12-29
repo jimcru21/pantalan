@@ -50,7 +50,7 @@ func NewNotificationService(deps NotificationDeps) *NotificationService {
 // keeps only the newest hundred. Node status transitions and automatic
 // Upgrade deferrals are already deduplicated by condition.
 func (s *NotificationService) Notify(ctx context.Context, kind domain.NotificationKind, subject domain.NotificationSubject, message string) error {
-	hourly := kind != domain.NotificationNodeStatusWorse && kind != domain.NotificationUpgradeDeferred
+	hourly := kind != domain.NotificationNodeStatusWorse && kind != domain.NotificationUpgradeDeferred && kind != domain.NotificationUpgradeFailed
 	return s.notify(ctx, kind, subject, message, subject.ID, hourly)
 }
 

@@ -1360,12 +1360,18 @@ export interface Upgrade {
    * Automatic is whether the daily check takes the next supported hop.
    */
   automatic: boolean;
+  suspended_reason?: string;
+  resume_pending?: boolean;
+  recovery_mode?: boolean;
 }
 /**
  * AutomaticUpgrades is the body of PUT /api/v1/upgrade/automatic.
  */
 export interface AutomaticUpgrades {
   automatic: boolean;
+}
+export interface ResumeAutomaticUpgrades {
+  reason: string;
 }
 /**
  * UpgradeWork is what a waiting Upgrade waits for: the Deployments

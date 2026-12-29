@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -296,7 +297,11 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open shared SSH bans: %w", err)
 	}
-	notifications := service.NewNotificationService(service.NotificationDeps{Repo: store, Now: e.Now, Webhook: e.Webhook, After: e.After, Log: log})
+	webhook := e.Webhook
+	if e.RecoveryMode {
+		webhook = nil // do not send to a restored destination before review
+	}
+	notifications := service.NewNotificationService(service.NotificationDeps{Repo: store, Now: e.Now, Webhook: webhook, After: e.After, Log: log})
 	installationBackups := service.NewInstallationBackupService(service.InstallationBackupDeps{
 		Store: store, Keys: store, Destinations: store, Capture: e.InstallationBackupCapture,
 		Upload: e.BackupUpload, Notifications: notifications, DataDir: e.DataDir, Now: e.Now, Log: log,
@@ -369,7 +374,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		e.CertificatesMade(certificates)
 	}
 	backupVerification := service.NewInstallationBackupVerificationService(store, e.Version, e.Now)
-	upgrades := service.NewUpgradeService(service.UpgradeDeps{Releases: e.Releases, Settings: store, Runner: e.UpgradeRunner, Notifications: notifications, Verification: backupVerification, Turns: turns, Version: e.Version, Now: e.Now, After: e.After, Log: log, DataDir: e.DataDir})
+	upgrades := service.NewUpgradeService(service.UpgradeDeps{Releases: e.Releases, Settings: store, Runner: e.UpgradeRunner, Notifications: notifications, Verification: backupVerification, Turns: turns, Version: e.Version, Now: e.Now, After: e.After, Log: log, DataDir: e.DataDir, RecoveryMode: e.RecoveryMode})
 	// Listened on first: builds on the Build Node name images by the
 	// address it got.
 	var buildNodeRegistry net.Listener
@@ -404,7 +409,15 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	}
 	databases := service.NewDatabaseService(service.DatabaseDeps{Databases: store, Apps: store, Runtime: runtime, AppNodes: appNodes, Private: private, AdminTools: adminTools, BackupDir: e.BackupDir, BackupDestinations: store, BackupUpload: e.BackupUpload, BackupDownload: e.BackupDownload, RecoveryBackup: recoveryBackup, Projects: store, Notifications: notificationSender, Nodes: nodes, Turns: turns, Log: log, Now: e.Now, After: e.After})
 	if e.RecoveryMode {
-		recovery = service.NewRecoveryMode(store, appNodes, serving, databases)
+		reason, err := e.UpgradeRunner.Suspension()
+		if err != nil {
+			return nil, fmt.Errorf("identify the Local recovery point: %w", err)
+		}
+		point, local := strings.CutPrefix(reason, "local-recovery: ")
+		if !local {
+			point = ""
+		}
+		recovery = service.NewRecoveryMode(store, appNodes, serving, databases, point)
 	}
 	builders := nodes.Builders(e.Builders, e.BuildNodeBuilders, e.BuildNodeRegistry, r.BuildNodeRegistryRelay)
 	backupKeys := service.NewInstallationBackupKeyService(store, store)
@@ -524,11 +537,12 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 			return nil, fmt.Errorf("startup recovery of Installation Backups: %w", err)
 		}
 		pruneSessions(ctx, log, admins)
-		upgrades.ReadAutomaticUpgrade(ctx)
 		if err := nodeSetup.Recover(ctx); err != nil {
 			return nil, fmt.Errorf("startup recovery of Node setups: %w", err)
 		}
 	}
+
+	upgrades.ReadAutomaticUpgrade(ctx)
 
 	var buildNodeDocker net.Listener
 	if e.BuildNodeSocket != "" {
@@ -608,6 +622,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		r.adminTools = http.NotFoundHandler()
 		r.spawn(func() { e.Sampler.Run(ctx, e.SampleTicks) })
 		r.spawn(func() { databases.RunSchedule(ctx, e.BackupTicks) })
+		r.spawn(func() { upgrades.RunChecks(ctx, e.ReleaseTicks) })
 		r.spawn(func() { e.Queue.Run(ctx, e.Workers, deployer.Run, log) })
 		return r, nil
 	}

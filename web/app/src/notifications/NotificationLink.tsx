@@ -98,7 +98,7 @@ const kinds: Record<NotificationKind, Kind> = {
   },
   // Settings' Upgrades panel shows how it failed.
   [NotificationUpgradeFailed]: {
-    title: "Automatic Upgrade failed",
+    title: "Upgrades need attention",
     page: () => ({ to: "/settings#upgrades", name: "Upgrades" }),
   },
 };

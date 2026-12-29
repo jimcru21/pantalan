@@ -928,8 +928,11 @@ type Release struct {
 // UpgradeRunner is the handoff to the root runner (ADR 0013).
 type UpgradeRunner interface {
 	Available() bool
+	Suspension() (string, error)
+	RequestResume(reason string) error
+	ResumePending() bool
 	// Request publishes a Release without replacing a pending request.
-	Request(release string) error
+	Request(release string, automatic bool) error
 	PendingSince() (time.Time, bool)
 	// DropRequest clears a stale request and returns its Release, if readable.
 	DropRequest() (string, error)

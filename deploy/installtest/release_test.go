@@ -79,10 +79,7 @@ func startReleaseServer(root, listenIP, fixtureOrigin string, tags []string, pre
 			return nil, nil, err
 		}
 	}
-	corruptTags := tags[:1]
-	if len(tags) == 4 { // the retention drill faults the first Upgrade, not the fresh install
-		corruptTags = tags[:2]
-	}
+	corruptTags := tags[:min(len(tags), 2)] // fresh install and first fixture Upgrade
 	for _, tag := range corruptTags {
 		if err := corruptRelease(filepath.Join(goodDir, tag), filepath.Join(root, corruptOrigin, tag), tag); err != nil {
 			return nil, nil, err

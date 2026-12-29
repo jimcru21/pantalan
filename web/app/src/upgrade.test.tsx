@@ -200,6 +200,32 @@ describe("the Upgrades panel", () => {
 });
 
 describe("automatic Upgrades", () => {
+  it("shows a durable suspension and submits its reason only on explicit resumption", async () => {
+    const reason = "local-recovery: 20261229T000000.000000000Z-v1.2.0";
+    const upgrade = anUpgrade({ automatic: true });
+    const resume = vi.fn(async (request: Request) => {
+      expect(await request.json()).toEqual({ reason });
+      return json<Upgrade>(upgrade);
+    });
+    const { user } = renderApp("/settings", {
+      api: {
+        ...upgradeApi({ ...upgrade, suspended_reason: reason }),
+        "POST /api/v1/upgrade/automatic/resume": resume,
+      },
+    });
+
+    const panel = within(await screen.findByRole("region", { name: "Upgrades" }));
+    expect(await panel.findByText(reason)).toBeVisible();
+    expect(panel.getByRole("switch", { name: "Automatic Upgrades" })).toBeDisabled();
+    expect(resume).not.toHaveBeenCalled();
+    const button = panel.getByRole("button", { name: "Resume automatic Upgrades" });
+    expect(button).toHaveAttribute("data-agent-confirm");
+    await user.click(button);
+    expect(await panel.findByText(/Check daily and take/)).toBeVisible();
+    expect(panel.queryByText(reason)).toBeNull();
+    expect(panel.getByRole("switch", { name: "Automatic Upgrades" })).toBeChecked();
+  });
+
   it("are switched on and off on the Upgrades panel", async () => {
     const sent: unknown[] = [];
     let automatic = false;

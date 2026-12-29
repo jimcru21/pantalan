@@ -258,6 +258,7 @@ func NewHandler(deps Deps) http.Handler {
 	api.HandleFunc("GET /api/v1/catalog", h.readCatalog)
 	api.HandleFunc("POST /api/v1/catalog/refresh", h.refreshCatalog)
 	api.HandleFunc("PUT /api/v1/upgrade/automatic", h.setAutomaticUpgrades)
+	api.HandleFunc("POST /api/v1/upgrade/automatic/resume", h.resumeAutomaticUpgrades)
 	api.HandleFunc("GET /api/v1/dashboard-domain", h.dashboardDomain)
 	api.HandleFunc("PUT /api/v1/dashboard-domain", h.setDashboardDomain)
 	api.HandleFunc("DELETE /api/v1/dashboard-domain", h.removeDashboardDomain)

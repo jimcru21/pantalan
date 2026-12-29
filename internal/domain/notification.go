@@ -43,9 +43,7 @@ const (
 	// failed, or was cut off by a stop, so the Node is gone; its subject
 	// is that Node, whose setup log is still kept.
 	NotificationNodeSetupFailed NotificationKind = "node_setup_failed"
-	// NotificationUpgradeFailed is an automatic Upgrade that failed, read
-	// from the root runner's result; an Upgrade the Admin started makes
-	// none.
+	// NotificationUpgradeFailed reports automatic Upgrade suspension after a failure or Local recovery.
 	NotificationUpgradeFailed NotificationKind = "upgrade_failed"
 	// NotificationUpgradeDeferred is an unmet prerequisite for an automatic Upgrade.
 	NotificationUpgradeDeferred NotificationKind = "upgrade_deferred"

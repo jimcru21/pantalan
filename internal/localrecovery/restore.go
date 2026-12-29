@@ -14,11 +14,9 @@ import (
 	"syscall"
 
 	"github.com/pantalan/pantalan/internal/installationstate"
-	"golang.org/x/sys/unix"
 )
 
 const (
-	installerLock  = "/run/pantalan-installer.lock"
 	pendingRestore = Directory + "/restore-in-progress"
 	recoveryBoot   = "pantalan-recovery-v1"
 	bootOverride   = "zz-pantalan-local-recovery.conf"
@@ -55,14 +53,11 @@ func CheckRestore(ctx context.Context, point Point) error {
 // Restore revalidates the confirmed point while holding the same lock as the
 // installer. The durable systemd fence stays in place if publication fails.
 func Restore(ctx context.Context, id string) error {
-	fd, err := unix.Open(installerLock, unix.O_CREAT|unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
+	unlock, err := installationstate.LockInstaller()
 	if err != nil {
 		return err
 	}
-	defer unix.Close(fd)
-	if err := unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB); err != nil {
-		return fmt.Errorf("another Pantalan installer or recovery is running; retry: %w", err)
-	}
+	defer unlock()
 	point, err := Validate(ctx, id)
 	if err != nil {
 		return err
@@ -184,7 +179,7 @@ func publishPoint(ctx context.Context, point Point, owner *syscall.Stat_t) error
 	if err := copyRestoreFile(filepath.Join(scratch, "recovery-mode"), DataDir+"/recovery-mode", Member{Mode: 0o644}); err != nil {
 		return err
 	}
-	for _, name := range []string{dbPath + "-wal", dbPath + "-shm", dbPath + "-journal", dataPath + "upgrade-request"} {
+	for _, name := range []string{dbPath + "-wal", dbPath + "-shm", dbPath + "-journal", dataPath + "upgrade-request", dataPath + "upgrade-resume-request", dataPath + "upgrade-automatic", dataPath + "upgrade-suspension-notified"} {
 		if err := removeRestoreFile("/" + name); err != nil {
 			return err
 		}

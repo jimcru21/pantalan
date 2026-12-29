@@ -3,8 +3,13 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { request } from "@/api/client";
 import { UpgradeIdle } from "@/api/generated/domain";
-import type { AutomaticUpgrades, Upgrade } from "@/api/generated/httpapi";
-import { upgradeAutomaticPath, upgradeCheckPath, upgradePath } from "@/api/paths";
+import type { AutomaticUpgrades, ResumeAutomaticUpgrades, Upgrade } from "@/api/generated/httpapi";
+import {
+  upgradeAutomaticPath,
+  upgradeCheckPath,
+  upgradePath,
+  upgradeResumePath,
+} from "@/api/paths";
 
 const key = ["upgrade"];
 
@@ -22,8 +27,10 @@ export function useUpgrade() {
     queryKey: key,
     queryFn: () => request<Upgrade>(upgradePath),
     refetchInterval: (query) => {
-      const state = query.state.data?.state;
-      return state !== undefined && state !== UpgradeIdle && upgradePollMs;
+      const upgrade = query.state.data;
+      return (
+        !!upgrade && (upgrade.state !== UpgradeIdle || upgrade.resume_pending) && upgradePollMs
+      );
     },
   });
 }
@@ -46,6 +53,16 @@ export function useCheckReleases() {
   return useMutation({
     mutationFn: () => request<Upgrade>(upgradeCheckPath, { method: "POST" }),
     onSuccess: (upgrade) => client.setQueryData(key, upgrade),
+  });
+}
+
+export function useResumeAutomaticUpgrades() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (body: ResumeAutomaticUpgrades) =>
+      request<Upgrade>(upgradeResumePath, { method: "POST", json: body }),
+    onSuccess: (upgrade) => client.setQueryData(key, upgrade),
+    onError: () => refreshUpgrade(client),
   });
 }
 

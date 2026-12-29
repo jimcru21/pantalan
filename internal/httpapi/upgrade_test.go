@@ -210,15 +210,34 @@ type fakeUpgradeRunner struct {
 	available bool
 	now       func() time.Time
 
-	mu      sync.Mutex
-	release string
-	since   time.Time
-	result  *service.UpgradeResult
+	mu        sync.Mutex
+	release   string
+	since     time.Time
+	result    *service.UpgradeResult
+	suspended string
 }
 
 func (r *fakeUpgradeRunner) Available() bool { return r.available }
 
-func (r *fakeUpgradeRunner) Request(release string) error {
+func (r *fakeUpgradeRunner) Suspension() (string, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.suspended, nil
+}
+
+func (r *fakeUpgradeRunner) ResumePending() bool { return false }
+
+func (r *fakeUpgradeRunner) RequestResume(reason string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.suspended == "" || r.suspended != reason || r.release != "" {
+		return domain.ErrConflict
+	}
+	r.suspended = ""
+	return nil
+}
+
+func (r *fakeUpgradeRunner) Request(release string, _ bool) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.release != "" {
@@ -252,6 +271,9 @@ func (r *fakeUpgradeRunner) WriteResult(result service.UpgradeResult) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.result = &result
+	if result.Error == "the installer exited 1" && !result.OK && result.Deferred == "" {
+		r.suspended = "The Upgrade from v1.2.0 to v1.3.0 failed at Installing packages: the installer exited 1"
+	}
 	return nil
 }
 
@@ -516,7 +538,7 @@ func TestAFailedAutomaticUpgradeNotifiesOnTheNextStart(t *testing.T) {
 	s.restart()
 
 	n := s.onlyNotification("after a failed automatic Upgrade")
-	if n.Kind != "upgrade_failed" || n.Message != "The automatic Upgrade from v1.2.0 to v1.3.0 failed at Installing packages: the installer exited 1" {
+	if n.Kind != "upgrade_failed" || n.Message != "Automatic Upgrades suspended. The Upgrade from v1.2.0 to v1.3.0 failed at Installing packages: the installer exited 1" {
 		t.Errorf("Notification = %+v, want an upgrade_failed to v1.3.0, saying where and why", n)
 	}
 	if sent := hook.nextCall(t).body.(map[string]any); sent["kind"] != "upgrade_failed" {
@@ -556,8 +578,37 @@ func TestAFailedAutomaticUpgradeNotifiesOnTheCheckWhenPantalanStayedUp(t *testin
 	if n := s.onlyNotification("after the check read the failed automatic Upgrade"); n.Kind != "upgrade_failed" {
 		t.Errorf("Notification = %+v, want an upgrade_failed", n)
 	}
+	if req := s.requestedUpgrade(); req != "" {
+		t.Errorf("the runner was asked for %q despite suspension", req)
+	}
+	s.restart()
+	tick(s.releaseTicks)
+	if req := s.requestedUpgrade(); req != "" {
+		t.Fatalf("the next daily check requested %q after restart", req)
+	}
+	before := s.get("/api/v1/upgrade", withToken(adminToken))
+	if !strings.Contains(before.body, "the installer exited 1") || !strings.Contains(before.body, `"suspended_reason"`) {
+		t.Fatalf("suspension reason not shown: %s", before.body)
+	}
+	s.onlyNotification("the same suspension after restart")
+	const resumePath = "/api/v1/upgrade/automatic/resume"
+	if got := s.do(http.MethodPost, resumePath, "", withToken("wrong")); got.status != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated resumption = %d %s", got.status, got.body)
+	}
+	if got := s.setAutomaticUpgrades(true, withToken(adminToken)); got.status != http.StatusConflict {
+		t.Fatalf("setting automatic bypassed resumption: %d %s", got.status, got.body)
+	}
+	session := withSession(s.signedIn())
+	if got := s.do(http.MethodPost, resumePath, `{"reason":"a different failure"}`, session); got.status != http.StatusConflict {
+		t.Fatalf("resumption for stale reason = %d %s", got.status, got.body)
+	}
+	body := `{"reason":"The Upgrade from v1.2.0 to v1.3.0 failed at Installing packages: the installer exited 1"}`
+	if got := s.do(http.MethodPost, resumePath, body, session); got.status != http.StatusAccepted {
+		t.Fatalf("Admin resumption = %d %s", got.status, got.body)
+	}
+	tick(s.releaseTicks)
 	if req := s.requestedUpgrade(); req != "v1.3.0" {
-		t.Errorf("the runner was asked for %q, want v1.3.0 asked for again", req)
+		t.Fatalf("after resumption next daily check requested %q", req)
 	}
 }
 

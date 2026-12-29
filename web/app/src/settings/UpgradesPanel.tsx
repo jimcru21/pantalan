@@ -5,6 +5,7 @@ import type { Upgrade } from "@/api/generated/httpapi";
 import {
   useCheckReleases,
   useRequestUpgrade,
+  useResumeAutomaticUpgrades,
   useSetAutomaticUpgrades,
   useUpgrade,
 } from "@/api/upgrade";
@@ -15,6 +16,7 @@ import { Facts } from "@/components/panel";
 import { Release } from "@/components/release";
 import { Spinner } from "@/components/spinner";
 import { Time } from "@/components/time";
+import { Button } from "@/components/ui/button";
 import { docs } from "@/lib/docs";
 import { explainReleaseCheckError } from "@/lib/explain";
 import { Reading, SettingsSection } from "@/settings/SettingsSection";
@@ -25,9 +27,13 @@ export function UpgradesPanel() {
   const upgrade = query.data;
   const check = useCheckReleases();
   const last = upgrade?.last_upgrade;
-  const canCheck = upgrade?.cant_upgrade_reason !== CantUpgradeDevel;
+  const canCheck = !upgrade?.recovery_mode && upgrade?.cant_upgrade_reason !== CantUpgradeDevel;
   const canUpgrade =
-    upgrade?.can_upgrade && upgrade.newer && !upgrade.blocker && upgrade.state === UpgradeIdle;
+    upgrade?.can_upgrade &&
+    canCheck &&
+    upgrade.newer &&
+    !upgrade.blocker &&
+    upgrade.state === UpgradeIdle;
   const installCommand =
     upgrade?.newer &&
     `curl -fL --max-time 120 -o install.sh ${releases}/download/${upgrade.latest}/install.sh && sudo sh install.sh`;
@@ -199,7 +205,9 @@ export function UpgradesPanel() {
               )}
             </div>
           )}
-          {upgrade.can_upgrade && <AutomaticUpgrades automatic={upgrade.automatic} />}
+          {(upgrade.can_upgrade || upgrade.suspended_reason) && (
+            <AutomaticUpgrades upgrade={upgrade} />
+          )}
         </>
       )}
     </SettingsSection>
@@ -207,8 +215,15 @@ export function UpgradesPanel() {
 }
 
 // The automatic Upgrades switch, saved as it flips.
-function AutomaticUpgrades({ automatic }: { automatic: boolean }) {
+function AutomaticUpgrades({ upgrade }: { upgrade: Upgrade }) {
   const save = useSetAutomaticUpgrades();
+  const resume = useResumeAutomaticUpgrades();
+  const {
+    automatic,
+    suspended_reason: reason,
+    resume_pending: pending,
+    recovery_mode: recovering,
+  } = upgrade;
   return (
     <div className="grid gap-2 border-t px-4 py-3 text-meta">
       <label className="flex cursor-pointer items-center gap-2 max-sm:min-h-11">
@@ -217,18 +232,60 @@ function AutomaticUpgrades({ automatic }: { automatic: boolean }) {
           role="switch"
           aria-describedby="automatic-upgrades-details"
           checked={automatic}
-          disabled={save.isPending}
+          disabled={save.isPending || !!reason || recovering}
           onChange={(e) => save.mutate({ automatic: e.target.checked })}
           className="relative h-4.5 w-8 shrink-0 cursor-pointer appearance-none rounded-full bg-muted-foreground/40 outline-none before:absolute before:top-0.5 before:left-0.5 before:size-3.5 before:rounded-full before:bg-card before:transition-transform checked:bg-primary checked:before:translate-x-3.5 focus-visible:ring-3 focus-visible:ring-ring disabled:cursor-default disabled:opacity-60 motion-reduce:before:transition-none"
         />
         Automatic Upgrades
       </label>
-      <p id="automatic-upgrades-details" className="m-0 text-muted-foreground">
-        Check daily and take the next eligible Upgrade step. For unattended Upgrades, store fresh
-        Installation Backups off the Node, verify them independently and submit receipts. If a
-        prerequisite is missing, Pantalan notifies you and keeps checking. An Upgrade restarts the
-        Dashboard. If it fails, Pantalan sends a Notification but does not roll back.
-      </p>
+      {reason ? (
+        <>
+          <div id="automatic-upgrades-details" className="grid gap-1">
+            <p className="m-0 font-semibold text-warn">Automatic Upgrades suspended</p>
+            <p className="m-0 wrap-anywhere">{reason}</p>
+            <p className="m-0 text-muted-foreground">
+              {recovering ? (
+                <>
+                  Finish the <Link to="/recovery">Recovery checklist</Link> and restart Pantalan
+                  before resuming.
+                </>
+              ) : (
+                "Review the cause before resuming. Resumption keeps your saved on/off setting."
+              )}
+            </p>
+          </div>
+          {!recovering && upgrade.can_upgrade && (
+            <div>
+              <Button
+                variant="secondary"
+                disabled={!!pending || resume.isPending || upgrade.state !== UpgradeIdle}
+                data-agent-confirm="Clear the automatic Upgrade suspension and return to the saved daily Upgrade setting"
+                onClick={() => resume.mutate({ reason })}
+              >
+                Resume automatic Upgrades
+              </Button>
+            </div>
+          )}
+          {(pending || resume.isPending) && (
+            <p role="status" className="m-0">
+              Waiting for the Node to resume automatic Upgrades…
+            </p>
+          )}
+          {resume.error && <FormAlert>{resume.error.message}</FormAlert>}
+          {resume.isSuccess && !pending && (
+            <FormAlert>
+              The Node did not clear the suspension. Check the Upgrade service logs and try again.
+            </FormAlert>
+          )}
+        </>
+      ) : (
+        <p id="automatic-upgrades-details" className="m-0 text-muted-foreground">
+          Check daily and take the next eligible Upgrade step. For unattended Upgrades, store fresh
+          Installation Backups off the Node, verify them independently and submit receipts. If a
+          prerequisite is missing, Pantalan notifies you and keeps checking. An Upgrade restarts the
+          Dashboard. If it fails, Pantalan suspends automatic Upgrades and does not roll back.
+        </p>
+      )}
       {(save.isPending || save.isSuccess) && (
         <p role="status" className="m-0 text-muted-foreground">
           {save.isPending

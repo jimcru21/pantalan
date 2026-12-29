@@ -344,7 +344,7 @@ describe("the Notifications panel", () => {
       ["Dashboard certificate failed", "Open Overview", "/"],
       ["Node status worse", "Open Overview", "/"],
       ["Node status worse", "Open build-1", "/nodes/b1"],
-      ["Automatic Upgrade failed", "Open Upgrades", "/settings#upgrades"],
+      ["Upgrades need attention", "Open Upgrades", "/settings#upgrades"],
       ["Scheduled Volume Backup failed", "Open storefront", "/apps/app-1/backups"],
       ["Volume Backup is stale", "Open storefront", "/apps/app-1/backups"],
     ]);

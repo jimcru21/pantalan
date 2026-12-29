@@ -60,12 +60,12 @@ func (r *RecoveryMode) resolveDomain(ctx context.Context, s *domain.RecoveryStat
 		return err
 	}
 	if ref.AppID != "" {
-		i, err := InspectRecovery(ctx, r.store, r.nodes)
+		i, err := r.inspect(ctx)
 		if err != nil {
 			return err
 		}
 		a := inspectedApp(i, ref.AppID)
-		if !reviewedApp(*s, a) {
+		if !reviewedApp(*s, a) || r.protectedNode(*s, i, ref.NodeID) {
 			return recoveryBlocked("verify the Domain's App and its serving Node first")
 		}
 		if !domain.IsFirstNode(ref.NodeID) && s.Resolution(domain.RecoveryRoutesPrefix, ref.NodeID) != RecoveryRoutesReviewed {

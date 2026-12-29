@@ -318,9 +318,26 @@ identity and SQLite state, not Volume files or Database contents.
 If interrupted, run the same `restore` command with the same point ID.
 Pantalan cannot start normally while replacement is incomplete. After
 recovery, sign in with the restored Admin credentials: old Dashboard sessions
-are no longer valid. Review the surviving workloads in Recovery Mode and
-rotate any revived credentials. Automatic Upgrades stay suspended until
-explicitly resumed.
+are no longer valid. Review Admin access, Node trust, workload credentials
+and external connections before acknowledging the credential risk. Rotate
+revived credentials with the affected clients and providers; a newer workload
+can still use credentials that the restored settings no longer contain.
+
+In the Recovery checklist, compare saved Deployments and storage with what
+the Nodes report. Do not remove a newer container or restore over newer data
+just to match the checklist. Reconcile connected Nodes running a different
+Release: this replaces the Node agent, not its workloads. Acknowledge an
+unavailable Node to proceed with resolved resources. Its workloads stay
+blocked across restarts. When it returns, review the reconnected Node and
+its workloads before checking completion again.
+
+An attempted Upgrade failure or Local recovery suspends automatic Upgrades.
+A missing or stale prerequisite only defers the Upgrade. Completing
+Recovery Mode and restarting do not clear suspension. Once the Dashboard
+is back in normal operation and you have reviewed the reason, choose
+**Settings → Upgrades → Resume automatic Upgrades** to clear it. This keeps
+the saved on/off setting; with automatic Upgrades enabled, the next daily
+check can act if the Upgrade is eligible.
 
 Without a usable Local recovery point, fence the original Node and
 [restore an Installation Backup on a clean Node](administration.md#restore-on-a-clean-node).

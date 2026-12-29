@@ -1373,9 +1373,7 @@ export const NotificationNodeStatusWorse: NotificationKind = "node_status_worse"
  */
 export const NotificationNodeSetupFailed: NotificationKind = "node_setup_failed";
 /**
- * NotificationUpgradeFailed is an automatic Upgrade that failed, read
- * from the root runner's result; an Upgrade the Admin started makes
- * none.
+ * NotificationUpgradeFailed reports automatic Upgrade suspension after a failure or Local recovery.
  */
 export const NotificationUpgradeFailed: NotificationKind = "upgrade_failed";
 /**

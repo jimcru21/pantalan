@@ -230,6 +230,7 @@ export const upgradePath = "/api/v1/upgrade";
 export const upgradeCheckPath = "/api/v1/upgrade/check";
 /** PUT: turn automatic Upgrades on or off. */
 export const upgradeAutomaticPath = "/api/v1/upgrade/automatic";
+export const upgradeResumePath = "/api/v1/upgrade/automatic/resume";
 
 export const notificationPaths = {
   /** GET the Notifications, newest first. */

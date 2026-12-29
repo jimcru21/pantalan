@@ -39,12 +39,19 @@ type Upgrade struct {
 	// LastUpgrade is how the last Upgrade ended, missing before any.
 	LastUpgrade *UpgradeResult `json:"last_upgrade,omitempty"`
 	// Automatic is whether the daily check takes the next supported hop.
-	Automatic bool `json:"automatic"`
+	Automatic       bool   `json:"automatic"`
+	SuspendedReason string `json:"suspended_reason,omitempty"`
+	ResumePending   bool   `json:"resume_pending,omitempty"`
+	RecoveryMode    bool   `json:"recovery_mode,omitempty"`
 }
 
 // AutomaticUpgrades is the body of PUT /api/v1/upgrade/automatic.
 type AutomaticUpgrades struct {
 	Automatic bool `json:"automatic"`
+}
+
+type ResumeAutomaticUpgrades struct {
+	Reason string `json:"reason"`
 }
 
 // UpgradeWork is what a waiting Upgrade waits for: the Deployments
@@ -107,13 +114,26 @@ func (h *handler) setAutomaticUpgrades(w http.ResponseWriter, r *http.Request) {
 	h.writeUpgradeStatus(r.Context(), w, http.StatusOK)
 }
 
+func (h *handler) resumeAutomaticUpgrades(w http.ResponseWriter, r *http.Request) {
+	var input ResumeAutomaticUpgrades
+	if err := decodeJSON(w, r, &input); err != nil {
+		h.writeError(w, err)
+		return
+	}
+	if err := h.deps.Upgrades.ResumeAutomatic(input.Reason); err != nil {
+		h.writeError(w, err)
+		return
+	}
+	h.writeUpgradeStatus(r.Context(), w, http.StatusAccepted)
+}
+
 func (h *handler) writeUpgradeStatus(ctx context.Context, w http.ResponseWriter, status int) {
 	st, err := h.deps.Upgrades.Status(ctx)
 	if err != nil {
 		h.writeError(w, err)
 		return
 	}
-	u := Upgrade{Running: st.Running, CanUpgrade: st.CantUpgrade == "", CantUpgradeReason: st.CantUpgrade, Latest: st.Check.Latest, Newer: st.Newer, UpgradePath: st.Check.Path, PathError: st.Check.NoPath, Blocker: st.Blocker, CheckError: st.Check.Error, State: st.State, Automatic: st.Automatic}
+	u := Upgrade{Running: st.Running, CanUpgrade: st.CantUpgrade == "", CantUpgradeReason: st.CantUpgrade, Latest: st.Check.Latest, Newer: st.Newer, UpgradePath: st.Check.Path, PathError: st.Check.NoPath, Blocker: st.Blocker, CheckError: st.Check.Error, State: st.State, Automatic: st.Automatic, SuspendedReason: st.SuspendedReason, ResumePending: st.ResumePending, RecoveryMode: st.RecoveryMode}
 	if !st.Check.CheckedAt.IsZero() {
 		u.CheckedAt = &st.Check.CheckedAt
 	}
