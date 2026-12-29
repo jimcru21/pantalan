@@ -180,8 +180,11 @@ prompt appears only when there's no Admin.
 The installer compares the release it installs (the latest, or
 `--version vX.Y.Z`) with what `pantalan version` says is installed:
 
-- **Newer, supported starting Release:** the binary is replaced atomically
-  and the service restarted.
+- **Newer, supported starting Release:** the installer checks for a fresh
+  [Verification receipt](administration.md#submit-a-verification-receipt)
+  from the installed Release before changing anything. Only a supported
+  step into the designated bootstrap Release may omit the receipt. The
+  binary is then replaced atomically and the service restarted.
   The Admin, sessions, apps and the certificate carry over. If the new
   release changes the database schema, the service snapshots the database
   to `/var/lib/pantalan/pantalan.db.bak-<schema version>` before migrating
@@ -212,6 +215,11 @@ from and to which Release, ok or not, the installer step it failed at and
 the end of the installer's output). It refuses with 409 while an Upgrade
 waits or runs, for a development build, for an install without the Upgrade
 units and when there's no supported next Release.
+If verification is missing, expired or no longer trusted, the request
+also returns 409. `blocker` on the Upgrade status gives the live reason
+and remediation. A prerequisite that changes after the request was
+accepted is checked again before the Upgrade runs; `last_upgrade.deferred`
+identifies an unmet prerequisite, not a failed Upgrade.
 `PUT /api/v1/upgrade/automatic` turns automatic Upgrades on or off.
 
 An Upgrade restarts Pantalan, which would cut short a build, a Backup or

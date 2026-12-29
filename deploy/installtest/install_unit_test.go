@@ -246,43 +246,57 @@ func TestInstallerChecksTheUpgradePathBeforeChangingTheInstallation(t *testing.T
 	for _, c := range []struct {
 		name, from, policy string
 		code               int
-		bootstrap          bool
+		bootstrap, receipt bool
 		want               []string
 	}{
 		{
-			"unsupported jump", "v0.8.0", "v1.0.0 v0.9.4 v0.9.4", 1, false,
+			"unsupported jump", "v0.8.0", "v1.0.0 v0.9.4 v0.9.4", 42, false, false,
 			[]string{"v0.8.0", "v1.0.0", "v0.9.4", "Nothing was changed"},
 		},
 		{
-			"no policy", "v0.9.4", "@UPGRADE_PATH@", 1, false,
+			"no policy", "v0.9.4", "@UPGRADE_PATH@", 42, false, false,
 			[]string{"no declared Upgrade policy", "Nothing was changed"},
 		},
 		{
-			"supported direct entry", "v0.9.4", "v1.0.0 v0.9.4 v0.9.4", 0, false,
+			"supported direct entry", "v0.9.4", "v1.0.0 v0.9.4 v0.9.4", 0, false, true,
 			[]string{"upgrading to v1.0.0"},
 		},
 		{
-			"supported bootstrap entry", "v0.8.0", "v0.9.4 v0.9.4 v0.8.0", 0, true,
+			"supported entry with expired receipt", "v0.9.4", "v1.0.0 v0.9.4 v0.9.4", 43, false, false,
+			[]string{"more than 24 hours old", "replace the Recovery Kit", "Nothing was changed"},
+		},
+		{
+			"supported bootstrap entry", "v0.8.0", "v0.9.4 v0.9.4 v0.8.0", 0, true, false,
 			[]string{"upgrading to v0.9.4"},
 		},
 		{
-			"unsupported bootstrap entry", "v0.7.0", "v0.9.4 v0.9.4 v0.8.0", 1, false,
+			"unsupported bootstrap entry", "v0.7.0", "v0.9.4 v0.9.4 v0.8.0", 42, false, false,
 			[]string{"v0.8.0", "Nothing was changed"},
 		},
 		{
-			"same Release repair", "v1.0.0", "v1.0.0 v0.9.4 v0.9.4", 0, false,
+			"same Release repair", "v1.0.0", "v1.0.0 v0.9.4 v0.9.4", 0, false, false,
 			[]string{"repairing"},
 		},
 		{
-			"downgrade", "v1.1.0", "v1.0.0 v0.9.4 v0.9.4", 1, false,
+			"downgrade", "v1.1.0", "v1.0.0 v0.9.4 v0.9.4", 1, false, false,
 			[]string{"v1.0.0 is older", "Nothing was changed"},
 		},
-		{"fresh install", "", "v1.0.0 v0.9.4 v0.9.4", 0, false, nil},
+		{"fresh install", "", "v1.0.0 v0.9.4 v0.9.4", 0, false, false, nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			files := map[string]string{}
 			if c.from != "" {
-				files["/usr/local/bin/pantalan"] = "#!/bin/sh\necho " + c.from + "\n"
+				check := `echo "The capture or verification is more than 24 hours old." >&2; exit 1`
+				if c.receipt {
+					check = "exit 0"
+				}
+				files["/usr/local/bin/pantalan"] = "#!/bin/sh\n" +
+					`case "$*" in
+version) echo ` + c.from + `;;
+'installation-backup require-receipt') [ "$PANTALAN_DATA_DIR" = "${0%/usr/local/bin/pantalan}/var/lib/pantalan" ] || exit 99; ` + check + `;;
+*) exit 99;;
+esac
+`
 			}
 			target, _, _ := strings.Cut(c.policy, " ")
 			if target == "@UPGRADE_PATH@" {
@@ -305,6 +319,25 @@ main
 				t.Errorf("bootstrap declaration = %q; want %t", r.Output(), c.bootstrap)
 			}
 		})
+	}
+}
+
+func TestInstallerDoesNotRepairWhenAnUpgradeRequestOutlivesItsSource(t *testing.T) {
+	r := runSourced(t, map[string]string{
+		"/usr/local/bin/pantalan": "#!/bin/sh\necho v1.3.0\n",
+	}, `
+DEFAULT_VERSION=v1.3.0
+RELEASE_POLICY='v1.3.0 v0.9.4 v1.2.0'
+PANTALAN_UPGRADE_FROM=v1.2.0
+require_root() { :; }
+lock_installer() { :; }
+refuse_ordinary_restore() { :; }
+restore_clean_work() { echo "reached installer mutation"; exit 0; }
+main
+`)
+	assertDecision(t, r, 42, "installed Release changed", "Nothing was changed")
+	if strings.Contains(r.Output(), "reached installer mutation") {
+		t.Fatal("a stale Upgrade request reached the repair path")
 	}
 }
 
@@ -528,7 +561,7 @@ func TestTheDashboardPortComesFromTheFlagTheEnvFileOrTheDefault(t *testing.T) {
 func TestTheInstalledVersionMakesARunAnUpgradeARepairOrARefusal(t *testing.T) {
 	const bin = "usr/local/bin/pantalan"
 	reports := func(v string) map[string]string {
-		return map[string]string{bin: "#!/bin/sh\necho " + v + "\n"}
+		return map[string]string{bin: "#!/bin/sh\nif [ \"$1\" = version ]; then echo " + v + "; fi\n"}
 	}
 	for _, c := range []struct {
 		name     string

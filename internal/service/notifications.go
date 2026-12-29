@@ -47,11 +47,10 @@ func NewNotificationService(deps NotificationDeps) *NotificationService {
 
 // Notify records a Notification of kind about subject, unless one of the
 // same kind about the same subject was recorded in the last hour, and
-// keeps only the newest hundred. A dropped repeat is no error. The Node's
-// status getting worse has no hourly limit: each time is news. A recorded
-// one is sent to the Notification Webhook in the background.
+// keeps only the newest hundred. Node status transitions and automatic
+// Upgrade deferrals are already deduplicated by condition.
 func (s *NotificationService) Notify(ctx context.Context, kind domain.NotificationKind, subject domain.NotificationSubject, message string) error {
-	hourly := kind != domain.NotificationNodeStatusWorse
+	hourly := kind != domain.NotificationNodeStatusWorse && kind != domain.NotificationUpgradeDeferred
 	return s.notify(ctx, kind, subject, message, subject.ID, hourly)
 }
 

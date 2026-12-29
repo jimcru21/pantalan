@@ -18,14 +18,22 @@ import (
 
 func TestUpgradeCommandRecordsInstallerOutcome(t *testing.T) {
 	for _, c := range []struct {
-		name, script, log, step, failure string
-		code                             int
+		name, script, log, step, failure, deferred string
+		code                                       int
 	}{
-		{name: "success", script: "\nRELEASE_POLICY='v1.3.0 v0.9.4 v1.2.0'\n" + `printf 'Installed %s\n' "$2"`, log: "Installed v1.3.0\n"},
+		{name: "success", script: "\nRELEASE_POLICY='v1.3.0 v0.9.4 v1.2.0'\n" + `test "$PANTALAN_UPGRADE_FROM" = v1.2.0 && printf 'Installed %s\n' "$2"`, log: "Installed v1.3.0\n"},
 		{
 			name: "legacy installer", code: 1,
-			script:  `echo 'legacy installer ran'`,
-			failure: "v1.3.0 has no declared Upgrade policy. Nothing was changed",
+			script:   `echo 'legacy installer ran'`,
+			failure:  "v1.3.0 has no declared Upgrade policy. Nothing was changed",
+			deferred: "upgrade_path",
+		},
+		{
+			name: "receipt expired in the installer", code: 1,
+			script:   "\nRELEASE_POLICY='v1.3.0 v0.9.4 v1.2.0'\n" + `echo 'pantalan-install: Upgrade deferred: Capture and verify a new Installation Backup. Nothing was changed.'; exit 43`,
+			log:      "pantalan-install: Upgrade deferred: Capture and verify a new Installation Backup. Nothing was changed.\n",
+			failure:  "Capture and verify a new Installation Backup. Nothing was changed.",
+			deferred: "verification_receipt",
 		},
 		{
 			name: "failure", code: 1,
@@ -89,6 +97,9 @@ func TestUpgradeCommandRecordsInstallerOutcome(t *testing.T) {
 				"started_at": "2026-12-14T10:00:00Z", "ended_at": "2026-12-14T10:00:00Z",
 				"from": "v1.2.0", "to": "v1.3.0", "ok": c.code == 0,
 				"error": c.failure, "step": c.step, "log": c.log,
+			}
+			if c.deferred != "" {
+				want["deferred"] = c.deferred
 			}
 			if !maps.Equal(got, want) {
 				t.Errorf("the result = %s, want %v", b, want)

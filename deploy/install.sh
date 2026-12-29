@@ -98,6 +98,7 @@ TEE_PID=
 VERSION=
 UPGRADED_FROM=       # the older version installed before, on an upgrade
 UPGRADE_RECEIPT_EXEMPT=0 # set only after accepting the source of a bootstrap Upgrade
+UPGRADE_DEFERRED=
 ARCH=
 OS_ID=
 OS_CODENAME=
@@ -419,7 +420,7 @@ stop_log() {
 
 on_exit() {
 	oe_code=$?
-	if [ "$oe_code" -ne 0 ]; then
+	if [ "$oe_code" -ne 0 ] && [ -z "$UPGRADE_DEFERRED" ]; then
 		printf '\npantalan-install: failed during "%s".\n' "$STEP" >&2
 		[ -z "$TEE_PID" ] || printf 'The full log is %s.\n' "$LOG_FILE" >&2
 		printf 'Fix the problem above and run the same command again: it picks up where it stopped.\n' >&2
@@ -581,11 +582,13 @@ compare_installed_version() {
 	cv_newest=$(printf '%s\n%s\n' "$cv_installed" "$VERSION" | LC_ALL=C sort -V | tail -n 1)
 	if [ "$cv_newest" = "$VERSION" ]; then
 		check_upgrade_path "$cv_installed"
-		UPGRADED_FROM=$cv_installed
-		say "Pantalan $cv_installed is installed: upgrading to $VERSION."
 		if [ "$UPGRADE_RECEIPT_EXEMPT" -eq 1 ]; then
 			say "This is a supported Upgrade into the bootstrap Release."
+		else
+			check_upgrade_receipt
 		fi
+		UPGRADED_FROM=$cv_installed
+		say "Pantalan $cv_installed is installed: upgrading to $VERSION."
 		return 0
 	fi
 	refuse_downgrade "$cv_installed"
@@ -599,7 +602,7 @@ check_upgrade_path() {
 	# shellcheck disable=SC2086
 	set -- $RELEASE_POLICY
 	[ "${1:-}" = "$VERSION" ] && [ -n "${2:-}" ] ||
-		die "$VERSION has no declared Upgrade policy. Nothing was changed."
+		defer_upgrade 42 "$VERSION has no declared Upgrade policy."
 	cup_bootstrap=$2
 	shift 2
 	for cup_source in "$@"; do
@@ -611,9 +614,27 @@ check_upgrade_path() {
 		fi
 	done
 	if [ "$#" -eq 0 ]; then
-		die "No supported Upgrade path from $cup_from to $VERSION: $VERSION accepts no starting Releases. Nothing was changed."
+		defer_upgrade 42 "No supported Upgrade path from $cup_from to $VERSION: $VERSION accepts no starting Releases."
 	fi
-	die "Cannot Upgrade directly from $cup_from to $VERSION. First reach a supported starting Release ($*); see $REPO_URL/releases/tag/$VERSION for the required steps. Nothing was changed."
+	defer_upgrade 42 "Cannot Upgrade directly from $cup_from to $VERSION. First reach a supported starting Release ($*); see $REPO_URL/releases/tag/$VERSION for the required steps."
+}
+
+# This must run using the originating Release's state, before preflight or capture.
+check_upgrade_receipt() {
+	cur_data=$(env_setting PANTALAN_DATA_DIR)
+	if cur_error=$(PANTALAN_DATA_DIR="$HOST_ROOT${cur_data:-$DATA_DIR}" "$HOST_ROOT$BIN" installation-backup require-receipt 2>&1); then
+		return 0
+	fi
+	say "If you lost the Recovery Kit, replace the Recovery Kit before capturing and verifying a new Installation Backup." >&2
+	say "Verify a copy off the Node and import its Verification receipt; S3 is not required." >&2
+	defer_upgrade 43 "${cur_error:-The installed Release could not confirm a fresh Verification receipt.}"
+}
+
+# The root runner recognizes these preflight exits as deferrals, not failures.
+defer_upgrade() {
+	UPGRADE_DEFERRED=1
+	say "pantalan-install: Upgrade deferred: $2 Nothing was changed." >&2
+	exit "$1"
 }
 
 # refuse_downgrade INSTALLED: stops, saying how to roll back by hand from a
@@ -2414,6 +2435,9 @@ main() {
 	refuse_ordinary_restore
 	if [ -z "$OPT_UNINSTALL$OPT_PURGE" ]; then
 		resolve_version
+		if [ -n "${PANTALAN_UPGRADE_FROM:-}" ] && [ "$(installed_version || :)" != "$PANTALAN_UPGRADE_FROM" ]; then
+			defer_upgrade 42 "The installed Release changed while this Upgrade was waiting. Check Releases and request the supported step again."
+		fi
 		compare_installed_version
 	fi
 	restore_clean_work
@@ -2430,6 +2454,9 @@ main() {
 	preflight
 	step "Downloading Pantalan $VERSION"
 	download_release
+	if [ -n "$UPGRADED_FROM" ] && [ "$UPGRADE_RECEIPT_EXEMPT" -eq 0 ]; then
+		check_upgrade_receipt
+	fi
 	download_railpack
 	step "Checking the Admin username"
 	collect_inputs

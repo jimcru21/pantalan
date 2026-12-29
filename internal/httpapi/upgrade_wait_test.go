@@ -23,9 +23,10 @@ type upgradeWait struct {
 	WaitingFor *upgradeWork `json:"waiting_for"`
 }
 
-// findRelease publishes release and checks for it, so an Upgrade goes to it.
+// findRelease prepares eligibility and publishes the Release for a test Upgrade.
 func (s *seam) findRelease(release string) {
 	s.t.Helper()
+	s.installUpgradeReceipt()
 	s.github.publish(release)
 	s.do(http.MethodPost, "/api/v1/upgrade/check", "", withToken(adminToken))
 }

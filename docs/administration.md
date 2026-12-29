@@ -522,10 +522,16 @@ Release is available, **Update available** in the sidebar links to that
 panel. The API reports the running Release at `GET /api/v1/upgrade`.
 A development build shows `(devel)` and can't be Upgraded.
 
-When a supported next Release exists, the Upgrades panel offers **Upgrade to
-vX.Y.Z** and lists any later steps in order. It explains when newer
-Releases exist but none can be reached. The panel asks you to confirm the
-next step and links that Release's changelog:
+When a supported next Release exists, the Upgrades panel lists it and
+any later steps in order. **Upgrade to vX.Y.Z** is available once the
+[Verification receipt](#submit-a-verification-receipt) is current, unless
+the step is supported entry into the designated bootstrap Release, which
+does not require a receipt. If you lose your Recovery Kit, replace it,
+then capture and verify a new Installation Backup. A manual copy retrieved
+from independent storage qualifies; S3 is not required. Keep separate
+Database Backups and Volume Backups for workload data. The Upgrades
+panel explains when newer Releases exist but none can be reached. It asks
+you to confirm the next step and links that Release's changelog:
 read it, and any "Upgrading from" steps, before you go on. The Upgrade
 runs that Release's installer as root, exactly as a manual upgrade does
 (see [Upgrade without SSH](installation.md#upgrade-without-ssh)). It first
@@ -570,7 +576,13 @@ The **Automatic Upgrades** switch on the Upgrades panel (off by default;
 Pantalan one step along the same supported path as the button. It waits for
 running builds, Backups and restores, and runs that Release's installer
 as root. Read each Release's changelog for "Upgrading from" steps anyway:
-an automatic Upgrade doesn't stop for them.
+an automatic Upgrade doesn't stop for them. For unattended Upgrades,
+arrange off-Node storage, retrieval and independent verification of
+fresh Installation Backups, and [automate receipt submission](#submit-a-verification-receipt).
+Keep the Recovery Key and verifier private key off the installation Node.
+An unmet prerequisite makes an `upgrade_deferred` Notification once
+while the condition persists. Automatic Upgrades stay enabled, check
+again each day and proceed once eligible.
 
 A failed automatic Upgrade makes an `upgrade_failed` Notification,
 sent to the Notification Webhook too, saying from and to which Release,

@@ -181,6 +181,13 @@ func validateFixtures(dir string, tags []string) error {
 	return nil
 }
 
+func fixtureBootstrap(first string) string {
+	if strings.HasPrefix(first, "v0.") {
+		return first
+	}
+	return "v0.0.0"
+}
+
 // buildReleases builds the release assets for each of tags into dir/<tag>
 // from a copy of the working tree committed in a scratch repo under src,
 // with deploy/release.sh. Each tag declares its fixture predecessor.
@@ -213,7 +220,7 @@ func buildReleases(src, dir string, tags []string, previous string) error {
 		return err
 	}
 	for _, tag := range tags {
-		args := []string{"deploy/release.sh", "prepare-policy", tag, "v0.0.0"}
+		args := []string{"deploy/release.sh", "prepare-policy", tag, fixtureBootstrap(tags[0])}
 		if previous != "" {
 			args = append(args, previous)
 		}

@@ -80,6 +80,12 @@ func TestUpgradeKeepsTheAdminSessionsAndData(t *testing.T) {
 		}
 
 		r := installer{release: newerTag}.run(t, n)
+		assertFailedNaming(t, r, "Upgrade deferred", "Register an independent verifier", "Nothing was changed")
+		assertBinaryVersion(t, n, tag)
+		assertServiceRunning(t, n)
+
+		prepareVerifiedUpgrade(t, n)
+		r = (installer{release: newerTag}).run(t, n)
 		if r.Code != 0 {
 			t.Fatalf("upgrade exited %d", r.Code)
 		}

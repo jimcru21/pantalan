@@ -22,6 +22,7 @@ const maxBodyBytes = 1 << 20
 // "domain"), so a form can show Error beside that field.
 type ErrorResponse struct {
 	Error            string `json:"error"`
+	Reason           string `json:"reason,omitempty"`
 	Field            string `json:"field,omitempty"`
 	DNSConflictToken string `json:"dns_conflict_token,omitempty"`
 }
@@ -81,6 +82,7 @@ func (h *handler) writeError(w http.ResponseWriter, err error) {
 	var fieldErr *domain.FieldError
 	var dnsConflict *service.TemplateDNSConflict
 	var later *service.RetryLaterError
+	var blocker *service.UpgradeBlocker
 	switch {
 	case status == http.StatusInternalServerError:
 		h.deps.Log.Error("request failed", "err", err)
@@ -92,6 +94,8 @@ func (h *handler) writeError(w http.ResponseWriter, err error) {
 		body = ErrorResponse{Error: fieldErr.Msg, Field: fieldErr.Field}
 	case errors.As(err, &later):
 		w.Header().Set("Retry-After", retryAfter(later.Wait))
+	case errors.As(err, &blocker):
+		body.Reason = blocker.Reason
 	}
 	h.writeJSON(w, status, body)
 }

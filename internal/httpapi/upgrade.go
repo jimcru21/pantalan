@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/pantalan/pantalan/internal/domain"
+	"github.com/pantalan/pantalan/internal/service"
 )
 
 // Upgrade is the body of GET /api/v1/upgrade: the Release Pantalan runs,
@@ -24,6 +25,8 @@ type Upgrade struct {
 	// UpgradePath lists the supported hops in order, not including Running.
 	UpgradePath []string `json:"upgrade_path,omitempty"`
 	PathError   string   `json:"path_error,omitempty"`
+	// Blocker is the current prerequisite for the next Upgrade.
+	Blocker *service.UpgradeBlocker `json:"blocker,omitempty" tstype:"{ reason: string; message: string }"`
 	// CheckedAt is when Pantalan last checked for a newer Release,
 	// missing before its first check; CheckError why that check failed,
 	// "" when it worked.
@@ -58,10 +61,11 @@ type UpgradeResult struct {
 	EndedAt   time.Time `json:"ended_at"`
 	// From is the Release Upgraded from; To the one asked for, "" when
 	// the request named no Release the root runner accepts.
-	From string `json:"from"`
-	To   string `json:"to"`
-	OK   bool   `json:"ok"`
-	// Error says why it failed; Step is the installer's step it failed
+	From     string `json:"from"`
+	To       string `json:"to"`
+	OK       bool   `json:"ok"`
+	Deferred string `json:"deferred,omitempty"`
+	// Error says why it failed or was deferred; Step is the installer's step it failed
 	// at, "" when it failed before the installer ran; Log is the end of
 	// the installer's output.
 	Error string `json:"error"`
@@ -82,7 +86,7 @@ func (h *handler) checkReleases(w http.ResponseWriter, r *http.Request) {
 
 // requestUpgrade asks for an Upgrade to the next supported Release.
 func (h *handler) requestUpgrade(w http.ResponseWriter, r *http.Request) {
-	if err := h.deps.Upgrades.RequestUpgrade(); err != nil {
+	if err := h.deps.Upgrades.RequestUpgrade(r.Context()); err != nil {
 		h.writeError(w, err)
 		return
 	}
@@ -109,7 +113,7 @@ func (h *handler) writeUpgradeStatus(ctx context.Context, w http.ResponseWriter,
 		h.writeError(w, err)
 		return
 	}
-	u := Upgrade{Running: st.Running, CanUpgrade: st.CantUpgrade == "", CantUpgradeReason: st.CantUpgrade, Latest: st.Check.Latest, Newer: st.Newer, UpgradePath: st.Check.Path, PathError: st.Check.NoPath, CheckError: st.Check.Error, State: st.State, Automatic: st.Automatic}
+	u := Upgrade{Running: st.Running, CanUpgrade: st.CantUpgrade == "", CantUpgradeReason: st.CantUpgrade, Latest: st.Check.Latest, Newer: st.Newer, UpgradePath: st.Check.Path, PathError: st.Check.NoPath, Blocker: st.Blocker, CheckError: st.Check.Error, State: st.State, Automatic: st.Automatic}
 	if !st.Check.CheckedAt.IsZero() {
 		u.CheckedAt = &st.Check.CheckedAt
 	}

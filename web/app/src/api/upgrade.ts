@@ -1,12 +1,16 @@
 // Pantalan's Upgrades (under /api/v1/upgrade): the running Release and
 // the newest one.
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { request } from "@/api/client";
 import { UpgradeIdle } from "@/api/generated/domain";
 import type { AutomaticUpgrades, Upgrade } from "@/api/generated/httpapi";
 import { upgradeAutomaticPath, upgradeCheckPath, upgradePath } from "@/api/paths";
 
 const key = ["upgrade"];
+
+export function refreshUpgrade(client: QueryClient) {
+  return client.invalidateQueries({ queryKey: key });
+}
 
 /**
  * The running Release, whether this install can Upgrade, and the newest
@@ -32,6 +36,7 @@ export function useRequestUpgrade() {
   return useMutation({
     mutationFn: () => request<Upgrade>(upgradePath, { method: "POST" }),
     onSuccess: (upgrade) => client.setQueryData(key, upgrade),
+    onError: () => refreshUpgrade(client),
   });
 }
 

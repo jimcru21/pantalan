@@ -3,6 +3,7 @@ import { request } from "@/api/client";
 import type { InstallationBackupVerification } from "@/api/generated/domain";
 import type { SetInstallationBackupVerifierRequest } from "@/api/generated/httpapi";
 import { installationBackupVerificationPath as path } from "@/api/paths";
+import { refreshUpgrade } from "@/api/upgrade";
 
 const queryKey = ["installation-backup-verification"];
 
@@ -16,7 +17,7 @@ export function useInstallationBackupVerification() {
 
 export async function refreshInstallationBackupVerification(client: QueryClient) {
   await client.cancelQueries({ queryKey });
-  await client.invalidateQueries({ queryKey });
+  await Promise.all([client.invalidateQueries({ queryKey }), refreshUpgrade(client)]);
 }
 
 export function setInstallationBackupVerifier(json: SetInstallationBackupVerifierRequest) {

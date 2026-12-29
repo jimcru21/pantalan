@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -36,10 +37,16 @@ func runUpgrade(ctx context.Context, inv invocation, installed string) int {
 	to, err := runner.RequestedRelease(installed)
 	if err == nil {
 		res.To = to
-		res.Log, res.Step, err = runInstaller(ctx, inv, to)
+		res.Log, res.Step, err = runInstaller(ctx, inv, installed, to)
+	} else {
+		res.Deferred = service.UpgradePathBlocker
 	}
 	res.EndedAt, res.OK = inv.world.now().UTC(), err == nil
 	if err != nil {
+		var blocker *service.UpgradeBlocker
+		if errors.As(err, &blocker) {
+			res.Deferred = blocker.Reason
+		}
 		res.Error = err.Error()
 		fmt.Fprintln(inv.stdio.Err, "pantalan upgrade:", err)
 	}
@@ -60,7 +67,7 @@ func runUpgrade(ctx context.Context, inv invocation, installed string) int {
 // runInstaller downloads release's install.sh, checks it against that
 // Release's SHA256SUMS and runs it. It returns the end of its output and,
 // when it fails, the step it failed at.
-func runInstaller(ctx context.Context, inv invocation, release string) (log, step string, err error) {
+func runInstaller(ctx context.Context, inv invocation, installed, release string) (log, step string, err error) {
 	// Test-only: the installer harness points it at a fake release, as it
 	// does install.sh's.
 	base := inv.getenv("PANTALAN_RELEASE_BASE_URL")
@@ -84,7 +91,7 @@ func runInstaller(ctx context.Context, inv invocation, release string) (log, ste
 	// The target installer decides whether this source is accepted. A
 	// legacy installer does not make that check at all.
 	if !bytes.Contains(script, []byte("\nRELEASE_POLICY='"+release+" ")) {
-		return "", "", fmt.Errorf("%s has no declared Upgrade policy. Nothing was changed", release)
+		return "", "", &service.UpgradeBlocker{Reason: service.UpgradePathBlocker, Message: fmt.Sprintf("%s has no declared Upgrade policy. Nothing was changed", release)}
 	}
 	dir, err := os.MkdirTemp("", "pantalan-upgrade-")
 	if err != nil {
@@ -98,6 +105,7 @@ func runInstaller(ctx context.Context, inv invocation, release string) (log, ste
 
 	var out bytes.Buffer
 	cmd := exec.CommandContext(ctx, "sh", path, "--version", release)
+	cmd.Env = append(cmd.Environ(), "PANTALAN_UPGRADE_FROM="+installed)
 	cmd.Stdout, cmd.Stderr = &out, &out
 	runErr := cmd.Run()
 	var lines []string
@@ -110,6 +118,23 @@ func runInstaller(ctx context.Context, inv invocation, release string) (log, ste
 	log = strings.Join(lines[max(0, len(lines)-50):], "")
 	io.WriteString(inv.stdio.Out, strings.Join(lines, ""))
 	if runErr != nil {
+		var exit *exec.ExitError
+		if errors.As(runErr, &exit) {
+			var reason string
+			switch exit.ExitCode() {
+			case 42:
+				reason = service.UpgradePathBlocker
+			case 43:
+				reason = service.UpgradeReceiptBlocker
+			}
+			if reason != "" {
+				tail := strings.TrimSpace(log)
+				last := tail[strings.LastIndexByte(tail, '\n')+1:]
+				if message, ok := strings.CutPrefix(last, "pantalan-install: Upgrade deferred: "); ok {
+					return log, "", &service.UpgradeBlocker{Reason: reason, Message: message}
+				}
+			}
+		}
 		if m := failedStep.FindStringSubmatch(out.String()); m != nil {
 			step = m[1]
 		}
