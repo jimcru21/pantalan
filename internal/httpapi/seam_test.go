@@ -358,7 +358,7 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 		BackupUpload:           cfg.backupUpload,
 		Files:                  cfg.frontend,
 		Hostname:               "node",
-		AdminToken:             adminToken,
+		AdminToken:             func() string { return adminToken },
 		WebhookSecret:          cfg.webhookSecret,
 		AdminToolsPort:         strconv.Itoa(s.tools.Listener.Addr().(*net.TCPAddr).Port),
 		NoHTTPS:                cfg.noHTTPS,

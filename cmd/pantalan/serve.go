@@ -87,8 +87,12 @@ func (l *certificatesLater) hasCertificate(host string) bool {
 }
 
 func serve(ctx context.Context, log *slog.Logger, cfg config.Config, store *sqlite.Store, getenv func(string) string, world World, bin binary, recovering bool, recoveryNotify string) error {
+	adminToken, err := liveAdminToken(ctx, cfg.AdminToken, getenv, world)
+	if err != nil {
+		return err
+	}
 	var upgradeWorkGate func() (func(), error)
-	_, installedSettings := os.Stat("/etc/pantalan/pantalan.env")
+	_, installedSettings := os.Stat(envFile)
 	if cfg.DataDir == localrecovery.DataDir || installedSettings == nil && getenv("INVOCATION_ID") != "" {
 		upgradeWorkGate = installationstate.TryUpgradeWork
 	}
@@ -291,13 +295,21 @@ func serve(ctx context.Context, log *slog.Logger, cfg config.Config, store *sqli
 		},
 		InstallationBackupCapture: installationbackup.Capture{
 			DataDir: cfg.DataDir, Release: bin.Version, State: installationBackupState(),
-			Settings: func() (map[string]string, error) { return config.InstallationSettings(getenv), nil },
+			Settings: func() (map[string]string, error) {
+				token := adminToken()
+				if token == "" {
+					return nil, errors.New("cannot read the current Admin Token for the Installation Backup")
+				}
+				settings := config.InstallationSettings(getenv)
+				settings["PANTALAN_ADMIN_TOKEN"] = token
+				return settings, nil
+			},
 		},
 		InstallationBackupTicks: installationBackupTicks.C,
 		VolumeBackupTicks:       volumeBackupTicks.C,
 		Files:                   web.Dist(),
 		Hostname:                hostname,
-		AdminToken:              cfg.AdminToken,
+		AdminToken:              adminToken,
 		WebhookSecret:           cfg.WebhookSecret,
 		AdminToolsPort:          adminToolsPort,
 		NoHTTPS:                 noHTTPS,

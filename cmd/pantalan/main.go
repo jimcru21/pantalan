@@ -59,6 +59,10 @@ type World struct {
 	// on this Node's loopback, build.Registry; "" relays none, so tests
 	// listen on no fixed port.
 	BuildNodeRegistry string
+	// installedEnv is the systemd installation's settings; development
+	// and custom services without that file use their startup environment.
+	installedEnv      string
+	lockTokenRotation func() (func(), error)
 }
 
 // now is the process's clock.
@@ -86,6 +90,8 @@ func main() {
 		WhatsMyIPURL:        "https://api.ipify.org",
 		CloudflareRangesURL: "https://www.cloudflare.com",
 		BuildNodeRegistry:   build.Registry,
+		installedEnv:        envFile,
+		lockTokenRotation:   lockInstalledTokenRotation,
 	})
 	stop()
 	os.Exit(code)
@@ -166,7 +172,7 @@ func lookupIn(env []string) func(string) string {
 const usageText = `Usage: pantalan <command>
 
 Commands:
-  admin     create the Admin, show its username or reset its password
+  admin     manage the Admin account or rotate the Admin Token
   agent     run the Node agent (what an added Node's systemd unit runs)
   firewall  answer one request about the Firewall (what pantalan-firewall@.service runs)
   ssh-protection  answer one request about SSH brute-force protection

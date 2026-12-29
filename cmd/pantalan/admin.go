@@ -19,8 +19,8 @@ import (
 // from a failure.
 const exitNoAdmin = 3
 
-// adminCmd is `pantalan admin create|show|reset-password`. None of them
-// reads stdin; generated passwords are printed once, alone on stdout.
+// adminCmd manages local Admin credentials. Generated credentials are
+// printed once, alone on stdout.
 func adminCmd(ctx context.Context, inv invocation) int {
 	if len(inv.args) == 0 {
 		return adminUsage(inv.stdio.Err)
@@ -35,6 +35,11 @@ func adminCmd(ctx context.Context, inv invocation) int {
 		}
 		// Read-only: the installer asks this before it changes the host.
 		return adminShow(ctx, inv)
+	case "rotate-token":
+		if len(args) != 0 {
+			return adminUsage(inv.stdio.Err)
+		}
+		return rotateAdminToken(inv)
 	case "reset-password":
 		if len(args) != 0 {
 			return adminUsage(inv.stdio.Err)
@@ -151,6 +156,7 @@ Commands:
                    with --check, only validate NAME
   show             print the Admin's username
   reset-password   print a new generated password and sign out every session
+  rotate-token     replace the installed Admin Token and print it once (root only)
 `)
 	return 2
 }
