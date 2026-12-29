@@ -32,6 +32,35 @@ func (b moveBridge) ProjectAddress(_ context.Context, container, project string)
 	return "lo", b.address, nil
 }
 
+func TestPrivateRelayProbeRequiresAConnectedAppNode(t *testing.T) {
+	s := newSeam(t, func(cfg *seamConfig) {
+		cfg.privateSocket = func(*service.PrivateApps) error { return nil }
+	})
+	id, secret := s.addAppNode()
+	docker := newFakeNodeDocker(t)
+	agent := s.startNodeAgent(secret, "node-b", withDocker(docker.socket))
+	s.nodeInList(id, `{"id":"`+id+`","status":{"level":"ok","reasons":["Healthy"]}}`)
+	probe := func(token string) int {
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodOptions, "/node-agent/private", nil)
+		r.Proto, r.ProtoMajor, r.ProtoMinor = "HTTP/2.0", 2, 0
+		r.Header.Set("Authorization", "Bearer "+token)
+		w := httptest.NewRecorder()
+		(*s.handler.Load()).ServeHTTP(w, r)
+		return w.Code
+	}
+	if status := probe(secret); status != http.StatusNoContent {
+		t.Fatalf("probe from connected App Node = %d, want 204", status)
+	}
+	if status := probe(adminToken); status != http.StatusUnauthorized {
+		t.Fatalf("probe with Admin Token = %d, want 401", status)
+	}
+	agent.stop()
+	s.nodeInList(id, `{"id":"`+id+`","status":{"level":"unreachable","reasons":["Its Node agent isn't connected"]}}`)
+	if status := probe(secret); status != http.StatusServiceUnavailable {
+		t.Fatalf("probe from disconnected App Node = %d, want 503", status)
+	}
+}
+
 func TestPrivateAppTrafficFollowsTheLiveNodeAfterMoveCutover(t *testing.T) {
 	var private *service.PrivateApps
 	s := newSeam(t, func(cfg *seamConfig) {

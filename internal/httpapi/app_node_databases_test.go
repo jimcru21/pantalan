@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/pantalan/pantalan/internal/service"
 )
 
 func TestDatabasesChooseTheirOwnAppNode(t *testing.T) {
@@ -63,6 +65,43 @@ func TestDatabasesChooseTheirOwnAppNode(t *testing.T) {
 	}
 	if got := s.removeNode(remote); got.status != http.StatusNoContent {
 		t.Errorf("remove App Node after deleting its Databases = %d %q, want 204", got.status, got.body)
+	}
+}
+
+func TestDatabasePlacementWithADisconnectedProjectPeer(t *testing.T) {
+	s := newSeam(t, func(cfg *seamConfig) {
+		cfg.privateSocket = func(*service.PrivateApps) error { return nil }
+	})
+	source, _, agent := s.readyAppNode("source")
+	replacement, _, _ := s.readyAppNode("replacement")
+	s.onNode(source)
+	app := s.createApp("files")
+	if _, status, failure := s.deployed(app); status != "live" {
+		t.Fatalf("source App did not deploy: %s %q", status, failure)
+	}
+	oldDB := s.runningDatabaseID("Original")
+	create := func() response {
+		return s.do(http.MethodPost, "/api/v1/databases",
+			databaseBody(s.project(), "Restored", "node_id", fmt.Sprintf("%q", replacement)), withToken(adminToken))
+	}
+
+	// A connected agent with a broken bridge still blocks the preflight.
+	if got := create(); got.status != http.StatusInternalServerError ||
+		!strings.Contains(s.notifyLog.String(), "verify the private path to files") {
+		t.Fatalf("create with a broken peer bridge = %d %q", got.status, got.body)
+	}
+
+	agent.stop()
+	s.nodeInList(source, `{"id":"`+source+`","status":{"level":"unreachable","reasons":["Its Node agent isn't connected"]}}`)
+	got := create()
+	if got.status != http.StatusCreated {
+		t.Fatalf("create with the old peer disconnected = %d %q, want 201", got.status, got.body)
+	}
+	if db := s.waitForDatabase(field(t, got, "id").(string)); field(t, db, "node_id") != replacement || field(t, db, "state") != "running" {
+		t.Fatalf("replacement Database is not running on its App Node: %q", db.body)
+	}
+	if got := s.get("/api/v1/databases/"+oldDB, withToken(adminToken)); got.status != http.StatusOK || field(t, got, "node_id") != source {
+		t.Fatalf("original Database assignment was changed: %d %q", got.status, got.body)
 	}
 }
 

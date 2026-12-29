@@ -7,6 +7,12 @@ a minor release may break the API.
 
 ## [Unreleased]
 
+### Fixed
+
+- A disconnected Project peer no longer blocks placing a workload on a
+  reachable App Node. Existing assignments are unchanged; private requests
+  to the disconnected peer still fail until it reconnects.
+
 ## [0.22.0] - 2026-12-29
 
 ### Upgrading from 0.21.0

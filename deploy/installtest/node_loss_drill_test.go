@@ -110,6 +110,8 @@ func prepareNodeLoss(t *testing.T, distro Distro) (nodeLossDrill, lossNode) {
 		addr: net.JoinHostPort(control.Addr(), "8443"), token: control.token,
 		client: pinned(sh(t, control, "pantalan tls fingerprint")), omitErrorBody: true,
 	}
+	// The Node endpoint can spend ten seconds waiting for the cut agent.
+	api.client.Timeout = 15 * time.Second
 	cfg, reader, _ := recoveryStorage(t, control)
 	sh(t, control, "systemctl restart pantalan.service")
 	awaitDrillDashboard(t, api)

@@ -536,6 +536,83 @@ Release fixtures were built for this attempt.
   checks or build attribution. No test ran or skipped; this is not
   acceptance evidence for #587.
 
+After enabling KVM and libvirt access on the same host, both installer
+fixture Releases (`v0.0.1`, `v0.0.2`) built and `TestVMNodeLossDrill` ran
+on native amd64 Debian 12 guests. The clean
+`2c4aa10529be7370f4a2b0de7e1438858afbf6ac` attempt failed at the first
+Node-status request after cutting the link: the client's 10-second
+deadline matched the server's 10-second wait for the Node agent.
+The rerun used the same revision with an uncommitted drill-only change
+to allow 15 seconds for API requests. The workload probe limits were
+unchanged.
+
+- **Management outage and reconnect passed.** HTTPS served the expected
+  data with the original trusted leaf throughout: 150 good samples,
+  zero failures, 509 ms longest gap over 74.938 s. The controller first
+  reported the source unreachable 10.147 s after the cut; the confirmed
+  outage lasted 36.369 s. The source reported reachable 15.205 s after
+  removing the rule. The near client kept one backend for 73 held rows
+  and made 72 successful fresh reads with no failures. The far client
+  first failed a fresh read about 2 s into the cut, lost its original
+  session after about 44 s, and had 31 fresh read failures. Fresh reads
+  resumed about 16 s after rule removal, and a new session produced five
+  rows. Container IDs and start times were unchanged.
+- **Reconnect management operation passed.** The Volume Backup became
+  Protected in 2.041 s. Its intentional capture caused two failed HTTPS
+  samples, 499 ms apart; the next verified response followed 506 ms
+  later. This interruption is separate from the management-only outage.
+- **Fenced App Node recovery failed.** The source stayed off, HTTPS at
+  the old target failed, both selected objects remained readable, and
+  the replacement App Node enrolled. Creating the replacement
+  PostgreSQL Database in the same Project returned HTTP 500. Neither
+  data restore nor Build Node replacement ran. No test skipped; there
+  is still no qualifying PASS for #587.
+
+A diagnostic rerun reproduced the HTTP 500 and captured the controller's
+error: `verify the private path to files: reach the Project bridge: http2: client connection lost`.
+Database creation on the replacement tried to verify a private route to
+the App still recorded as live on the fenced source. Another rerun
+returned HTTP 503 at the same step. The diagnostic rerun's management
+window again had no HTTPS failures (149 good samples, 510 ms maximum
+gap). Neither rerun reached a restore or Build Node replacement.
+
+#### Passing KVM run
+
+On 2026-12-29 (UTC), `TestVMNodeLossDrill` passed in 570.29 s with no
+skips. It ran the command above on the same Linux amd64 host, with both
+groups active, `virt-install` 4.1.0 and `cloud-localds` from
+`cloud-image-utils` 0.33-1. The base revision was
+`2c4aa10529be7370f4a2b0de7e1438858afbf6ac`, with uncommitted drill timeout,
+private relay, regression test and documentation changes. The API-only
+Release fixtures were `v0.0.1` and `v0.0.2`. The guests ran `v0.0.1`;
+the workload and storage fixtures used PostgreSQL 17 and Garage 2.6.0.
+
+- **Management outage:** The controller reported the source unreachable
+  10.141 s after the cut. The confirmed outage lasted 36.590 s; the Node
+  reported reachable 15.214 s after rule removal. Over the 73.850 s
+  HTTPS measurement window, 148 probes passed, none failed, and the
+  longest gap was 507 ms. Container IDs and start times were unchanged.
+  The near client kept one backend for 72 held rows and made 71 fresh
+  reads without failure. The far client first failed a fresh read
+  about 3 s after the cut, lost its original session about 45 s after
+  the cut, and recorded 31 failed fresh reads. Fresh reads resumed about
+  15 s after rule removal; a new session produced five rows.
+- **Reconnect operation:** The Volume Backup became Protected in
+  2.049 s. Intentional capture downtime caused two failed HTTPS samples
+  501 ms apart; the next verified response followed 504 ms later.
+- **App Node recovery:** The source stayed shut off. Both exact backup
+  objects were still readable after fencing. Both clients read the
+  pre-mutation PostgreSQL row by Internal name 1m39.342s after loss.
+  The Volume set stayed held until explicit Deployment. Both clients,
+  direct non-root file reads, and trusted HTTPS with the original leaf
+  verified the restored data 1m45.927s after loss.
+- **Build Node replacement:** Both builds and registry pulls were
+  attributed to their respective Build Nodes. The replacement produced
+  a different live Deployment and image and served `built-after-loss`
+  by Internal name 1m47.391s after loss. The recovered App kept its
+  container ID and start time. HTTPS had 219 successful probes, zero
+  failures and a 507 ms longest gap over 1m49.392s.
+
 **Operator procedure:** [Respond to Node loss](administration.md#respond-to-node-loss).
 
 ### Release
