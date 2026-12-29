@@ -1032,16 +1032,16 @@ setup_files() (
 	install -d -m 0750 -o "$SERVICE_USER" -g "$SERVICE_USER" "$DATA_DIR"
 	lock_installation_state
 	refuse_recovery_install
+	# Keep a separate verified copy before changing the active installation.
+	install -m 0700 -o root -g root "$NEW_BIN" "$RECOVERY_BIN.new"
+	sync "$RECOVERY_BIN.new"
+	mv -f "$RECOVERY_BIN.new" "$RECOVERY_BIN"
+	sync "${RECOVERY_BIN%/*}"
 	install -d -m 0750 -o root -g "$SERVICE_USER" "$CONFIG_DIR"
 	write_env_file
 	add_env_setting PANTALAN_FIREWALL "$FIREWALL_MODE"
 	chown "root:$SERVICE_USER" "$ENV_FILE"
 	chmod 0640 "$ENV_FILE"
-	# Keep a separate verified copy so replacing or damaging BIN cannot affect recovery.
-	install -m 0700 -o root -g root "$NEW_BIN" "$RECOVERY_BIN.new"
-	sync -f "$RECOVERY_BIN.new"
-	mv -f "$RECOVERY_BIN.new" "$RECOVERY_BIN"
-	sync -f "$RECOVERY_BIN"
 	# Replaced atomically: a rename within /usr/local/bin.
 	install -m 0755 -o root -g root "$NEW_BIN" "$BIN.new"
 	mv -f "$BIN.new" "$BIN"

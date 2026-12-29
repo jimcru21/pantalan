@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pantalan/pantalan/internal/domain"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -42,6 +43,12 @@ func TestVMLocalRecoveryRestoreOffline(t *testing.T) {
 			for i in $(seq 1 50); do docker exec offline-ledger redis-cli SET revision before && exit 0; sleep .1; done
 			exit 1`)
 		prepareVerifiedUpgrade(t, n)
+		identity := func() (string, string) {
+			var keys domain.InstallationBackupKeys
+			mustJSON(t, api.request(t, "GET", "/api/v1/installation-backup-keys", nil, nil, http.StatusOK), &keys)
+			return keys.InstallationID, keys.SigningFingerprint
+		}
+		installationID, signingFP := identity()
 		source := localRecoverySource(t, n)
 		if r := (installer{release: newerTag}).run(t, n); r.Code != 0 {
 			t.Fatalf("Upgrade exited %d", r.Code)
@@ -141,9 +148,18 @@ func TestVMLocalRecoveryRestoreOffline(t *testing.T) {
 			done
 			cat /run/offline-interrupted >&2
 			exit 1`, "ROOT="+pointsDir, "ID="+point.ID)
-		sh(t, n, `set -eu
+		shEnv(t, n, `set -eu
+			db=/var/lib/pantalan/pantalan.db
+			# A mount pins the active DB name and makes its replacement fail
+			# after recovery has begun publishing. Retry must finish safely.
+			mount --bind "$db" "$db"
+			trap 'umount "$db"' EXIT
+			if printf '%s\n' "$ID" | unshare -n /usr/local/sbin/pantalan-recover restore "$ID" >/run/offline-refusal 2>&1; then exit 1; fi
+			grep -q 'restore var/lib/pantalan/pantalan.db:' /run/offline-refusal
+			systemctl start pantalan.service || :
+			test "$(systemctl show -p ConditionResult --value pantalan.service)" = no
 			# These are from the failed installation and cannot be reused.
-			for suffix in -wal -shm -journal; do echo stale >"/var/lib/pantalan/pantalan.db$suffix"; done`)
+			for suffix in -wal -shm -journal; do echo stale >"$db$suffix"; done`, "ID="+point.ID)
 		restorePointOverSSH(t, n, point.ID)
 		shEnv(t, n, `set -eu
 			systemctl is-active --quiet pantalan.service
@@ -154,6 +170,9 @@ func TestVMLocalRecoveryRestoreOffline(t *testing.T) {
 		if got := localRecoverySource(t, n); got != source {
 			t.Fatal("recovery did not restore the matching binary, environment, service and TLS identity")
 		}
+		if id, fp := identity(); id != installationID || fp != signingFP {
+			t.Fatal("recovery did not restore the installation's signing identity")
+		}
 		api.request(t, "GET", "/api/v1/sessions/current", nil, oldSession, http.StatusUnauthorized)
 		fresh := signIn(t, api.addr, first.Fingerprint, "alice", first.AdminPassword)
 		api.request(t, "GET", "/api/v1/sessions/current", nil, fresh, http.StatusOK)
@@ -161,6 +180,8 @@ func TestVMLocalRecoveryRestoreOffline(t *testing.T) {
 		if !strings.Contains(projects, "Before Upgrade") || strings.Contains(projects, "After Upgrade") {
 			t.Fatalf("unexpected restored projects: %s", projects)
 		}
+		sh(t, n, "systemctl restart pantalan.service")
+		api.request(t, "GET", "/api/v1/sessions/current", nil, fresh, http.StatusOK)
 		api.request(t, "POST", "/api/v1/projects", map[string]string{"name": "Unsafe in Recovery Mode"}, nil, http.StatusConflict)
 		if got := sh(t, n, `set -eu
 			docker exec offline-ledger redis-cli GET revision
