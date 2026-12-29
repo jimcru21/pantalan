@@ -997,6 +997,9 @@ does not protect that copy. If the installation and the private key needed
 for a copy are both lost, that copy is unrecoverable. The signing identity
 is independent of the encryption recipient and of Dashboard TLS.
 
+See [Respond to backup exposure](#respond-to-backup-exposure) if the kit,
+a backup copy, or a Node may have been accessed without authorization.
+
 ### Create and verify an Installation Backup
 
 In **Settings → System → Installation Backups**, choose **Create local copy**
@@ -1233,6 +1236,8 @@ returns `409` because the verifier or Recovery Kit changed.
    registrations against the credentials actually in use. A newer
    surviving Database may still require its newer password. Never reset
    a survivor to match the backup merely to make adoption succeed.
+   Use the [backup exposure checklist](#respond-to-backup-exposure) to
+   track stale or exposed credentials through revocation and verification.
 3. **Reconnect surviving added Nodes.** An agent can reconnect with its
    existing secret and Dashboard public key pin if both still match.
    On each surviving Node with a changed Dashboard address, update
@@ -1618,6 +1623,131 @@ old database to remove with PostgreSQL tools when you no longer need it.
 This workflow restores Database contents, not a Pantalan installation.
 See [Recover Database contents](#recover-database-contents) for the
 Recovery Mode procedure and the separate Redis recovery path.
+
+ ## Respond to backup exposure
+
+ Use this checklist when a backup, Recovery Key or Node may have been
+ accessed without authorization. Contain access first, then replace only
+ the credentials the affected material could expose or restore.
+
+ ### Contain and identify affected copies
+
+ 1. **Stop further access.** From a trusted machine, remove public links and
+    unintended bucket grants, disable suspected storage credentials and deny
+    downloads from affected paths. Pause uploads to an untrusted destination.
+    For a compromised Node, fence it at the provider or network: isolate
+    traffic, agent connections and access to shared services and storage.
+    Treat credentials usable from that Node as exposed, even if no backup
+    download appears in the logs. Don't rotate secrets on a Node you don't trust.
+ 2. **Preserve evidence and establish scope.** Record the exposure window,
+    capture times, object keys and versions, recipient fingerprints, who
+    could access them and available provider and Node audit logs. Include
+    staging files, downloads, replicas and noncurrent versions. Preserve
+    needed evidence privately; don't paste secrets or copies into tickets.
+    Check contents against the capture date and prior credential inventory,
+    not just today's configuration.
+
+ | Copy | What to investigate |
+ |---|---|
+ | [Installation Backup](#create-and-verify-an-installation-backup) | Signed and encrypted. If decrypted, assume exposure of the saved SQLite state, portable settings and identity files: Admin password hash, Admin Token, Node credentials, installation signing key, local TLS and ACME/Origin CA material, workload credentials and configured provider secrets. It does not contain workload data or private keys held only on added Nodes. |
+ | [Local recovery point](installation.md#rolling-back) | Root-only, not Recovery Key-encrypted. Includes the saved Release, settings, SQLite state and identity. Review the same credential classes as for a decrypted Installation Backup, using what this point actually captured. It does not include workload data or the separate authenticator encryption key. |
+ | SQLite migration snapshot | An unencrypted `pantalan.db.bak-*` copy of the pre-migration database. Check stored Admin, Node, workload and provider material and the signing key if present at capture. This file alone does not include the Admin Token from service settings, TLS key files or the separate authenticator encryption key. It is not a full restore input. |
+ | [Database Backup](#database-backup-destination) | A PostgreSQL or MariaDB dump, not encrypted by Pantalan. Check the affected Database's rows and SQL for private data, password hashes, tokens or embedded credentials. Do not assume it contains Pantalan settings or Database login passwords. |
+ | [Volume Backup](#recover-app-volumes) | Signed and encrypted. If decrypted, check the affected App's captured files for credentials, keys, session stores and private data written there. It does not capture App Env vars or installation settings separately. |
+
+ 3. **Decide which exposure applies.**
+    - **Only an encrypted artifact was disclosed:** restrict access, check
+      for replacement or deletion, and verify an independently trusted copy.
+      With the matching Recovery Key still private and no plaintext access,
+      disclosure alone is not evidence that the embedded credentials leaked.
+     - **A Recovery Key was exposed:** use the kit's recipient fingerprint to
+       identify matching Installation Backups and Volume Backups. Treat any
+       matching copy that could also have been obtained as decrypted. Replace
+       and confirm the recipient using [Installation Backup keys](#installation-backup-keys).
+      The old private key still decrypts copies made to the old public key.
+      Rotating the recipient, expiring an object or deleting a record cannot
+      revoke copies someone already has.
+    - **Plaintext was exposed:** rotate or revoke the affected live
+      credentials, including any reused elsewhere. Treat leaked data as
+      disclosed even if no credentials were in it; rotation cannot recall it.
+    - **A Node was compromised:** recover on a trusted Node. Inspect what
+      the compromised Node could read or control, including live data,
+      service settings, files, running workloads, SSH access and credentials
+      used there. An added Node is not automatically equivalent to the
+      installation Node. A disconnected agent is not proof of fencing.
+
+ ### Revoke and replace affected credentials
+
+ | If material was exposed or revived by restore | Action |
+ |---|---|
+ | Admin password or Dashboard sessions | Use [Password reset](#lost-password-or-authenticator) on a trusted installation Node. `sudo pantalan admin reset-password` issues a new password and revokes all Dashboard sessions; a Password change leaves the current session active. |
+ | Authenticator, its encryption key with enrollment data, or Sign-in recovery codes | Use `sudo pantalan admin reset-mfa` from the same [CLI procedure](#lost-password-or-authenticator) to revoke the factor, codes and sessions. If both credentials are at risk, reset the password first. Enroll a new authenticator on the trusted Dashboard and store the new codes separately. Don't reuse saved codes from the incident. |
+ | Admin Token | [Rotate the Admin Token](#rotate-the-admin-token) with `sudo pantalan admin rotate-token` and update each authorized API client, including CI and receipt submission. This does not revoke Dashboard sessions or webhook secrets. |
+ | Node agent secrets or Node SSH credentials | Keep untrusted Nodes fenced. For a trusted added Node use [Set up again](#setting-a-node-up-again), or **Re-enroll** during [recovery](#review-access-nodes-and-endpoints) after activation, to replace agent credentials without removing the Node. Revoke exposed SSH keys from `authorized_keys` or at the provider and independently verify the host key before re-enrolling. Rebuild compromised Nodes before trusting them. |
+ | Dashboard listener key, Domain or Dashboard Domain Certificate keys, ACME or Origin CA material | Follow [Dashboard certificate](#dashboard-certificate) to regenerate the listener key, restart, verify the new fingerprint and re-enroll agents pinned to the old key. For other Certificates, revoke exposed certificates with the issuing provider and reissue with fresh keys on the owning Node before serving traffic. Replace exposed ACME account keys or accounts with the issuer, and replace exposed Cloudflare Origin CA credentials at Cloudflare. See [review DNS and Certificates](#review-dns-certificates-and-completion). |
+ | Installation signing key or independent verifier key | A stolen signing key can sign substitute artifacts; it does not decrypt older copies. Stop accepting new artifacts on the old fingerprint alone. For old recovery material, use only exact copies independently trusted before exposure. **Replace Recovery Kit** changes the recipient, not the signer. There is no in-place installation signing-key rotation command; a restore preserves that identity. To retire it, plan a migration to a fresh installation with a new signing identity, not a restore of the old identity. Establish trust in its new fingerprint independently. For a compromised receipt verifier, [revoke and replace the verifier](#submit-a-verification-receipt) and verify again from a trusted machine. |
+ | App secrets, user sessions or Database credentials | Revoke or rotate at the issuing service or Database engine, and invalidate affected App or Database sessions separately as needed. For a running Pantalan Database, **Connection → Change password** changes its application user's password, not separate engine users or MariaDB's root password. For those, use an engine-specific recovery procedure that keeps Pantalan's stored configuration consistent, or migrate to a clean Database with fresh credentials. Update dependent Apps' Env vars or Connection URLs and deploy them again. |
+ | Registry or GitHub credentials | Revoke registry tokens or passwords at the registry, update each affected App's Image credentials and verify an authorized pull. For a GitHub Connection, revoke exposed GitHub App keys and grants at GitHub. Replace a compromised Connection through **GitHub Connections** and remove the old GitHub App at GitHub when retiring it; removing it in Pantalan alone does not remove it at GitHub. Limit repository access and check pushes reach the approved endpoint. |
+ | Incoming or outgoing webhooks | For GitHub Connection hooks, retire the compromised GitHub App and replace the Connection as above. For hand-added hooks, set a new signing secret at GitHub and replace the existing `PANTALAN_WEBHOOK_SECRET` in service settings, then restart Pantalan; see [Push to deploy](../README.md#-push-to-deploy). Revoke an exposed Notification Webhook URL or token at the receiver and save a replacement in Pantalan. |
+ | Cloudflare or backup storage access | Revoke exposed tokens or keys at the provider. Use **Cloudflare Connection → Replace token** to save a token limited to the required Zones and permissions, then review changed DNS and TLS settings. Update [Backup destination](#database-backup-destination) with new scoped credentials, and separately rotate any exposed read credentials or provider account access. Check bucket policies, object versions and provider audit logs. |
+
+ ### Verify containment and establish a new recovery point
+
+ 1. **Recover without relying on the Dashboard.** Use the [Admin CLI
+    procedures](#lost-password-or-authenticator) over trusted SSH or
+    console. If the service or Node is lost, use [offline Local
+    recovery](installation.md#rolling-back) on a trustworthy installation
+    Node, or [restore on a clean Node](#restore-on-a-clean-node) with the
+    original fenced. Restore requires fresh authenticator enrollment;
+    old Dashboard sessions and Sign-in recovery codes do not come back.
+    Before marking access reviewed, compare saved credentials, provider
+    grants, Node trust and client settings against current authorization.
+    Replace credentials that are stale or exposed. Keep affected resources
+    blocked until safe; don't weaken a surviving workload or re-enable
+    a revoked provider grant to match the copy.
+ 2. **Check denial and success.** From a trusted client, verify old
+    Dashboard sessions and credentials are refused and fresh two-factor
+    sign-in works. Check the old Admin Token returns `401` on a read-only
+    API request and updated automation succeeds. Check rejected old
+    grants or keys at each affected provider and engine, authorized Node
+    connections and new TLS fingerprints. Exercise an authorized
+    Deployment and the affected webhook and backup paths. Record results
+    without secret values.
+ 3. **Retrieve and verify a fresh off-Node copy.** After rotation, [create,
+    retrieve and verify a new Installation Backup](#create-and-verify-an-installation-backup)
+    from independent storage with the trusted kit. Capture replacement
+    Database Backups and Volume Backups as needed, and check exact-object
+    retrieval and isolated restore or preview with the appropriate tools
+    and keys. Resume schedules only after checking their destinations and
+    access. Don't discard your last independently verified recovery copy
+    while containment or replacement is still in progress.
+
+ ### Keep retained copies private and retrievable
+
+ Keep the installed directories and local files at their existing restricted
+ ownership and modes. Local recovery points in `/var/lib/pantalan-recovery`
+ are root-only; SQLite snapshots use `0600`. Treat Database dumps and S3
+ staging as plaintext. For private downloads, exports and recovery inputs,
+ use `0700` directories and `0600` files (`umask 077` when creating them).
+ Do not make the service's data or settings world-readable to retrieve a copy.
+
+ Keep storage private and scope write and multipart access to the required
+ bucket and prefixes. Use separate read-only retrieval access where supported,
+ scoped to the required objects and versions, and grant deletion separately.
+ Keep the Recovery Kit and Recovery Key offline, separate from the backup
+ destination, Pantalan and provider credentials. Keep a separate off-Node
+ inventory of the endpoint, region, bucket, exact object key and version,
+ plus a way to regain provider access without the original Node. Rehearse
+ retrieval with that access and kit before relying on them.
+
+ Set [remote lifecycle rules](#schedule-off-node-protection) to retain
+ enough verified generations and handle noncurrent versions and abandoned
+ uploads. Set retention by copy type; Pantalan's scheduled Database Backup
+ retention count applies only to local copies. Removing history does not
+ delete an object. Remove unneeded manual local copies explicitly after
+ preserving required evidence and verified recovery copies.
+ Keep matching kits for retained encrypted generations under restricted
+ custody; deletion or expiry does not undo a disclosure.
 
 ## Secrets on the Node
 
