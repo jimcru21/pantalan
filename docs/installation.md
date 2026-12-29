@@ -222,9 +222,15 @@ The unit file is rewritten on every run; your own changes in
    from a source without the work lock, finish that work and stop
    `pantalan.service` before running the installer. Docker workloads
    continue running. Later Releases drain the work before replacing Pantalan.
-   The installer refuses a custom `PANTALAN_DATA_DIR`, additional
-   systemd Environment files, or a mount override it cannot preserve as
-   part of a Local recovery point, even when the default directory still exists.
+   A relocated `PANTALAN_DATA_DIR` must be a single absolute directory.
+   Set it in the installed EnvironmentFile or a persistent
+   `pantalan.service.d` drop-in, grant that directory write access in
+   the service's `ReadWritePaths`, and restart the service before upgrading.
+   The installer refuses conflicting settings, external EnvironmentFiles,
+   and unit mount overrides, even when an old default directory still exists.
+   Older installers generated the Upgrade request units for the default
+   directory; use SSH for the first Upgrade after relocating if those
+   units still watch the old path.
 3. [Make and retrieve an Installation Backup](administration.md#create-and-verify-an-installation-backup)
    off the Node. Check that you can retrieve it and use the matching
    Recovery Kit. [Verify and submit a fresh receipt](administration.md#submit-a-verification-receipt)
@@ -427,7 +433,9 @@ with the same Admin and password, Admin Token, certificate and Apps.
 Then take the supported Upgrade path if you want to move to a newer
 Release. If an earlier uninstall did not record its Release, the installer
 refuses to open the retained state as a fresh installation; identify and
-recover its originating Release before trying an Upgrade.
+recover its originating Release before trying an Upgrade. For a relocated
+data directory, uninstall without `--purge` and review what to delete
+separately. The installer does not recursively purge that directory.
 
 ```sh
 sudo sh install.sh --purge

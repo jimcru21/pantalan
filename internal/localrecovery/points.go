@@ -3,6 +3,7 @@
 package localrecovery
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
@@ -47,6 +48,7 @@ const (
 
 var (
 	releaseTag = regexp.MustCompile(`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
+	unitWords  = regexp.MustCompile(`"([^"\\]|\\.)*"|'[^']*'|[^[:space:]"']+`)
 	units      = []string{
 		"pantalan.service", "pantalan-upgrade.path", "pantalan-upgrade.service",
 		"pantalan-firewall.socket", "pantalan-firewall@.service",
@@ -60,8 +62,8 @@ var (
 )
 
 // Point is the metadata returned by the offline inventory and validator.
-// Files maps absolute destination paths (without the leading slash) to
-// the metadata needed to restore them from Directory/ID/files/<path>.
+// Files maps paths under Directory/ID/files to restoration metadata. Data
+// files use the standard member names even when DataDirectory is relocated.
 type Point struct {
 	Format          int               `json:"format"`
 	ID              string            `json:"id"`
@@ -70,6 +72,7 @@ type Point struct {
 	Arch            string            `json:"arch"`
 	Files           map[string]Member `json:"files"`
 	BootstrapTarget string            `json:"bootstrapTarget,omitempty"`
+	DataDirectory   string            `json:"dataDirectory,omitempty"`
 }
 
 type Member struct {
@@ -79,13 +82,31 @@ type Member struct {
 	GID    uint32 `json:"gid"`
 }
 
+func (p Point) dataDir() string {
+	if p.DataDirectory != "" {
+		return p.DataDirectory
+	}
+	return DataDir
+}
+
+func (p Point) destination(name string) string {
+	if suffix, ok := strings.CutPrefix(name, dataPath); ok {
+		return filepath.Join(p.dataDir(), suffix)
+	}
+	return "/" + name
+}
+
 // Capture must run under both installer locks. snapshot writes a committed
 // SQLite view to a root-only file without opening the live DB as root.
 // publishedSHA must come from the originating Release's checksum manifest.
-func Capture(ctx context.Context, release, publishedSHA, bootstrapTarget string, snapshot func(*os.File) error) (Point, error) {
+func Capture(ctx context.Context, dataDir, release, publishedSHA, bootstrapTarget string, snapshot func(*os.File) error) (Point, error) {
 	var empty Point
 	if !releaseTag.MatchString(release) || !validDigest(publishedSHA) {
 		return empty, errors.New("invalid originating Release or published checksum")
+	}
+	resolved, err := filepath.EvalSymlinks(dataDir)
+	if err != nil || resolved != dataDir || !filepath.IsAbs(dataDir) || dataDir == "/" {
+		return empty, errors.New("cannot verify the installation data directory")
 	}
 	if err := os.Mkdir(Directory, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
 		return empty, err
@@ -110,6 +131,10 @@ func Capture(ctx context.Context, release, publishedSHA, bootstrapTarget string,
 	p := Point{
 		Format: 1, ID: now.Format(stamp) + "-" + release, Release: release,
 		CapturedAt: now, Arch: runtime.GOARCH, Files: make(map[string]Member),
+	}
+	if dataDir != DataDir {
+		p.Format = 2
+		p.DataDirectory = dataDir
 	}
 	// Never finish an Upgrade with a point that retention considers older
 	// than the current points, e.g. after the host clock moved backwards.
@@ -182,8 +207,29 @@ func captureFiles(work string, p *Point, snapshot func(*os.File) error, publishe
 		return err
 	}
 	defer source.Close()
+	data, err := source.OpenRoot(strings.TrimPrefix(p.dataDir(), "/"))
+	if err != nil {
+		return err
+	}
+	defer data.Close()
+	memberLocation := func(name string) (*os.Root, string) {
+		if relative, ok := strings.CutPrefix(name, dataPath); ok {
+			return data, relative
+		}
+		return source, name
+	}
 	capture := func(name string, optional bool) error {
-		file, err := source.OpenFile(name, syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+		root, path := memberLocation(name)
+		if root == data && filepath.Dir(path) != "." {
+			parent, err := root.Lstat(filepath.Dir(path))
+			if optional && errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
+			if err != nil || !parent.IsDir() {
+				return fmt.Errorf("%s is not a regular data directory", filepath.Dir(path))
+			}
+		}
+		file, err := root.OpenFile(path, syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 		if optional && errors.Is(err, fs.ErrNotExist) {
 			return nil
 		}
@@ -224,14 +270,15 @@ func captureFiles(work string, p *Point, snapshot func(*os.File) error, publishe
 		return nil
 	}
 	captureDir := func(dir string) error {
-		info, err := source.Lstat(dir)
+		root, installedDir := memberLocation(dir)
+		info, err := root.Lstat(installedDir)
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil
 		}
 		if err != nil || !info.IsDir() {
 			return fmt.Errorf("%s is not an installation directory", dir)
 		}
-		entries, err := fs.ReadDir(source.FS(), dir)
+		entries, err := fs.ReadDir(root.FS(), installedDir)
 		if err != nil {
 			return err
 		}
@@ -341,7 +388,8 @@ func validate(ctx context.Context, dir, id string) (Point, error) {
 		return p, errors.New("damaged Local recovery point manifest")
 	}
 	if err := json.Unmarshal(contents, &p); err != nil ||
-		p.Format != 1 || p.Arch != runtime.GOARCH || p.ID != id ||
+		!(p.Format == 1 && p.DataDirectory == "" || p.Format == 2 && p.DataDirectory != "") ||
+		p.Arch != runtime.GOARCH || p.ID != id ||
 		id != p.CapturedAt.UTC().Format(stamp)+"-"+p.Release || !releaseTag.MatchString(p.Release) {
 		return Point{}, errors.New("incompatible Local recovery point manifest")
 	}
@@ -427,7 +475,7 @@ func allowed(name string) bool {
 	if dir == strings.TrimSuffix(unitDir, "/") {
 		return slices.Contains(units, file)
 	}
-	if unit, ok := strings.CutPrefix(dir, unitDir); ok && strings.HasSuffix(file, ".conf") && name != bootPath {
+	if unit, ok := strings.CutPrefix(dir, unitDir); ok && strings.HasSuffix(file, ".conf") && file != bootOverride {
 		base, ok := strings.CutSuffix(unit, ".d")
 		return ok && slices.Contains(units, base)
 	}
@@ -435,6 +483,23 @@ func allowed(name string) bool {
 }
 
 func checkSavedUnitLayout(base string, p Point) error {
+	var fileDir string
+	if _, ok := p.Files[envPath]; ok {
+		env, err := config.ReadInstalledEnvironment(filepath.Join(base, envPath))
+		if err != nil {
+			return err
+		}
+		if dir, ok := env["PANTALAN_DATA_DIR"]; ok {
+			if dir == "" {
+				return errors.New("Local recovery point has an explicitly empty PANTALAN_DATA_DIR")
+			}
+			fileDir = dir
+		}
+		if err := config.CheckInstallationSettings(config.InstallationSettings(func(key string) string { return env[key] })); err != nil {
+			return err
+		}
+	}
+	inlineDir := ""
 	unit := unitDir + mainUnit
 	for name := range p.Files {
 		if name != unit && !strings.HasPrefix(name, unit+".d/") {
@@ -448,7 +513,27 @@ func checkSavedUnitLayout(base string, p Point) error {
 			line = strings.TrimSpace(line)
 			key, value, _ := strings.Cut(line, "=")
 			switch strings.TrimSpace(key) {
-			case "Environment", "PassEnvironment":
+			case "Environment":
+				if !strings.Contains(value, "PANTALAN_DATA_DIR") {
+					continue
+				}
+				// A portable, literal assignment can be verified without
+				// executing the saved unit or reading external settings.
+				found := false
+				for _, word := range unitWords.FindAllString(value, -1) {
+					dir, ok := strings.CutPrefix(strings.Trim(word, `"'`), "PANTALAN_DATA_DIR=")
+					if !ok {
+						continue
+					}
+					if !filepath.IsAbs(dir) || strings.ContainsAny(dir, "\t\r\n\\\"'%") || inlineDir != "" && inlineDir != dir {
+						return fmt.Errorf("conflicting or nonliteral PANTALAN_DATA_DIR in %s", name)
+					}
+					inlineDir, found = dir, true
+				}
+				if found {
+					continue
+				}
+			case "PassEnvironment", "UnsetEnvironment":
 				if !strings.Contains(value, "PANTALAN_DATA_DIR") {
 					continue
 				}
@@ -466,18 +551,18 @@ func checkSavedUnitLayout(base string, p Point) error {
 			return fmt.Errorf("Local recovery point uses an unsupported systemd layout in %s", name)
 		}
 	}
+	if fileDir != "" && inlineDir != "" && inlineDir != fileDir {
+		return errors.New("Local recovery point has conflicting configured data directories")
+	}
+	path := cmp.Or(fileDir, inlineDir, DataDir)
+	if path != p.dataDir() || !filepath.IsAbs(path) || filepath.Clean(path) != path || path == "/" {
+		return errors.New("Local recovery point does not match the saved data directory configuration")
+	}
 	return nil
 }
 
 func checkPayload(ctx context.Context, base, release string) error {
 	dbDir := filepath.Join(base, dataPath)
-	settings, err := config.InstalledSettings(filepath.Join(base, envPath), DataDir)
-	if err != nil {
-		return err
-	}
-	if err := config.CheckInstallationSettings(settings); err != nil {
-		return err
-	}
 	if _, err := tls.LoadX509KeyPair(filepath.Join(base, certPath), filepath.Join(base, keyPath)); err != nil {
 		return errors.New("Local recovery point has an invalid Dashboard certificate or private key")
 	}

@@ -30,15 +30,16 @@ func TestRecoveryBootDistinguishesLegacyFromBrokenHandoff(t *testing.T) {
 	}
 }
 
-func TestRecoveryPointRejectsAnAlternateSystemdDataLayout(t *testing.T) {
+func TestRecoveryPointBindsSystemdDataLayout(t *testing.T) {
 	for _, tc := range []struct {
-		name, line string
-		wantError  bool
+		name, line, dataDir string
+		wantError           bool
 	}{
-		{"ordinary tuning", "Environment=PANTALAN_WORKERS=2", false},
-		{"inline environment", "Environment=PANTALAN_DATA_DIR=/srv/pantalan", true},
-		{"additional settings", "EnvironmentFile=/srv/pantalan.env", true},
-		{"alternate mount", "BindPaths=/srv/pantalan:/var/lib/pantalan", true},
+		{"ordinary tuning", "Environment=PANTALAN_WORKERS=2", "", false},
+		{"stale default", "Environment=PANTALAN_DATA_DIR=/srv/pantalan", "", true},
+		{"relocated", `Environment="PANTALAN_DATA_DIR=/srv/pantalan data" PANTALAN_WORKERS=2`, "/srv/pantalan data", false},
+		{"additional settings", "EnvironmentFile=/srv/pantalan.env", "", true},
+		{"alternate mount", "BindPaths=/srv/pantalan:/var/lib/pantalan", "", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			base := t.TempDir()
@@ -50,7 +51,8 @@ func TestRecoveryPointRejectsAnAlternateSystemdDataLayout(t *testing.T) {
 			if err := os.WriteFile(path, []byte("[Service]\n"+tc.line+"\n"), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			if err := checkSavedUnitLayout(base, Point{Files: map[string]Member{name: {}}}); (err != nil) != tc.wantError {
+			point := Point{Files: map[string]Member{name: {}}, DataDirectory: tc.dataDir}
+			if err := checkSavedUnitLayout(base, point); (err != nil) != tc.wantError {
 				t.Fatalf("layout check = %v, want error %t", err, tc.wantError)
 			}
 		})

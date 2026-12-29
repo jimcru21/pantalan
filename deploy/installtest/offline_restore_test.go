@@ -38,7 +38,8 @@ func runOfflineRecoveryDrill(t *testing.T, d Distro, variant Variant, from, to s
 			test "$(stat -c '%u:%a' /usr/local/sbin/pantalan-recover)" = 0:700
 			unshare -n /usr/local/sbin/pantalan-recover list | grep -q 'clean Node'
 			install -d /etc/systemd/system/pantalan.service.d
-			printf '[Service]\nEnvironment=PANTALAN_WORKERS=2\n' >/etc/systemd/system/pantalan.service.d/workers.conf`)
+			printf '[Service]\nEnvironment=PANTALAN_WORKERS=2\n' >/etc/systemd/system/pantalan.service.d/workers.conf
+			systemctl daemon-reload`)
 	api := drillAPI{
 		addr: net.JoinHostPort(n.Addr(), "8443"), client: pinned(first.Fingerprint),
 		token: sh(t, n, `sed -n 's/^PANTALAN_ADMIN_TOKEN=//p' /etc/pantalan/pantalan.env`),

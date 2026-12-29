@@ -18,7 +18,7 @@ func localRecoverySource(t *testing.T, n Node) string {
 }
 
 type localPoint struct {
-	ID, Release, CapturedAt string
+	ID, Release, CapturedAt, DataDirectory string
 }
 
 func localRecoveryPoints(t *testing.T, n Node) []localPoint {

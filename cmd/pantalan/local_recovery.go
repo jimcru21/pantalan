@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 
+	"github.com/pantalan/pantalan/internal/config"
 	"github.com/pantalan/pantalan/internal/localrecovery"
 	"github.com/pantalan/pantalan/internal/store/sqlite"
 )
@@ -20,12 +21,13 @@ func localRecoveryCmd(ctx context.Context, inv invocation) int {
 	// Open live SQLite as its owner, so even SQLite's WAL sidecar handling
 	// cannot leave a root-owned file in the service's data directory.
 	if len(inv.args) == 1 && inv.args[0] == "snapshot" {
-		if err := becomeDataDirOwner(localrecovery.DataDir); err != nil {
+		dataDir := config.DataDir(inv.getenv)
+		if err := becomeDataDirOwner(dataDir); err != nil {
 			return fail(inv, err)
 		}
 		// shortcut: the existing in-memory capture is capped at 256 MiB;
 		// switch to a streaming SQLite backup when supporting larger images.
-		image, err := sqlite.CaptureInstallation(ctx, localrecovery.DataDir)
+		image, err := sqlite.CaptureInstallation(ctx, dataDir)
 		if err == nil {
 			_, err = inv.stdio.Out.Write(image)
 		}
@@ -56,8 +58,10 @@ func localRecoveryCmd(ctx context.Context, inv invocation) int {
 			return fail(inv, err)
 		}
 		defer self.Close()
-		point, err := localrecovery.Capture(ctx, inv.args[1], inv.args[2], bootstrapTarget, func(out *os.File) error {
+		dataDir := config.DataDir(inv.getenv)
+		point, err := localrecovery.Capture(ctx, dataDir, inv.args[1], inv.args[2], bootstrapTarget, func(out *os.File) error {
 			child := exec.CommandContext(ctx, "/proc/self/fd/3", "local-recovery", "snapshot")
+			child.Env = []string{"PANTALAN_DATA_DIR=" + dataDir}
 			child.ExtraFiles = []*os.File{self}
 			child.Stdout, child.Stderr = out, inv.stdio.Err
 			return child.Run()

@@ -439,12 +439,13 @@ func TestInstallerRefusesUnverifiedEffectiveDataDirectory(t *testing.T) {
 	for _, c := range []struct {
 		name, unit, file, problem string
 	}{
-		{"unit override", "Environment=PANTALAN_DATA_DIR=/srv/pantalan", "", "custom systemd data directory"},
+		{"mount override", "BindPaths=/srv/pantalan:/var/lib/pantalan", "", "mount override"},
 		{"extra environment file", "EnvironmentFiles=/srv/other.env (ignore_errors=no)", "", "cannot verify pantalan.service"},
-		{"environment file override", "", " PANTALAN_DATA_DIR = '/srv/pantalan'\n", "custom data directory"},
+		{"conflicting locations", "Environment=PANTALAN_DATA_DIR=/srv/other", " PANTALAN_DATA_DIR = '/srv/pantalan'\n", "disagree on PANTALAN_DATA_DIR"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := runSourced(t, map[string]string{
+				"bin/systemd-run":               "#!/bin/sh\nprintf '%s\\n' /srv/pantalan\n",
 				"etc/pantalan/pantalan.env":     c.file,
 				"var/lib/pantalan/pantalan.db":  "old complete tree with otherwise usable evidence",
 				"var/lib/pantalan/tls/key.pem":  "previous key",
@@ -456,6 +457,7 @@ if [ "$1" = version ]; then echo v0.9.4; else echo "checked the stale tree"; fi
 			}, `
 VERSION=v1.0.0
 RELEASE_POLICY='v1.0.0 v0.9.4 v0.9.4'
+PATH="$HOST_ROOT/bin:$PATH"
 systemctl() {
 	case "$*" in
 	show-environment) :;;

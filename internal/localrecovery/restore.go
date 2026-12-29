@@ -8,12 +8,15 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 
+	"github.com/pantalan/pantalan/deploy"
 	"github.com/pantalan/pantalan/internal/installationstate"
 )
 
@@ -26,6 +29,8 @@ const (
 	mainUnit       = "pantalan.service"
 	upgradePath    = "pantalan-upgrade.path"
 	upgradeUnit    = "pantalan-upgrade.service"
+	pathOverride   = unitDir + upgradePath + ".d/" + bootOverride
+	runnerOverride = unitDir + upgradeUnit + ".d/" + bootOverride
 )
 
 var errLegacyBoot = errors.New("the Release predates the Recovery Mode handoff")
@@ -75,13 +80,14 @@ func Restore(ctx context.Context, id string) error {
 		return err
 	}
 	legacy := point.BootstrapTarget != ""
-	if err := checkRestoreLayout(ctx); err != nil {
+	dataDir := point.dataDir()
+	if err := checkRestoreLayout(ctx, dataDir); err != nil {
 		return err
 	}
-	if _, err := os.Lstat(DataDir + ".restore"); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := os.Lstat(dataDir + ".restore"); !errors.Is(err, fs.ErrNotExist) {
 		return errors.New("an Installation Backup restore is incomplete; retry it with the original inputs")
 	}
-	state, err := os.Lstat(DataDir)
+	state, err := os.Lstat(dataDir)
 	if err != nil || !state.IsDir() {
 		return errors.New("the installed Pantalan data directory is missing or not a directory")
 	}
@@ -107,7 +113,7 @@ func Restore(ctx context.Context, id string) error {
 	// Install only the fence first, without changing how the running Release
 	// starts if the process dies before the durable receipt can be written.
 	override := "[Unit]\nConditionPathExists=!" + pendingRestore + "\n"
-	boot := override + "[Service]\nType=notify\nNotifyAccess=main\nUnsetEnvironment=PANTALAN_DATA_DIR\nExecStart=\nExecStart=/" + binPath + " recovery-boot\n"
+	boot := override + "[Service]\nType=notify\nNotifyAccess=main\nExecStart=\nExecStart=/" + binPath + " recovery-boot\n"
 	legacyBoot := override + "[Unit]\nConditionPathExists=!" + legacyRetry + "\n[Service]\nExecStart=\nExecStart=/bin/false\n"
 	if err := private("/"+bootPath, 0o644); errors.Is(err, fs.ErrNotExist) {
 		if err := writeRestoreFile("/"+bootPath, override, 0o644); err != nil {
@@ -117,7 +123,8 @@ func Restore(ctx context.Context, id string) error {
 		return err
 	} else {
 		body, err := os.ReadFile("/" + bootPath)
-		if err != nil || string(body) != override && string(body) != boot && string(body) != legacyBoot {
+		oldBoot := strings.Replace(boot, "NotifyAccess=main\n", "NotifyAccess=main\nUnsetEnvironment=PANTALAN_DATA_DIR\n", 1)
+		if err != nil || string(body) != override && string(body) != boot && string(body) != oldBoot && string(body) != legacyBoot {
 			return errors.New("unexpected content in the reserved Local recovery systemd drop-in")
 		}
 	}
@@ -147,10 +154,13 @@ func Restore(ctx context.Context, id string) error {
 	if err := writeRestoreFile("/"+bootPath, boot, 0o644); err != nil {
 		return err
 	}
+	if err := restoreUpgradeLayout(point); err != nil {
+		return err
+	}
 	if _, err := systemctl(ctx, "daemon-reload"); err != nil {
 		return err
 	}
-	if err := checkRestoreLayout(ctx); err != nil {
+	if err := checkRestoreLayout(ctx, dataDir); err != nil {
 		return err
 	}
 	// Do not release the fence if something outside the saved unit (for
@@ -169,6 +179,23 @@ func Restore(ctx context.Context, id string) error {
 	if !strings.Contains(out, "FragmentPath=/"+unitDir+mainUnit+"\n") || !strings.Contains(out, "Type=notify\n") ||
 		!strings.Contains(out, "ExecStart={ path=/"+binPath+" ; argv[]=/"+binPath+" recovery-boot ;") {
 		return errors.New("systemd is not configured to boot the restored Release in Recovery Mode; check pantalan.service overrides and retry")
+	}
+	if point.DataDirectory != "" {
+		if _, ok := point.Files[unitDir+upgradePath]; ok {
+			out, err := systemctl(ctx, "show", "-p", "Paths", "--value", upgradePath)
+			if err != nil || !strings.Contains(out, dataDir+"/upgrade-request") ||
+				!strings.Contains(out, dataDir+"/upgrade-resume-request") {
+				return errors.New("the restored Upgrade path does not watch the configured data directory")
+			}
+		}
+		if _, ok := point.Files[unitDir+upgradeUnit]; ok {
+			out, err := systemctl(ctx, "show", "-p", "Environment", "--value", upgradeUnit)
+			if err != nil || !slices.ContainsFunc(unitWords.FindAllString(out, -1), func(word string) bool {
+				return strings.Trim(word, `"'`) == "PANTALAN_DATA_DIR="+dataDir
+			}) {
+				return errors.New("the restored Upgrade runner does not use the configured data directory")
+			}
+		}
 	}
 	if _, err := systemctl(ctx, "reset-failed", mainUnit); err != nil {
 		return err
@@ -210,60 +237,61 @@ func CheckBootstrapRetry(ctx context.Context, target string) error {
 	if sum, err := digest("/" + binPath); err != nil || sum != point.Files[binPath].SHA256 {
 		return errors.New("the fenced installation no longer matches the restored Release")
 	}
-	release, err := installationstate.Lock(ctx, DataDir)
+	dataDir := point.dataDir()
+	if err := checkRestoreLayout(ctx, dataDir); err != nil {
+		return err
+	}
+	release, err := installationstate.Lock(ctx, dataDir)
 	if err != nil {
 		return err
 	}
 	defer release()
-	_, err = installationstate.RequireRecovery(DataDir)
+	_, err = installationstate.RequireRecovery(dataDir)
 	return err
 }
 
-func checkRestoreLayout(ctx context.Context) error {
-	if body, err := os.ReadFile("/" + envPath); err == nil {
-		if strings.Contains(string(body), "PANTALAN_DATA_DIR") {
-			return errors.New("Local recovery cannot preserve a custom data directory in the installed environment file")
+func restoreUpgradeLayout(p Point) error {
+	dataDir := p.dataDir()
+	for _, unit := range []struct{ name, path, body string }{
+		{upgradePath, pathOverride, "[Path]\nPathExists=\nPathExists=" + dataDir + "/upgrade-request\nPathExists=" + dataDir + "/upgrade-resume-request\n"},
+		{upgradeUnit, runnerOverride, "[Service]\nEnvironment=\"PANTALAN_DATA_DIR=" + dataDir + "\"\n"},
+	} {
+		if _, saved := p.Files[unitDir+unit.name]; !saved || p.DataDirectory == "" {
+			if err := removeRestoreFile("/" + unit.path); err != nil {
+				return err
+			}
+			continue
 		}
-	} else if !errors.Is(err, fs.ErrNotExist) {
-		return err
+		if err := ensureParent("/"+unit.path, 0, 0); err != nil {
+			return err
+		}
+		if err := writeRestoreFile("/"+unit.path, unit.body, 0o644); err != nil {
+			return err
+		}
 	}
-	environment, err := systemctl(ctx, "show-environment")
+	return nil
+}
+
+func checkRestoreLayout(ctx context.Context, dataDir string) error {
+	cmd := exec.CommandContext(ctx, "/bin/sh")
+	cmd.Env = []string{"LC_ALL=C", "PATH=/usr/sbin:/usr/bin:/sbin:/bin"}
+	cmd.Stdin = strings.NewReader(deploy.InstalledDataDirScript())
+	out, err := cmd.Output()
 	if err != nil {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			return fmt.Errorf("cannot verify the installed layout: %s", strings.TrimSpace(string(exit.Stderr)))
+		}
 		return err
 	}
-	for line := range strings.SplitSeq(environment, "\n") {
-		if strings.HasPrefix(line, "PANTALAN_DATA_DIR=") {
-			return errors.New("Local recovery cannot preserve a custom systemd data directory")
-		}
-	}
-	unit, err := systemctl(ctx, "show", "-p", "EnvironmentFiles", "-p", "Environment", "-p", "PassEnvironment",
-		"-p", "RootDirectory", "-p", "RootImage", "-p", "BindPaths", "-p", "BindReadOnlyPaths", "-p", "TemporaryFileSystem", mainUnit)
-	if err != nil {
-		return err
-	}
-	for line := range strings.SplitSeq(unit, "\n") {
-		key, value, _ := strings.Cut(line, "=")
-		switch key {
-		case "EnvironmentFiles":
-			if value == "" || value == "/"+envPath+" (ignore_errors=no)" {
-				continue
-			}
-		case "Environment", "PassEnvironment":
-			if !strings.Contains(value, "PANTALAN_DATA_DIR") {
-				continue
-			}
-		default:
-			if value == "" {
-				continue
-			}
-		}
-		return errors.New("Local recovery cannot preserve an overridden systemd data directory, environment file or mount layout")
+	if string(out) != dataDir+"\n" {
+		return fmt.Errorf("the installed data directory does not match the Local recovery point (%s)", dataDir)
 	}
 	return nil
 }
 
 func publishPoint(ctx context.Context, point Point, owner *syscall.Stat_t) error {
-	release, err := installationstate.Lock(ctx, DataDir)
+	release, err := installationstate.Lock(ctx, point.dataDir())
 	if err != nil {
 		return err
 	}
@@ -280,11 +308,11 @@ func publishPoint(ctx context.Context, point Point, owner *syscall.Stat_t) error
 	if err := prepareHandoff(scratch, nonce); err != nil {
 		return err
 	}
-	if err := copyRestoreFile(filepath.Join(scratch, "recovery-mode"), DataDir+"/recovery-mode", Member{Mode: 0o644}); err != nil {
+	if err := copyRestoreFile(filepath.Join(scratch, "recovery-mode"), point.destination(dataPath+"recovery-mode"), Member{Mode: 0o644}); err != nil {
 		return err
 	}
 	for _, name := range []string{dbPath + "-wal", dbPath + "-shm", dbPath + "-journal", dataPath + "upgrade-request", dataPath + "upgrade-resume-request", dataPath + "upgrade-automatic", dataPath + "upgrade-suspension-notified"} {
-		if err := removeRestoreFile("/" + name); err != nil {
+		if err := removeRestoreFile(point.destination(name)); err != nil {
 			return err
 		}
 	}
@@ -302,16 +330,18 @@ func publishPoint(ctx context.Context, point Point, owner *syscall.Stat_t) error
 		case name == envPath || name == "etc/pantalan/installed":
 			gid = int(owner.Gid)
 		}
-		if err := ensureParent("/"+name, uid, gid); err != nil {
+		dst := point.destination(name)
+		if err := ensureParent(dst, uid, gid); err != nil {
 			return err
 		}
-		if err := copyRestoreFile(pointFile(point, name), "/"+name, meta); err != nil {
+		if err := copyRestoreFile(pointFile(point, name), dst, meta); err != nil {
 			return fmt.Errorf("restore %s: %w", name, err)
 		}
 	}
 	if point.BootstrapTarget != "" {
 		// Invalidate sessions even though an old controller will not boot.
-		db, err := sql.Open("sqlite", "file:/"+dbPath+"?mode=rw")
+		uri := url.URL{Scheme: "file", Path: point.destination(dbPath), RawQuery: "mode=rw"}
+		db, err := sql.Open("sqlite", uri.String())
 		if err != nil {
 			return err
 		}

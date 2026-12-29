@@ -100,7 +100,7 @@ func prepareVerifiedUpgrade(t *testing.T, n Node) {
 	importVerifiedUpgradeReceipt(t, n, copy, kit, key)
 }
 
-func importVerifiedUpgradeReceipt(t *testing.T, n Node, copy, kitJSON string, key *age.X25519Identity) {
+func importVerifiedUpgradeReceipt(t *testing.T, n Node, copy, kitJSON string, key *age.X25519Identity, env ...string) {
 	t.Helper()
 	var kit domain.InstallationBackupKeys
 	if err := json.Unmarshal([]byte(kitJSON), &kit); err != nil {
@@ -143,10 +143,10 @@ func importVerifiedUpgradeReceipt(t *testing.T, n Node, copy, kitJSON string, ke
 	}
 	putRecoveryInput(t, n, "/tmp/upgrade-verifier.pem", string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: encoded})))
 	putRecoveryInput(t, n, "/tmp/upgrade-receipt.json", string(receipt))
-	sh(t, n, `set -e
+	shEnv(t, n, `set -e
 		trap 'rm -f /tmp/upgrade-verifier.pem /tmp/upgrade-receipt.json' EXIT
 		pantalan installation-backup set-verifier /tmp/upgrade-verifier.pem >/dev/null
-		pantalan installation-backup import-receipt /tmp/upgrade-receipt.json >/dev/null`)
+		pantalan installation-backup import-receipt /tmp/upgrade-receipt.json >/dev/null`, env...)
 }
 
 func TestAnUpgradeThroughTheAPIRunsTheNewReleasesInstaller(t *testing.T) {

@@ -88,7 +88,8 @@ func (l *certificatesLater) hasCertificate(host string) bool {
 
 func serve(ctx context.Context, log *slog.Logger, cfg config.Config, store *sqlite.Store, getenv func(string) string, world World, bin binary, recovering bool, recoveryNotify string) error {
 	var upgradeWorkGate func() (func(), error)
-	if cfg.DataDir == localrecovery.DataDir {
+	_, installedSettings := os.Stat("/etc/pantalan/pantalan.env")
+	if cfg.DataDir == localrecovery.DataDir || installedSettings == nil && getenv("INVOCATION_ID") != "" {
 		upgradeWorkGate = installationstate.TryUpgradeWork
 	}
 	// HTTPS is optional: without it Apps are served over plain HTTP, and
