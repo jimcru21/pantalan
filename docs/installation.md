@@ -395,6 +395,8 @@ authorizations from the point cannot be used. Review Admin access, Node trust, w
 and external connections before acknowledging the credential risk. Rotate
 revived credentials with the affected clients and providers; a newer workload
 can still use credentials that the restored settings no longer contain.
+ If a copy or key was exposed, follow the
+ [backup exposure checklist](administration.md#respond-to-backup-exposure).
 
 In the Recovery checklist, compare saved Deployments and storage with what
 the Nodes report. Do not remove a newer container or restore over newer data
