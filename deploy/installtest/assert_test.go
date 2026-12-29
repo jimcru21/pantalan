@@ -3,13 +3,11 @@
 package installtest
 
 import (
-	"bytes"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
-	"encoding/json"
 	"fmt"
 	"net"
 	"net/http"
@@ -84,7 +82,7 @@ func assertInstalled(t *testing.T, n Node, want installed) {
 	dashboard := net.JoinHostPort(n.Addr(), strconv.Itoa(want.DashboardPort))
 	assertTLS(t, dashboard, want.Fingerprint)
 	assertPlainHTTPRedirects(t, dashboard)
-	assertAdminSignsIn(t, dashboard, want)
+	assertAdminSignsIn(t, n, dashboard, want)
 	assertAdminToken(t, n, dashboard, want.Fingerprint)
 	assertFirewall(t, n, want.Firewall, want.DashboardPort)
 	for _, port := range want.Firewall.sshPorts() {
@@ -355,42 +353,14 @@ func assertPlainHTTPRedirects(t *testing.T, addr string) {
 	}
 }
 
-// postSignIn signs in through the API the Dashboard's sign-in screen uses.
-func postSignIn(client *http.Client, addr, user, password string) (*http.Response, error) {
-	body, err := json.Marshal(map[string]string{"username": user, "password": password})
-	if err != nil {
-		return nil, err
-	}
-	return client.Post("https://"+addr+"/api/v1/sessions", "application/json", bytes.NewReader(body))
-}
-
-// assertAdminSignsIn: the printed credentials sign in over the pinned
-// connection and get a __Host- session cookie that opens the Dashboard.
-func assertAdminSignsIn(t *testing.T, addr string, want installed) {
+// assertAdminSignsIn checks that a full session opens the Dashboard.
+func assertAdminSignsIn(t *testing.T, n Node, addr string, want installed) {
 	t.Helper()
 	client := pinned(want.Fingerprint)
-	resp, err := postSignIn(client, addr, want.AdminUser, want.AdminPassword)
-	if err != nil {
-		t.Errorf("sign in: %v", err)
-		return
-	}
-	resp.Body.Close()
-	var session *http.Cookie
-	for _, c := range resp.Cookies() {
-		if strings.HasPrefix(c.Name, "__Host-") {
-			session = c
-		}
-	}
-	if resp.StatusCode != http.StatusNoContent || session == nil {
-		t.Errorf("sign in as %s got %d with cookies %v, want 204 and a __Host- cookie", want.AdminUser, resp.StatusCode, resp.Cookies())
-		return
-	}
-	if !session.Secure || !session.HttpOnly {
-		t.Errorf("session cookie %s is not Secure and HttpOnly", session.Name)
-	}
+	session, _ := installerSignIn(t, n, client, addr, want.AdminUser, want.AdminPassword)
 	req, _ := http.NewRequest("GET", "https://"+addr+"/", nil)
 	req.AddCookie(session)
-	resp, err = client.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		t.Errorf("open the Dashboard: %v", err)
 		return

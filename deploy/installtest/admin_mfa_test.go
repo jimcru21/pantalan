@@ -1,0 +1,132 @@
+//go:build installtest
+
+package installtest
+
+import (
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/pantalan/pantalan/internal/httpapi"
+	"github.com/pantalan/pantalan/internal/testtotp"
+)
+
+// A fixture keeps its authenticator across repairs and Upgrades, like an Admin.
+// A restored installation asks for enrollment again and replaces this entry.
+var installerAuthenticators sync.Map // Node -> *installerAuthenticator
+
+type installerAuthenticator struct {
+	secret string
+	step   time.Time
+}
+
+func (a *installerAuthenticator) code(t *testing.T) string {
+	t.Helper()
+	step := time.Now().Truncate(30 * time.Second).Add(-30 * time.Second)
+	if !step.After(a.step) {
+		step = a.step.Add(30 * time.Second)
+	}
+	if delay := time.Until(step); delay > 0 {
+		time.Sleep(delay) // The previous two accepted time steps have been used.
+	}
+	a.step = step
+	return testtotp.Code(t, a.secret, step)
+}
+
+func adminAuthPost(t *testing.T, client *http.Client, addr, path string, body any) *http.Response {
+	t.Helper()
+	data, err := json.Marshal(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	origin := "https://" + addr
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, origin+"/api/v1/sessions"+path, bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Origin", origin)
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resp
+}
+
+func authResponse[T any](t *testing.T, resp *http.Response, status int) T {
+	t.Helper()
+	defer resp.Body.Close()
+	var result T
+	if resp.StatusCode != status {
+		t.Fatalf("%s: HTTP %d, want %d", resp.Request.URL.Path, resp.StatusCode, status)
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+		t.Fatal(err)
+	}
+	return result
+}
+
+func authStatus(t *testing.T, resp *http.Response, status int) {
+	t.Helper()
+	resp.Body.Close()
+	if resp.StatusCode != status {
+		t.Fatalf("%s: HTTP %d, want %d", resp.Request.URL.Path, resp.StatusCode, status)
+	}
+}
+
+func adminPending(t *testing.T, client *http.Client, addr, user, password string) *http.Response {
+	t.Helper()
+	return adminAuthPost(t, client, addr, "", httpapi.SignInRequest{Username: user, Password: password})
+}
+
+func installerSignIn(t *testing.T, n Node, client *http.Client, addr, user, password string) (*http.Cookie, []string) {
+	t.Helper()
+	res := adminPending(t, client, addr, user, password)
+	var codes []string
+	if res.StatusCode == http.StatusAccepted {
+		if len(res.Cookies()) != 0 {
+			t.Fatal("password alone issued a session")
+		}
+		pending := authResponse[httpapi.SignInResponse](t, res, http.StatusAccepted)
+		if pending.Next == "enrollment" {
+			code := sh(t, n, "pantalan admin enrollment-code")
+			pending = authResponse[httpapi.SignInResponse](t, adminPending(t, client, addr, user, password), http.StatusAccepted)
+			setup := authResponse[httpapi.AuthenticatorSetupResponse](t, adminAuthPost(t, client, addr,
+				"/authorize", httpapi.SetupAuthorizationRequest{Challenge: pending.Challenge, Method: "enrollment", Code: code}), http.StatusOK)
+			a := &installerAuthenticator{secret: setup.Secret}
+			recover := authResponse[httpapi.RecoveryCodesResponse](t, adminAuthPost(t, client, addr,
+				"/verify", httpapi.AuthenticatorVerificationRequest{Challenge: setup.Challenge, Code: a.code(t)}), http.StatusOK)
+			authStatus(t, adminAuthPost(t, client, addr, "/confirm", httpapi.RecoveryCodesConfirmationRequest{Challenge: recover.Challenge, Saved: true}), http.StatusNoContent)
+			codes = recover.Codes
+			installerAuthenticators.Store(n, a)
+			pending = authResponse[httpapi.SignInResponse](t, adminPending(t, client, addr, user, password), http.StatusAccepted)
+		}
+		value, ok := installerAuthenticators.Load(n)
+		if pending.Next != "totp" || !ok {
+			t.Fatalf("cannot complete two-factor sign-in: next = %q, enrolled by fixture = %t", pending.Next, ok)
+		}
+		res = adminAuthPost(t, client, addr, "/verify", httpapi.AuthenticatorVerificationRequest{
+			Challenge: pending.Challenge, Code: value.(*installerAuthenticator).code(t),
+		})
+	}
+	authStatus(t, res, http.StatusNoContent)
+	for _, cookie := range res.Cookies() {
+		if cookie.Secure && cookie.HttpOnly && strings.HasPrefix(cookie.Name, "__Host-") {
+			return cookie, codes
+		}
+	}
+	t.Fatal("sign-in did not issue a secure Dashboard session")
+	return nil, nil
+}
+
+func installerRecoveryCode(t *testing.T, client *http.Client, addr, password, code string, status int) {
+	t.Helper()
+	pending := authResponse[httpapi.SignInResponse](t, adminPending(t, client, addr, "alice", password), http.StatusAccepted)
+	authStatus(t, adminAuthPost(t, client, addr, "/authorize", httpapi.SetupAuthorizationRequest{
+		Challenge: pending.Challenge, Method: "recovery", Code: code,
+	}), status)
+}

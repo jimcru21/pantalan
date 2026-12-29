@@ -49,6 +49,12 @@ func freshInstallFromBare(t *testing.T, n Node) summary {
 		AdminPassword: s.AdminPassword,
 	})
 
+	if !strings.Contains(r.Output(), "sudo pantalan admin enrollment-code") {
+		t.Fatal("fresh install did not explain CLI enrollment")
+	}
+	sh(t, n, `test "$(stat -c '%U:%G:%a' /var/lib/pantalan/admin-mfa.key)" = pantalan:pantalan:600
+		test "$(runuser -u nobody -- pantalan admin reset-mfa 2>/dev/null; echo $?)" = 1`)
+
 	log := sh(t, n, "cat /var/log/pantalan-install.log")
 	if strings.Contains(log, s.AdminPassword) {
 		t.Errorf("the install log contains the Admin password")

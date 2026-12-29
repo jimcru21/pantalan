@@ -5,32 +5,45 @@ service reads.
 
 ## Admin account
 
-The Admin is the one account that signs in to the Dashboard. `admin create`
-generates its first password (26 base32 characters) and prints it once.
-After that there are two ways to replace it:
+The Admin signs in to the Dashboard with a password and an authenticator
+app code. The installer generates the first password and prints it once.
 
-- A **Password change**, in the Dashboard's Settings: give the current
-  password and a new one of your own choosing (15 to 256 characters, any
-  kind). It signs out every other Dashboard session and keeps yours. A
-  wrong current password counts as a failed sign-in.
-- A **Password reset**, on the server, for a lost password: `admin
-  reset-password` prints a new generated password, needs no current one,
-  and signs out every session.
+### First enrollment
 
-Run these on the server:
+On the installation Node, use a private, unrecorded terminal over trusted
+SSH or the Node's console. Run `sudo pantalan admin enrollment-code`. The
+single-use code expires after 15 minutes; requesting another invalidates
+the previous code and any unfinished enrollment. It cannot replace an
+active authenticator. The installer and service never print this code.
+If you moved Pantalan's data directory, pass it explicitly, for example
+`sudo env PANTALAN_DATA_DIR=/srv/pantalan pantalan admin enrollment-code`.
 
-```sh
-sudo pantalan admin create --username alice   # prints the password; refuses if an Admin exists
-sudo pantalan admin show                      # prints the username; exits 3 when there is no Admin; only reads
-sudo pantalan admin reset-password            # prints a new password
-```
+At `https://<node-ip>:8443`, enter the Admin username and password, then
+the Enrollment code. Add Pantalan to your authenticator app, enter its
+verification code, and save the ten Sign-in recovery codes separately
+before confirming. Setup doesn't sign you in: start a new sign-in using
+the password and an authenticator code.
 
-`reset-password` also signs out every Dashboard session and clears the
-sign-in throttling, in one step, and works while the service is running.
-An open Dashboard tab goes to the sign-in page within a minute.
+### Lost password or authenticator
 
-Sign in at `https://<node-ip>:8443` with the username and the printed
-password. A session lasts while you use it: it ends after an hour without a
+Run these commands on the installation Node, not on an added Node:
+
+| If you lost… | Run | Result |
+|---|---|---|
+| Password only | `sudo pantalan admin reset-password` | Prints a new password, revokes all Dashboard sessions and unfinished authorizations, and leaves the authenticator and its recovery codes intact. |
+| Authenticator only | `sudo pantalan admin reset-mfa` | Prints an Enrollment code and revokes the old authenticator, its recovery codes, all Dashboard sessions and unfinished authorizations. Your password is unchanged. |
+| Both | Run `sudo pantalan admin reset-password` first, then `sudo pantalan admin reset-mfa`. | Use the new password and Enrollment code to set up a new authenticator. Reversing the commands invalidates the printed Enrollment code; request another with `sudo pantalan admin enrollment-code`. |
+
+These commands require no browser and work while the service runs,
+including in Recovery Mode after it starts. With your password and a saved
+unused Sign-in recovery code, you can also replace a lost authenticator
+from the sign-in page without Node access.
+
+For a **Password change** in Dashboard Account settings, give the current
+password and authenticator code, then choose a new password (15–256
+characters). It signs out all other Dashboard sessions and keeps yours.
+
+A session lasts while you use it: it ends after an hour without a
 request, and 24 hours after sign-in in any case. Up to 20 browsers can be
 signed in at once; signing in a 21st ends the oldest session. After five
 failed sign-ins, each further attempt has to wait, starting at a second and
@@ -39,6 +52,9 @@ doubling up to 15 minutes; the login page says how long, and
 `/api/v1` only and is refused by the Dashboard's pages. `/api/v1` also
 accepts a Dashboard session cookie, but only from the Dashboard's own
 origin; token requests work from anywhere.
+`sudo pantalan admin show` only reads the username (exit `3` if there is
+no Admin). `sudo pantalan admin create --username NAME` prints the first
+password and refuses to replace an existing Admin.
 `admin create --username NAME --check` only validates the name and never
 touches the database. Usernames are 1 to 32 characters of `a-z`, `0-9`, `.`,
 `_` and `-`, starting with a letter, and are lowercased. The Admin can't be
@@ -1160,8 +1176,8 @@ returns `409` because the verifier or Recovery Kit changed.
 3. **Run the restore installer.** Use a clean [supported Node](installation.md#install)
    without Pantalan installation state. Download `install.sh` from the
    chosen Release and verify it before running it as root. The installer
-   otherwise uses its own Release; pin the chosen originating or newer
-   compatible Release with `--version vX.Y.Z` if needed.
+   otherwise uses its own Release; pin a compatible Release that supports
+   two-factor sign-in in Recovery Mode with `--version vX.Y.Z` if needed.
 
    ```sh
    sudo sh install.sh --restore node.pantalan-backup --recovery-kit pantalan-recovery.txt
@@ -1197,8 +1213,12 @@ returns `409` because the verifier or Recovery Kit changed.
    [Dashboard certificate](#dashboard-certificate). A changed IP may
    not be covered by the saved self-signed Certificate. A hostname
    warning is not a reason to ignore a fingerprint mismatch.
-   Sign in with the Admin credentials from the time of capture. Old
-   Dashboard sessions are invalid and temporary challenges are discarded.
+   Run `sudo pantalan admin enrollment-code` on the replacement Node and
+   [enroll a new authenticator](#first-enrollment) with the Admin password
+   from the time of capture. The restored authenticator, Sign-in recovery
+   codes, Dashboard sessions and pending authorizations are discarded.
+   This also applies to backups made before two-factor sign-in existed
+   and backups made before a Sign-in recovery code was spent.
    The banner links to the checklist; progress persists across restarts.
    Recovery Mode does not replay unfinished work, replace surviving
    workloads, publish saved routes, or start global automation.

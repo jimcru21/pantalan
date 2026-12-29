@@ -107,7 +107,9 @@ test ! -e "$POINT/files/var/lib/pantalan/builds/sentinel"
 systemctl stop pantalan.service
 rm /usr/local/bin/pantalan /etc/systemd/system/pantalan.service
 systemctl daemon-reload`, env, "POINT="+pointsDir+"/"+point.ID)
-	restorePointOverSSH(t, n, point.ID)
+	if restorePointOverSSH(t, n, point.ID) {
+		t.Fatal("an MFA-capable Release was fenced during Local recovery")
+	}
 	awaitDrillDashboard(t, api)
 	if !api.recovery(t).RecoveryMode {
 		t.Fatal("restored relocated service did not enter Recovery Mode")

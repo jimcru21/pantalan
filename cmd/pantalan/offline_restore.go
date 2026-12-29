@@ -24,12 +24,15 @@ func offlineRestore(ctx context.Context, args []string, stdio Stdio) int {
 	show := func(p localrecovery.Point) {
 		note := ""
 		if p.BootstrapTarget != "" {
-			note = " (fenced legacy recovery; retry " + p.BootstrapTarget + " to reconcile)"
+			note = " (legacy Release; requires a fenced retry)"
 		}
 		fmt.Fprintf(stdio.Out, "%s  %s  %s%s\n", p.ID, p.Release, p.CapturedAt.Format(time.RFC3339Nano), note)
 	}
 	switch {
 	case len(args) == 2 && args[0] == "check-bootstrap-retry":
+		if args[1] != buildInfo().Version {
+			return fail(fmt.Errorf("retry with the verified %s installer", buildInfo().Version))
+		}
 		if err := localrecovery.CheckBootstrapRetry(ctx, args[1]); err != nil {
 			return fail(err)
 		}
@@ -62,13 +65,17 @@ func offlineRestore(ctx context.Context, args []string, stdio Stdio) int {
 			fmt.Fprintln(stdio.Out, "Local recovery cancelled. Nothing was changed.")
 			return 0
 		}
-		if err := localrecovery.Restore(ctx, point.ID); err != nil {
+		retry, err := localrecovery.Restore(ctx, point.ID, buildInfo().Version)
+		if err != nil {
 			return fail(fmt.Errorf("could not restore %s: %w\nCorrect the error and retry the same point. %s", point.ID, err, cleanNodeRecovery))
 		}
-		if point.BootstrapTarget != "" {
-			fmt.Fprintf(stdio.Out, "Restored %s and fenced its service. It cannot run the Recovery checklist. Correct the Upgrade failure and run the verified %s installer to open Recovery Mode. Do not start the older service. Automatic Upgrades are suspended.\n", point.Release, point.BootstrapTarget)
+		if retry != "" {
+			fmt.Fprintf(stdio.Out, "Restored %s and fenced its service. Run the verified %s installer to open Recovery Mode with two-factor sign-in. Do not start the older service. Automatic Upgrades are suspended.\n", point.Release, retry)
 		} else {
-			fmt.Fprintln(stdio.Out, "Pantalan is in Recovery Mode. Sign in with the restored Admin credentials, review surviving workloads, and rotate any revived credentials. Automatic Upgrades are suspended.")
+			fmt.Fprintln(stdio.Out, "Pantalan is in Recovery Mode. Run sudo pantalan admin enrollment-code and use the restored password to set up an authenticator before signing in. Review surviving workloads and rotate any revived credentials. Automatic Upgrades are suspended.")
+			if point.DataDirectory != "" {
+				fmt.Fprintf(stdio.Out, "Set PANTALAN_DATA_DIR to %s when running Admin commands with sudo.\n", point.DataDirectory)
+			}
 		}
 		return 0
 	default:

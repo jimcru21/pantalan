@@ -30,6 +30,29 @@ func TestRecoveryBootDistinguishesLegacyFromBrokenHandoff(t *testing.T) {
 	}
 }
 
+func TestRecoveryMFAProbeDistinguishesOldReleaseFromBrokenHandoff(t *testing.T) {
+	for _, tc := range []struct {
+		name, script string
+		supported    bool
+		wantError    bool
+	}{
+		{"supports fresh enrollment", `printf 'pantalan-recovery-mfa-v1\n'`, true, false},
+		{"older recovery boot", `exit 2`, false, false},
+		{"broken handoff", `printf 'Recovery Mode: invalid handoff\n'; exit 2`, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bin := filepath.Join(t.TempDir(), "pantalan")
+			if err := os.WriteFile(bin, []byte("#!/bin/sh\n"+tc.script+"\n"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			got, err := probeRecoveryBoot(t.Context(), bin, "v0.22.0", true)
+			if got != tc.supported || (err != nil) != tc.wantError {
+				t.Fatalf("MFA handoff = %t, %v; want supported=%t, error=%t", got, err, tc.supported, tc.wantError)
+			}
+		})
+	}
+}
+
 func TestRecoveryPointBindsSystemdDataLayout(t *testing.T) {
 	for _, tc := range []struct {
 		name, line, dataDir string
