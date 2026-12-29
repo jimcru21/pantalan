@@ -66,7 +66,7 @@ func TestAppVolumeRecoveryDrill(t *testing.T) {
 	}, control, dest)
 	// Reload system trust after the bridge listener's CA was installed.
 	sh(t, control, "systemctl restart pantalan.service")
-	awaitVolumeDashboard(t, original)
+	awaitDrillDashboard(t, original)
 	original.request(t, "PUT", "/api/v1/backup-destination", cfg, nil, 200)
 	key, err := age.GenerateX25519Identity()
 	if err != nil {
@@ -216,7 +216,7 @@ func TestAppVolumeRecoveryDrill(t *testing.T) {
 	volumePath := local.volumePath(t, "/data")
 	sh(t, control, "test ! -e "+shellQuote(volumePath+"/value")+" && test \"$(cat "+shellQuote(volumePath+"/later")+")\" = accidental-loss")
 	sh(t, control, "systemctl restart pantalan.service")
-	awaitVolumeDashboard(t, original)
+	awaitDrillDashboard(t, original)
 	assertNoVolumeRoute(t, control, local.host)
 	t.Log("controller interruption left a staging checkpoint; Dashboard reconciliation and another restart kept original files and the route closed")
 
@@ -235,7 +235,7 @@ func TestAppVolumeRecoveryDrill(t *testing.T) {
 		t.Fatalf("restore did not interrupt after exactly one exchange: %s", got)
 	}
 	sh(t, control, "umount "+mountpoint+" && systemctl restart pantalan.service")
-	awaitVolumeDashboard(t, original)
+	awaitDrillDashboard(t, original)
 	if status(original, local).Phase != service.VolumeSetSwitching {
 		t.Fatal("restart did not preserve the interrupted switching checkpoint")
 	}
@@ -251,7 +251,7 @@ func TestAppVolumeRecoveryDrill(t *testing.T) {
 
 	browser(original, local, "volume-restore", mergeDrillOptions(keys, map[string]string{"backupID": localBackup.ID}))
 	sh(t, control, "systemctl restart pantalan.service")
-	awaitVolumeDashboard(t, original)
+	awaitDrillDashboard(t, original)
 	if selected := status(original, local); !selected.Restored || !selected.ActivationRequired {
 		t.Fatalf("restart lost successful selection or the activation hold: %+v", selected)
 	}
@@ -290,7 +290,7 @@ func TestAppVolumeRecoveryDrill(t *testing.T) {
 		t.Fatalf("restoring older Installation Backup exited %d", r.Code)
 	}
 	sh(t, dest, "rm /tmp/drill.backup /tmp/drill.kit /tmp/drill.key; printf '%s\\n' "+shellQuote("PANTALAN_PUBLIC_IP="+dest.Addr())+" >>/etc/pantalan/pantalan.env; systemctl restart pantalan.service")
-	awaitVolumeDashboard(t, replacement)
+	awaitDrillDashboard(t, replacement)
 	replacement.signIn(t, control.adminPassword)
 	var history []domain.VolumeBackup
 	mustJSON(t, replacement.request(t, "GET", added.path()+"/volume-backups", nil, nil, 200), &history)
@@ -335,7 +335,7 @@ func TestAppVolumeRecoveryDrill(t *testing.T) {
 		"target": firstNode.Name, "readKey": creds.AccessKeyID, "readSecret": creds.SecretAccessKey,
 	}))
 	sh(t, dest, "systemctl restart pantalan.service")
-	awaitVolumeDashboard(t, replacement)
+	awaitDrillDashboard(t, replacement)
 	selected := status(replacement, added)
 	if selected.NodeID != domain.FirstNodeID || !selected.Restored || !selected.ActivationRequired || !slices.Contains(selected.FencedSourceNodeIDs, sourceID) {
 		t.Fatalf("replacement restore did not persist selection and authorization hold: %+v", selected)
@@ -464,7 +464,7 @@ func interruptVolumeRestore(t *testing.T, control Node, api drillAPI, app volume
 	if err := <-done; err == nil {
 		t.Fatal("interrupted restore returned a response")
 	}
-	awaitVolumeDashboard(t, api)
+	awaitDrillDashboard(t, api)
 }
 
 func volumeDrillRead(path string) string {
@@ -472,7 +472,7 @@ func volumeDrillRead(path string) string {
 	return "if test -f " + file + "; then cat " + file + "; else printf '(missing)'; fi"
 }
 
-func awaitVolumeDashboard(t *testing.T, api drillAPI) {
+func awaitDrillDashboard(t *testing.T, api drillAPI) {
 	t.Helper()
 	awaitRecovery(t, "Pantalan Dashboard after restart", func() bool {
 		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://"+api.addr+"/healthz", nil)

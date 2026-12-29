@@ -33,7 +33,7 @@ func TestVolumeCaptureRequiresConsentAndRejectsQueuedDeployment(t *testing.T) {
 func TestVolumeCaptureCannotTakeAnAppDownInRecoveryMode(t *testing.T) {
 	h := newHarness(t)
 	app := h.createApp(t, "capture")
-	d := service.NewDeployer(service.DeployerDeps{Recovery: service.NewRecoveryMode(h.store, h.appNodes(), h.serving, nil)})
+	d := service.NewDeployer(service.DeployerDeps{Recovery: service.NewRecoveryMode(h.store, h.appNodes(), h.serving, nil, "")})
 	if _, err := d.CaptureVolumes(t.Context(), app.ID, service.VolumeCaptureOptions{AllowDowntime: true}); !errors.Is(err, service.ErrRecoveryConflict) {
 		t.Fatalf("capture in Recovery Mode = %v; want checklist conflict", err)
 	}

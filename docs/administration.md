@@ -517,13 +517,23 @@ another.
 
 ## Upgrades
 
+Before an Upgrade, follow the [preparation and validation runbook](installation.md#prepare-and-validate-an-upgrade).
+
 **Settings → Upgrades** shows the **Release** Pantalan runs. When a newer
 Release is available, **Update available** in the sidebar links to that
 panel. The API reports the running Release at `GET /api/v1/upgrade`.
 A development build shows `(devel)` and can't be Upgraded.
 
-When a newer Release exists, the Upgrades panel offers **Upgrade to
-vX.Y.Z**. It asks you to confirm first and links that Release's changelog:
+When a supported next Release exists, the Upgrades panel lists it and
+any later steps in order. **Upgrade to vX.Y.Z** is available once the
+[Verification receipt](#submit-a-verification-receipt) is current, unless
+the step is supported entry into the designated bootstrap Release, which
+does not require a receipt. If you lose your Recovery Kit, replace it,
+then capture and verify a new Installation Backup. A manual copy retrieved
+from independent storage qualifies; S3 is not required. Keep separate
+Database Backups and Volume Backups for workload data. The Upgrades
+panel explains when newer Releases exist but none can be reached. It asks
+you to confirm the next step and links that Release's changelog:
 read it, and any "Upgrading from" steps, before you go on. The Upgrade
 runs that Release's installer as root, exactly as a manual upgrade does
 (see [Upgrade without SSH](installation.md#upgrade-without-ssh)). It first
@@ -542,8 +552,8 @@ again**: the installer resumes where it stopped. Nothing is rolled back for
 you; to go back, see [Rolling back](installation.md#rolling-back).
 
 An install made before the Upgrade units existed still checks for and
-shows a newer Release, but shows the one-time install command instead
-of the button: run it once over SSH, and later Upgrades need none.
+shows the supported path, but offers the next Release's install command
+instead of the button: run it once over SSH, and later Upgrades need none.
 
 While an Upgrade runs, a new Backup or restore is refused, since the
 restart would cut it short; a scheduled Backup due then is skipped, said
@@ -553,39 +563,35 @@ stopped the runner at its 30-minute timeout), Pantalan drops the request
 after 30 minutes and records the Upgrade as failed, so Deployments,
 Backups and Upgrades go on.
 
-Once a day Pantalan asks GitHub, without a credential, for its newest
-Release (`https://api.github.com/repos/jimcru21/pantalan/releases/latest`);
-Check now on the Upgrades panel, or `POST /api/v1/upgrade/check`, asks at
-once. When a newer Release exists the sidebar shows "vX.Y.Z available",
-and a dot when collapsed. The panel shows the newest Release and when
-Pantalan last checked. A failed check (no internet, GitHub's rate limit
-of 60 unauthenticated requests an hour) shows "Couldn't check" with the
-reason and when it tried; it makes no Notification and no sidebar mark,
-and keeps the newest Release found before. The answer is kept in memory:
-after a restart Pantalan knows no newer Release until its next check.
+Once a day Pantalan checks GitHub's published Releases for supported
+Upgrade steps. **Check now** (or `POST /api/v1/upgrade/check`) checks
+immediately. A supported next Release adds **Update available** to the
+sidebar. A failed check shows the reason and when it tried, preserves the
+previous result, and makes no Notification. The result is kept in memory
+until Pantalan restarts.
 
 ### Automatic Upgrades
 
 The **Automatic Upgrades** switch on the Upgrades panel (off by default;
 `PUT /api/v1/upgrade/automatic` with `{"automatic": true}`, read as
 `automatic` in `GET /api/v1/upgrade`) has the daily check Upgrade
-Pantalan to the newest Release it finds, skipping Releases in between
-when need be. It is the same Upgrade as the button's: it waits for
+Pantalan one step along the same supported path as the button. It waits for
 running builds, Backups and restores, and runs that Release's installer
 as root. Read each Release's changelog for "Upgrading from" steps anyway:
-an automatic Upgrade doesn't stop for them.
+an automatic Upgrade doesn't stop for them. For unattended Upgrades,
+arrange off-Node storage, retrieval and independent verification of
+fresh Installation Backups, and [automate receipt submission](#submit-a-verification-receipt).
+Keep the Recovery Key and verifier private key off the installation Node.
+An unmet prerequisite makes an `upgrade_deferred` Notification once
+while the condition persists. Automatic Upgrades stay enabled, check
+again each day and proceed once eligible.
 
-A failed automatic Upgrade makes an `upgrade_failed` Notification,
-sent to the Notification Webhook too, saying from and to which Release,
-the installer step it failed at and why. Pantalan reads how the Upgrade
-ended as soon as the root runner is done with it, after the restart or,
-when the failure left it running, while still up; the next daily check
-then tries the Upgrade again. A failed
-Upgrade you started yourself makes no Notification: you are watching it.
-An Upgrade that leaves Pantalan down makes no Notification either, since
-nothing is left running to send one: as with a manual upgrade, see
-[Rolling back](installation.md#rolling-back) and the installer's log,
-`/var/log/pantalan-install.log`.
+A failed Upgrade suspends automatic Upgrades, even if you started it
+yourself over SSH or in the Dashboard. When Pantalan can run, it
+notifies you of the suspension and its reason. The next daily check
+does not retry until you [explicitly resume automatic Upgrades](installation.md#rolling-back).
+If the Dashboard is down, see [Rolling back](installation.md#rolling-back)
+and the installer log, `/var/log/pantalan-install.log`.
 
 ## SSH sign-in settings
 
@@ -937,6 +943,97 @@ extract plaintext. If it fails, stop: check the kit, re-fetch the object
 or choose another retained copy, and check Release compatibility. Do not
 bypass verification. A successful verification does not test a recovery
 or prove that any workload data is recoverable.
+
+### Submit a Verification receipt
+
+A Verification receipt records successful full verification of one
+retrieved off-Node copy. It is not an upload confirmation. It does not
+prove the copy is still available, that restoration succeeds, or that
+separate Database Backups and Volume Backups exist.
+
+1. On a trusted machine **other than the installation Node**, create a
+   dedicated Ed25519 verifier key, separate from the Recovery Key and
+   the installation signing key. Keep the private file protected:
+
+   ```sh
+   umask 077
+   openssl genpkey -algorithm ED25519 -out verifier-private.pem
+   openssl pkey -in verifier-private.pem -pubout -out verifier-public.pem
+   ```
+
+2. In **Settings → System → Installation Backup verification**, register
+   `verifier-public.pem`. The displayed fingerprint is the SHA-256 digest
+   of the 32-byte Ed25519 public key. Compare it with the output of
+   `openssl pkey -pubin -in verifier-public.pem -outform DER | tail -c 32 | openssl dgst -sha256`
+   on the trusted machine. SSH administrators can instead transfer
+   **only the public key** and run:
+
+   ```sh
+   sudo pantalan installation-backup set-verifier verifier-public.pem
+   ```
+
+3. Retrieve the exact manual or S3 copy from independent storage as
+   described [above](#create-and-verify-an-installation-backup). On the
+   trusted machine, run full verification with the private verifier key
+   and the independent Recovery Kit. For an external recipient, append
+   its `age-key.txt` as with ordinary verification.
+
+   ```sh
+   pantalan installation-backup verify --verifier-key verifier-private.pem \
+     node.pantalan-backup pantalan-recovery.txt > receipt.json
+   ```
+
+   A failed verification writes no receipt. Do not copy the Recovery Kit,
+   Recovery Key or verifier private key to Pantalan. Keep both machines'
+   clocks accurate.
+
+4. Import **only** `receipt.json` in **Installation Backup verification**,
+   or copy the receipt to the installation Node and use SSH:
+
+   ```sh
+   sudo pantalan installation-backup import-receipt receipt.json
+   sudo pantalan installation-backup receipt-status
+   ```
+
+   A receipt binds the artifact's SHA-256 digest, installation ID,
+   originating Release, Recovery Kit recipient, signed capture time and
+   verification time. Pantalan checks both times against its own clock:
+   neither may be in the future, neither can be more than 24 hours old,
+   and capture cannot be later than verification. Reverification or
+   re-import cannot renew an old capture. Capture and verify a new backup
+   if the current one is too old or predates the installed Release or
+   current Recovery Kit.
+
+To retire or replace a verifier, use **Revoke verifier** or register a
+replacement public key in the same section. SSH administrators can use
+`pantalan installation-backup revoke-verifier` or `set-verifier` again.
+Revocation and replacement clear the imported receipt; they do not
+rotate the Recovery Kit or change encrypted copies. Generate a new
+verifier key if the old private key is lost or compromised. After recovery
+from older installation state, review the restored verifier trust along
+with restored credentials.
+
+**Automation.** On the trusted verifier, use the same retrieval and
+verification procedure. Give the submission client access to the signed
+JSON only. With the Admin Token and a trusted HTTPS connection, use:
+
+```sh
+curl --fail-with-body --request POST \
+  --header "Authorization: Bearer $PANTALAN_ADMIN_TOKEN" \
+  --header 'Content-Type: application/json' --data-binary @receipt.json \
+  "$PANTALAN_URL/api/v1/installation-backup-verification"
+```
+
+`GET` on that path reads the same status without accepting new evidence.
+A successful response is `200` with `valid`, `verifier_revision`, and,
+when present, `verifier_fingerprint`, the imported `receipt` claims, or a
+`reason` and actionable `message`. An invalid submission returns `400`
+with `field: "receipt"` and does not replace the current receipt.
+`PUT /api/v1/installation-backup-verification/verifier` takes
+`{"previous_revision": 0, "public_key": "<PUBLIC KEY PEM>"}` to enroll
+the first key. Use the revision from the current status for replacements
+or send an explicitly empty `public_key` to revoke. Reload status if it
+returns `409` because the verifier or Recovery Kit changed.
 
 ### Restore on a clean Node
 

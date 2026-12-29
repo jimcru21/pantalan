@@ -99,9 +99,9 @@ export function RecoveryActions({ actions, disabled }: { actions: Action[]; disa
                   }
                   data-agent-confirm={confirmation.title}
                   onClick={async () => {
-                    const { action, id, token } = selected;
+                    const { action, id, token, credentials_reviewed } = selected;
                     try {
-                      await change.mutateAsync({ action, id, token });
+                      await change.mutateAsync({ action, id, token, credentials_reviewed });
                       if (isOpen()) close();
                     } catch {
                       // Keep the failed decision in the dialog for review.

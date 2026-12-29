@@ -913,15 +913,27 @@ type CloudflareRecord struct {
 
 // Releases tells Pantalan's own Releases.
 type Releases interface {
-	// LatestRelease is the newest Release's tag, like v1.2.3.
-	LatestRelease(ctx context.Context) (string, error)
+	// PublishedReleases lists stable Releases and their declared sources for
+	// targets newer than running. A Release without policy accepts no sources.
+	PublishedReleases(ctx context.Context, running string) ([]Release, error)
+}
+
+// Release is a published Pantalan Release and its supported starting Releases.
+type Release struct {
+	Tag               string
+	From              []string
+	Bootstrap         bool // this target is the designated bootstrap Release
+	PolicyUnavailable bool // a missing or invalid policy supplies no edges
 }
 
 // UpgradeRunner is the handoff to the root runner (ADR 0013).
 type UpgradeRunner interface {
 	Available() bool
+	Suspension() (string, error)
+	RequestResume(reason string) error
+	ResumePending() bool
 	// Request publishes a Release without replacing a pending request.
-	Request(release string) error
+	Request(release string, automatic bool) error
 	PendingSince() (time.Time, bool)
 	// DropRequest clears a stale request and returns its Release, if readable.
 	DropRequest() (string, error)
@@ -950,6 +962,14 @@ type InstallationBackupKeyStore interface {
 	InstallationBackupKeyRecord(context.Context) (domain.InstallationBackupKeyRecord, error)
 	ReplaceInstallationBackupRecipient(ctx context.Context, previous string, keys domain.InstallationBackupKeyRecord) error
 	ConfirmInstallationBackupRecipient(ctx context.Context, revision string) error
+}
+
+// InstallationBackupVerificationStore reads trust and the Recovery Kit identity together.
+// Updates compare both revisions so a concurrent rotation cannot accept evidence.
+type InstallationBackupVerificationStore interface {
+	InstallationBackupVerification(context.Context) (InstallationBackupVerificationRecord, error)
+	ReplaceInstallationBackupVerifier(ctx context.Context, previous int, keyRevision string, public []byte) error
+	SaveInstallationBackupReceipt(ctx context.Context, verifierRevision int, keyRevision string, receipt domain.VerificationReceipt) error
 }
 
 // InstallationBackupCapture creates only encrypted, signed artifacts.

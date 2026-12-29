@@ -45,10 +45,10 @@ func TestUpgradeRunnerPublishesWholeRequestWithoutReplacingOne(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := runner.Request("v1.3.0"); err != nil {
+	if err := runner.Request("v1.3.0", false); err != nil {
 		t.Fatal(err)
 	}
-	if err := runner.Request("v1.4.0"); !errors.Is(err, domain.ErrConflict) {
+	if err := runner.Request("v1.4.0", true); !errors.Is(err, domain.ErrConflict) {
 		t.Fatalf("second request = %v, want conflict", err)
 	}
 	path := filepath.Join(dir, "upgrade-request")

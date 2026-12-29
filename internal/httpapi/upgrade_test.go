@@ -75,6 +75,55 @@ func TestCheckNowFindsANewerRelease(t *testing.T) {
 	}
 }
 
+func TestDiscoveryAndAutomaticUpgradeFollowTheSupportedPath(t *testing.T) {
+	s := newSeam(t, withVersion("v0.8.0"))
+	s.github.publish("v1.0.0", "v0.9.4")
+	s.github.mu.Lock()
+	s.github.releases = append(s.github.releases, service.Release{Tag: "v0.9.4", From: []string{"v0.8.0"}, Bootstrap: true})
+	s.github.mu.Unlock()
+	s.setAutomaticUpgrades(true, withToken(adminToken))
+
+	got := s.do(http.MethodPost, "/api/v1/upgrade/check", "", withToken(adminToken))
+	if got.status != http.StatusOK || !strings.Contains(got.body, `"upgrade_path":["v0.9.4","v1.0.0"]`) || strings.Contains(got.body, `"blocker"`) {
+		t.Fatalf("check = %d %s, want the bootstrap hop without a receipt and the later hop", got.status, got.body)
+	}
+
+	tick(s.releaseTicks)
+	if req := s.requestedUpgrade(); req != "v0.9.4" {
+		t.Errorf("automatic Upgrade asked for %q, want v0.9.4", req)
+	}
+
+	next := newSeam(t, withVersion("v0.9.4"))
+	next.github.publish("v1.0.0", "v0.9.4")
+	next.do(http.MethodPost, "/api/v1/upgrade/check", "", withToken(adminToken))
+	if got := next.do(http.MethodPost, "/api/v1/upgrade", "", withToken(adminToken)); got.status != http.StatusConflict ||
+		!strings.Contains(got.body, "Register an independent verifier") {
+		t.Fatalf("after the bootstrap hop, request = %d %s, want a receipt prerequisite", got.status, got.body)
+	}
+}
+
+func TestDiscoveryExplainsWhenNoNewerReleaseIsReachable(t *testing.T) {
+	s := newSeam(t, withVersion("v0.8.0"))
+	s.github.publish("v1.1.0", "v1.0.0")
+	s.github.publish("v1.0.0", "v0.9.4")
+	s.setAutomaticUpgrades(true, withToken(adminToken))
+
+	got := s.do(http.MethodPost, "/api/v1/upgrade/check", "", withToken(adminToken))
+	if st := decode[upgradeState](t, got); got.status != http.StatusOK || st.Newer ||
+		!strings.Contains(got.body, `"path_error":"No supported Upgrade path`) {
+		t.Errorf("check = %d %s, want an explanation and no Upgrade offer", got.status, got.body)
+	}
+	if got := s.do(http.MethodPost, "/api/v1/upgrade", "", withToken(adminToken)); got.status != http.StatusConflict ||
+		!strings.Contains(got.body, "No supported Upgrade path") {
+		t.Errorf("request = %d %s, want a refusal explaining the path", got.status, got.body)
+	}
+
+	tick(s.releaseTicks)
+	if req := s.requestedUpgrade(); req != "" {
+		t.Errorf("automatic Upgrade asked for %q, want no request", req)
+	}
+}
+
 func TestCheckNowFindsTheRunningReleaseUpToDate(t *testing.T) {
 	s := newSeam(t)
 	s.github.publish("v1.2.0")
@@ -161,15 +210,34 @@ type fakeUpgradeRunner struct {
 	available bool
 	now       func() time.Time
 
-	mu      sync.Mutex
-	release string
-	since   time.Time
-	result  *service.UpgradeResult
+	mu        sync.Mutex
+	release   string
+	since     time.Time
+	result    *service.UpgradeResult
+	suspended string
 }
 
 func (r *fakeUpgradeRunner) Available() bool { return r.available }
 
-func (r *fakeUpgradeRunner) Request(release string) error {
+func (r *fakeUpgradeRunner) Suspension() (string, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.suspended, nil
+}
+
+func (r *fakeUpgradeRunner) ResumePending() bool { return false }
+
+func (r *fakeUpgradeRunner) RequestResume(reason string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.suspended == "" || r.suspended != reason || r.release != "" {
+		return domain.ErrConflict
+	}
+	r.suspended = ""
+	return nil
+}
+
+func (r *fakeUpgradeRunner) Request(release string, _ bool) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.release != "" {
@@ -203,6 +271,9 @@ func (r *fakeUpgradeRunner) WriteResult(result service.UpgradeResult) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.result = &result
+	if result.Error == "the installer exited 1" && !result.OK && result.Deferred == "" {
+		r.suspended = "The Upgrade from v1.2.0 to v1.3.0 failed at Installing packages: the installer exited 1"
+	}
 	return nil
 }
 
@@ -212,8 +283,27 @@ func (s *seam) requestedUpgrade() string {
 	return s.upgrader.release
 }
 
+func TestUpgradeAdmissionNeedsFreshVerification(t *testing.T) {
+	s := newSeam(t)
+	s.github.publish("v1.3.0")
+	got := s.do(http.MethodPost, "/api/v1/upgrade/check", "", withToken(adminToken))
+	if got.status != http.StatusOK || !strings.Contains(got.body, `"reason":"verifier_not_registered"`) {
+		t.Fatalf("check = %d %s, want the missing verifier blocker", got.status, got.body)
+	}
+	for name, credential := range map[string]option{"API token": withToken(adminToken), "Dashboard session": withSession(s.signedIn())} {
+		got := s.do(http.MethodPost, "/api/v1/upgrade", "", credential)
+		if got.status != http.StatusConflict || !strings.Contains(got.body, "Register an independent verifier") {
+			t.Errorf("%s request = %d %s, want actionable refusal", name, got.status, got.body)
+		}
+	}
+	if req := s.requestedUpgrade(); req != "" {
+		t.Fatalf("blocked request reached the root runner: %q", req)
+	}
+}
+
 func TestAnUpgradeAsksTheRootRunnerForTheLatestRelease(t *testing.T) {
 	s := newSeam(t)
+	s.installUpgradeReceipt()
 	s.github.publish("v1.3.0")
 	s.do(http.MethodPost, "/api/v1/upgrade/check", "", withToken(adminToken))
 
@@ -232,6 +322,7 @@ func TestAnUpgradeAsksTheRootRunnerForTheLatestRelease(t *testing.T) {
 
 func TestASecondUpgradeIsRefusedWhileOneRuns(t *testing.T) {
 	s := newSeam(t)
+	s.installUpgradeReceipt()
 	s.github.publish("v1.3.0")
 	s.do(http.MethodPost, "/api/v1/upgrade/check", "", withToken(adminToken))
 	s.do(http.MethodPost, "/api/v1/upgrade", "", withToken(adminToken))
@@ -328,8 +419,8 @@ func TestTheLastUpgradeIsWhatTheRootRunnerLeft(t *testing.T) {
 }
 
 // Automatic Upgrades: a stored switch, off by default. When on, the daily
-// check Upgrades to the newest Release it finds; a failed automatic
-// Upgrade, and only that, makes an upgrade_failed Notification.
+// check asks for the next supported Release. A failed Upgrade that suspends
+// automatic Upgrades makes an upgrade_failed Notification.
 
 type automaticState struct {
 	Automatic bool   `json:"automatic"`
@@ -400,6 +491,7 @@ func TestWithAutomaticUpgradesOffTheDailyCheckOnlyChecks(t *testing.T) {
 
 func TestWithAutomaticUpgradesOnTheDailyCheckUpgradesToTheNewestRelease(t *testing.T) {
 	s := newSeam(t)
+	s.installUpgradeReceipt()
 	s.setAutomaticUpgrades(true, withToken(adminToken))
 	s.github.publish("v1.2.0")
 
@@ -434,6 +526,7 @@ func TestADevelopmentBuildDoesntUpgradeAutomatically(t *testing.T) {
 
 func TestAFailedAutomaticUpgradeNotifiesOnTheNextStart(t *testing.T) {
 	s := newSeam(t)
+	s.installUpgradeReceipt()
 	hook := s.webhookAt("chat.example.test")
 	s.setWebhook("https://chat.example.test/hooks/pantalan")
 	s.setAutomaticUpgrades(true, withToken(adminToken))
@@ -445,7 +538,7 @@ func TestAFailedAutomaticUpgradeNotifiesOnTheNextStart(t *testing.T) {
 	s.restart()
 
 	n := s.onlyNotification("after a failed automatic Upgrade")
-	if n.Kind != "upgrade_failed" || n.Message != "The automatic Upgrade from v1.2.0 to v1.3.0 failed at Installing packages: the installer exited 1" {
+	if n.Kind != "upgrade_failed" || n.Message != "Automatic Upgrades suspended. The Upgrade from v1.2.0 to v1.3.0 failed at Installing packages: the installer exited 1" {
 		t.Errorf("Notification = %+v, want an upgrade_failed to v1.3.0, saying where and why", n)
 	}
 	if sent := hook.nextCall(t).body.(map[string]any); sent["kind"] != "upgrade_failed" {
@@ -460,6 +553,7 @@ func TestAFailedAutomaticUpgradeNotifiesOnTheNextStart(t *testing.T) {
 
 func TestAFailedAutomaticUpgradeNotifiesOnTheCheckWhenPantalanStayedUp(t *testing.T) {
 	s := newSeam(t)
+	s.installUpgradeReceipt()
 	s.setAutomaticUpgrades(true, withToken(adminToken))
 	s.github.publish("v1.3.0")
 	checking, resume := make(chan struct{}), make(chan struct{})
@@ -484,8 +578,37 @@ func TestAFailedAutomaticUpgradeNotifiesOnTheCheckWhenPantalanStayedUp(t *testin
 	if n := s.onlyNotification("after the check read the failed automatic Upgrade"); n.Kind != "upgrade_failed" {
 		t.Errorf("Notification = %+v, want an upgrade_failed", n)
 	}
+	if req := s.requestedUpgrade(); req != "" {
+		t.Errorf("the runner was asked for %q despite suspension", req)
+	}
+	s.restart()
+	tick(s.releaseTicks)
+	if req := s.requestedUpgrade(); req != "" {
+		t.Fatalf("the next daily check requested %q after restart", req)
+	}
+	before := s.get("/api/v1/upgrade", withToken(adminToken))
+	if !strings.Contains(before.body, "the installer exited 1") || !strings.Contains(before.body, `"suspended_reason"`) {
+		t.Fatalf("suspension reason not shown: %s", before.body)
+	}
+	s.onlyNotification("the same suspension after restart")
+	const resumePath = "/api/v1/upgrade/automatic/resume"
+	if got := s.do(http.MethodPost, resumePath, "", withToken("wrong")); got.status != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated resumption = %d %s", got.status, got.body)
+	}
+	if got := s.setAutomaticUpgrades(true, withToken(adminToken)); got.status != http.StatusConflict {
+		t.Fatalf("setting automatic bypassed resumption: %d %s", got.status, got.body)
+	}
+	session := withSession(s.signedIn())
+	if got := s.do(http.MethodPost, resumePath, `{"reason":"a different failure"}`, session); got.status != http.StatusConflict {
+		t.Fatalf("resumption for stale reason = %d %s", got.status, got.body)
+	}
+	body := `{"reason":"The Upgrade from v1.2.0 to v1.3.0 failed at Installing packages: the installer exited 1"}`
+	if got := s.do(http.MethodPost, resumePath, body, session); got.status != http.StatusAccepted {
+		t.Fatalf("Admin resumption = %d %s", got.status, got.body)
+	}
+	tick(s.releaseTicks)
 	if req := s.requestedUpgrade(); req != "v1.3.0" {
-		t.Errorf("the runner was asked for %q, want v1.3.0 asked for again", req)
+		t.Fatalf("after resumption next daily check requested %q", req)
 	}
 }
 
@@ -494,6 +617,7 @@ func TestAFailedAutomaticUpgradeNotifiesOnTheCheckWhenPantalanStayedUp(t *testin
 // once the runner clears it.
 func TestAFailedAutomaticUpgradeNotifiesOnceTheRunnerEndsAfterTheRestart(t *testing.T) {
 	s := newSeam(t)
+	s.installUpgradeReceipt()
 	s.setAutomaticUpgrades(true, withToken(adminToken))
 	s.github.publish("v1.3.0")
 	tick(s.releaseTicks)
@@ -502,15 +626,27 @@ func TestAFailedAutomaticUpgradeNotifiesOnceTheRunnerEndsAfterTheRestart(t *test
 	s.restart()
 	s.wantNoNotification("while the root runner still runs")
 	s.runnerEnds(false)
+	tick(s.upgradePollTicks)
 
-	for deadline := time.Now().Add(5 * time.Second); len(s.listNotifications()) == 0; time.Sleep(10 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatal("no Notification 5s after the root runner ended the failed automatic Upgrade")
-		}
-		s.clock.advance(time.Minute)
-	}
 	if n := s.onlyNotification("after the runner ended"); n.Kind != "upgrade_failed" {
 		t.Errorf("Notification = %+v, want an upgrade_failed", n)
+	}
+}
+
+func TestAFailedSSHUpgradeSuspensionNotifiesOnThePoll(t *testing.T) {
+	s := newSeam(t)
+	const reason = "The Upgrade from v1.2.0 to v1.3.0 failed at Installing packages: the installer exited 1"
+	// The SSH installer writes a suspension without a Dashboard request or automatic marker.
+	s.upgrader.mu.Lock()
+	s.upgrader.suspended = reason
+	s.upgrader.mu.Unlock()
+	s.wantNoNotification("before the poll")
+
+	tick(s.upgradePollTicks)
+
+	n := s.onlyNotification("after polling for a suspension")
+	if n.Kind != "upgrade_failed" || n.Message != "Automatic Upgrades suspended. "+reason {
+		t.Errorf("Notification = %+v, want an upgrade_failed with the SSH failure reason", n)
 	}
 }
 
@@ -545,6 +681,7 @@ func TestARequestTheRootRunnerNeverEndsGoesStale(t *testing.T) {
 
 func TestAnAutomaticUpgradeThatWorkedNotifiesNoOne(t *testing.T) {
 	s := newSeam(t)
+	s.installUpgradeReceipt()
 	s.setAutomaticUpgrades(true, withToken(adminToken))
 	s.github.publish("v1.3.0")
 	tick(s.releaseTicks)
@@ -556,8 +693,9 @@ func TestAnAutomaticUpgradeThatWorkedNotifiesNoOne(t *testing.T) {
 	s.wantNoNotification("after an automatic Upgrade that worked")
 }
 
-func TestAFailedUpgradeTheAdminStartedNotifiesNoOne(t *testing.T) {
+func TestAFailedUpgradeTheAdminStartedNotifiesOnTheNextStart(t *testing.T) {
 	s := newSeam(t)
+	s.installUpgradeReceipt()
 	s.setAutomaticUpgrades(true, withToken(adminToken))
 	s.github.publish("v1.3.0")
 	s.do(http.MethodPost, "/api/v1/upgrade/check", "", withToken(adminToken))
@@ -565,8 +703,13 @@ func TestAFailedUpgradeTheAdminStartedNotifiesNoOne(t *testing.T) {
 	s.runnerEnds(false)
 
 	s.restart()
-	s.github.publish("v1.2.0") // nothing newer: the check asks for no Upgrade
-	tick(s.releaseTicks)
+	if n := s.onlyNotification("after a failed Upgrade the Admin started"); n.Kind != "upgrade_failed" {
+		t.Errorf("Notification = %+v, want an upgrade_failed", n)
+	}
 
-	s.wantNoNotification("after a failed Upgrade the Admin started")
+	tick(s.releaseTicks)
+	s.onlyNotification("after the daily check read the same suspension")
+	if req := s.requestedUpgrade(); req != "" {
+		t.Errorf("the runner was asked for %q despite suspension", req)
+	}
 }

@@ -11,6 +11,7 @@ import {
   NotificationNodeSetupFailed,
   NotificationNodeStatusWorse,
   NotificationOutOfMemory,
+  NotificationUpgradeDeferred,
   NotificationUpgradeFailed,
   NotificationVolumeBackupFailed,
   NotificationVolumeBackupStale,
@@ -91,9 +92,13 @@ const kinds: Record<NotificationKind, Kind> = {
     title: "Automatic Local image cleanup failed",
     page: () => ({ to: "/nodes#image-cleanup", name: "Nodes" }),
   },
+  [NotificationUpgradeDeferred]: {
+    title: "Automatic Upgrade deferred",
+    page: () => ({ to: "/settings#upgrades", name: "Upgrades" }),
+  },
   // Settings' Upgrades panel shows how it failed.
   [NotificationUpgradeFailed]: {
-    title: "Automatic Upgrade failed",
+    title: "Upgrades need attention",
     page: () => ({ to: "/settings#upgrades", name: "Upgrades" }),
   },
 };

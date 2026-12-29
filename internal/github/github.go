@@ -18,7 +18,9 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/pantalan/pantalan/internal/domain"
@@ -52,8 +54,10 @@ func (c *Client) ConvertManifest(ctx context.Context, code string) (service.GitH
 	if err := c.call(ctx, http.MethodPost, "/app-manifests/"+url.PathEscape(code)+"/conversions", "", nil, &out); err != nil {
 		return service.GitHubApp{}, err
 	}
-	return service.GitHubApp{ID: out.ID, URL: out.HTMLURL, AccountName: out.Owner.Login, AccountType: out.Owner.Type,
-		PrivateKey: out.PEM, WebhookSecret: out.WebhookSecret}, nil
+	return service.GitHubApp{
+		ID: out.ID, URL: out.HTMLURL, AccountName: out.Owner.Login, AccountType: out.Owner.Type,
+		PrivateKey: out.PEM, WebhookSecret: out.WebhookSecret,
+	}, nil
 }
 
 func (c *Client) FindInstallation(ctx context.Context, appID int64, privateKey string) (service.GitHubInstallation, error) {
@@ -91,16 +95,108 @@ func (c *Client) InstallationToken(ctx context.Context, appID int64, privateKey 
 	return out.Token, nil
 }
 
-// LatestRelease asks, without a credential, for the newest Release of
-// Pantalan itself.
-func (c *Client) LatestRelease(ctx context.Context) (string, error) {
-	var out struct {
-		TagName string `json:"tag_name"`
+// PublishedReleases asks without a credential for Pantalan's stable Releases.
+func (c *Client) PublishedReleases(ctx context.Context, running string) ([]service.Release, error) {
+	const path = "/repos/jimcru21/pantalan/releases"
+	var releases []service.Release
+	type policy struct {
+		index int
+		url   string
 	}
-	if err := c.call(ctx, http.MethodGet, "/repos/jimcru21/pantalan/releases/latest", "", nil, &out); err != nil {
-		return "", err
+	var policies []policy
+	for page := 1; ; page++ {
+		var out []struct {
+			Tag        string `json:"tag_name"`
+			Draft      bool   `json:"draft"`
+			Prerelease bool   `json:"prerelease"`
+			Assets     []struct {
+				Name string `json:"name"`
+				URL  string `json:"browser_download_url"`
+			} `json:"assets"`
+		}
+		if err := c.call(ctx, http.MethodGet, pagePath(path, page), "", nil, &out); err != nil {
+			return nil, err
+		}
+		for _, r := range out {
+			if r.Draft || r.Prerelease || !domain.IsRelease(r.Tag) {
+				continue
+			}
+			release := service.Release{Tag: r.Tag}
+			if domain.NewerRelease(r.Tag, running) {
+				release.PolicyUnavailable = true
+				for _, asset := range r.Assets {
+					if asset.Name == "upgrade-path" {
+						policies = append(policies, policy{len(releases), asset.URL})
+						break
+					}
+				}
+			}
+			releases = append(releases, release)
+		}
+		if len(out) < perPage {
+			break
+		}
 	}
-	return out.TagName, nil
+	// Verify lower hops first so a slow later policy cannot hide the entry hop.
+	slices.SortFunc(policies, func(a, b policy) int {
+		if domain.NewerRelease(releases[a.index].Tag, releases[b.index].Tag) {
+			return 1
+		}
+		if domain.NewerRelease(releases[b.index].Tag, releases[a.index].Tag) {
+			return -1
+		}
+		return 0
+	})
+	for _, p := range policies {
+		if ctx.Err() != nil {
+			break
+		}
+		release := &releases[p.index]
+		query, cancel := context.WithTimeout(ctx, 3*time.Second)
+		from, bootstrap, err := c.releaseSources(query, release.Tag, p.url)
+		cancel()
+		if err == nil {
+			release.From, release.Bootstrap, release.PolicyUnavailable = from, bootstrap, false
+		}
+	}
+	return releases, nil
+}
+
+// A policy is one line: target, designated bootstrap, then accepted sources.
+func (c *Client) releaseSources(ctx context.Context, tag, assetURL string) ([]string, bool, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, assetURL, nil)
+	if err != nil {
+		return nil, false, err
+	}
+	res, err := c.HTTP.Do(req)
+	if err != nil {
+		return nil, false, err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		return nil, false, fmt.Errorf("download upgrade-path: %s", res.Status)
+	}
+	const limit = 16 << 10
+	b, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
+	if err != nil {
+		return nil, false, err
+	}
+	line, _ := strings.CutSuffix(string(b), "\n")
+	fields := strings.Split(line, " ")
+	if len(b) > limit || len(fields) < 2 || fields[0] != tag ||
+		!strings.HasPrefix(fields[1], "v0.") || !domain.IsRelease(fields[1]) {
+		return nil, false, errors.New("invalid upgrade-path")
+	}
+	from := fields[2:]
+	if tag == "v1.0.0" && !slices.Equal(from, fields[1:2]) {
+		return nil, false, errors.New("v1.0.0 must accept only the designated v0.x baseline")
+	}
+	for i, source := range from {
+		if !domain.NewerRelease(tag, source) || slices.Contains(from[:i], source) {
+			return nil, false, errors.New("invalid source in upgrade-path")
+		}
+	}
+	return from, tag == fields[1], nil
 }
 
 // perPage is the most GitHub answers per page.

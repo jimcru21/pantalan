@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -43,6 +44,7 @@ type Store interface {
 	service.CloudflareConnections
 	service.BackupDestinations
 	service.InstallationBackupKeyStore
+	service.InstallationBackupVerificationStore
 	service.InstallationBackupStore
 	service.ImageCleanupStore
 	service.SSHBanStore
@@ -126,6 +128,7 @@ type Edges struct {
 	CatalogReleases service.CatalogReleases
 	Cloudflare      service.Cloudflare
 	UpgradeRunner   service.UpgradeRunner
+	UpgradeWorkGate func() (func(), error)
 	// Firewall is the Firewall of the Node Pantalan is installed on.
 	Firewall      service.Firewall
 	SSHStatus     service.SSHSignIn
@@ -200,6 +203,8 @@ type Edges struct {
 	RefreshTicks <-chan time.Time
 	// ReleaseTicks check for a newer Release, daily.
 	ReleaseTicks <-chan time.Time
+	// UpgradePollTicks read Upgrade results and suspensions between Release checks.
+	UpgradePollTicks <-chan time.Time
 	// UsageTicks record the Usage of the minute each names; they come
 	// at each whole minute.
 	UsageTicks <-chan time.Time
@@ -283,6 +288,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	r := &Running{}
 	// On real time, not e.Now and e.After: a build takes as long as it takes.
 	turns := service.NewTurns(time.Now, time.After)
+	turns.UseUpgradeWorkGate(e.UpgradeWorkGate)
 	pinned := e.PinnedContainers
 	if e.RecoveryMode {
 		pinned = nil // an approved build can use the existing registry, not replace it
@@ -295,7 +301,21 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open shared SSH bans: %w", err)
 	}
-	notifications := service.NewNotificationService(service.NotificationDeps{Repo: store, Now: e.Now, Webhook: e.Webhook, After: e.After, Log: log})
+	var point string
+	if e.RecoveryMode {
+		reason, err := e.UpgradeRunner.Suspension()
+		if err != nil {
+			return nil, fmt.Errorf("identify the Local recovery point: %w", err)
+		}
+		if id, ok := strings.CutPrefix(reason, "local-recovery: "); ok {
+			point = id
+		}
+	}
+	webhook := e.Webhook
+	if point != "" {
+		webhook = nil // Local rollback can revive a previously revoked destination.
+	}
+	notifications := service.NewNotificationService(service.NotificationDeps{Repo: store, Now: e.Now, Webhook: webhook, After: e.After, Log: log})
 	installationBackups := service.NewInstallationBackupService(service.InstallationBackupDeps{
 		Store: store, Keys: store, Destinations: store, Capture: e.InstallationBackupCapture,
 		Upload: e.BackupUpload, Notifications: notifications, DataDir: e.DataDir, Now: e.Now, Log: log,
@@ -367,7 +387,8 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	if e.CertificatesMade != nil {
 		e.CertificatesMade(certificates)
 	}
-	upgrades := service.NewUpgradeService(service.UpgradeDeps{Releases: e.Releases, Settings: store, Runner: e.UpgradeRunner, Notifications: notifications, Turns: turns, Version: e.Version, Now: e.Now, After: e.After, Log: log, DataDir: e.DataDir})
+	backupVerification := service.NewInstallationBackupVerificationService(store, e.Version, e.Now)
+	upgrades := service.NewUpgradeService(service.UpgradeDeps{Releases: e.Releases, Settings: store, Runner: e.UpgradeRunner, Notifications: notifications, Verification: backupVerification, Turns: turns, Version: e.Version, Now: e.Now, After: e.After, Log: log, DataDir: e.DataDir, RecoveryMode: e.RecoveryMode})
 	// Listened on first: builds on the Build Node name images by the
 	// address it got.
 	var buildNodeRegistry net.Listener
@@ -402,7 +423,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	}
 	databases := service.NewDatabaseService(service.DatabaseDeps{Databases: store, Apps: store, Runtime: runtime, AppNodes: appNodes, Private: private, AdminTools: adminTools, BackupDir: e.BackupDir, BackupDestinations: store, BackupUpload: e.BackupUpload, BackupDownload: e.BackupDownload, RecoveryBackup: recoveryBackup, Projects: store, Notifications: notificationSender, Nodes: nodes, Turns: turns, Log: log, Now: e.Now, After: e.After})
 	if e.RecoveryMode {
-		recovery = service.NewRecoveryMode(store, appNodes, serving, databases)
+		recovery = service.NewRecoveryMode(store, appNodes, serving, databases, point)
 	}
 	builders := nodes.Builders(e.Builders, e.BuildNodeBuilders, e.BuildNodeRegistry, r.BuildNodeRegistryRelay)
 	backupKeys := service.NewInstallationBackupKeyService(store, store)
@@ -522,11 +543,12 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 			return nil, fmt.Errorf("startup recovery of Installation Backups: %w", err)
 		}
 		pruneSessions(ctx, log, admins)
-		upgrades.ReadAutomaticUpgrade(ctx)
 		if err := nodeSetup.Recover(ctx); err != nil {
 			return nil, fmt.Errorf("startup recovery of Node setups: %w", err)
 		}
 	}
+
+	upgrades.ReadAutomaticUpgrade(ctx)
 
 	var buildNodeDocker net.Listener
 	if e.BuildNodeSocket != "" {
@@ -563,6 +585,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		DashboardPort:          e.DashboardPort,
 		Databases:              databases,
 		InstallationBackupKeys: backupKeys,
+		BackupVerification:     backupVerification,
 		InstallationBackups:    installationBackups,
 		VolumeRestore:          r.VolumeRestore,
 		Deployer:               deployer,
@@ -605,6 +628,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		r.adminTools = http.NotFoundHandler()
 		r.spawn(func() { e.Sampler.Run(ctx, e.SampleTicks) })
 		r.spawn(func() { databases.RunSchedule(ctx, e.BackupTicks) })
+		r.spawn(func() { upgrades.RunChecks(ctx, e.ReleaseTicks, e.UpgradePollTicks) })
 		r.spawn(func() { e.Queue.Run(ctx, e.Workers, deployer.Run, log) })
 		return r, nil
 	}
@@ -613,7 +637,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	for _, run := range []func(){
 		func() { daily(ctx, e.DailyTicks, log, certificates, admins, imageCleanup) },
 		func() { nodes.RunRefreshes(ctx, e.RefreshTicks, e.Now, log) },
-		func() { upgrades.RunChecks(ctx, e.ReleaseTicks) },
+		func() { upgrades.RunChecks(ctx, e.ReleaseTicks, e.UpgradePollTicks) },
 		func() { databases.RunSchedule(ctx, e.BackupTicks) },
 		func() { installationBackups.RunSchedule(ctx, e.InstallationBackupTicks) },
 		func() { deployer.RunVolumeBackupSchedules(ctx, e.VolumeBackupTicks) },

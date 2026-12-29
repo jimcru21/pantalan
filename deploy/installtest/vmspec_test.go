@@ -48,7 +48,7 @@ func seedMetaData(instanceID, hostname string) string {
 	return "instance-id: " + instanceID + "\nlocal-hostname: " + hostname + "\n"
 }
 
-// cloudImage is where a distro's official x64 cloud image is published.
+// cloudImage is where a distro's official cloud image is published.
 type cloudImage struct {
 	URL  string // the qcow2 image
 	Sums string // the checksum file next to it: SHA256SUMS or SHA512SUMS
@@ -78,6 +78,7 @@ type vmSpec struct {
 	Name      string // the libvirt domain, unique per Boot
 	Dir       string // this VM's own directory
 	BaseImage string // the verified cloud image its disk is an overlay on
+	Arch      string // native guest architecture
 	MAC       string // its NIC's address, to find its DHCP lease by
 }
 
@@ -111,8 +112,9 @@ func (s vmSpec) seedArgs() []string {
 // outside comes from. The serial console goes to a file, for when a VM
 // never comes up.
 func (s vmSpec) virtInstallArgs() []string {
-	return []string{
+	args := []string{
 		"--connect", "qemu:///system",
+		"--virt-type", "kvm",
 		"--name", s.Name,
 		"--memory", vmMemoryMiB,
 		"--vcpus", vmVCPUs,
@@ -125,13 +127,14 @@ func (s vmSpec) virtInstallArgs() []string {
 		"--network", "network=default,model=virtio,mac=" + s.MAC,
 		"--osinfo", "detect=on,require=off",
 		"--graphics", "none",
-		// No display, but still a video device: trixie's GRUB
-		// (terminal_output gfxterm serial) can't boot a kernel without
-		// one and loops on "Booting `Debian GNU/Linux'" (Debian #1111240).
-		"--video", "vga",
 		"--serial", "file,path=" + s.console(),
 		"--noautoconsole",
 	}
+	if s.Arch == "arm64" {
+		return append(args, "--arch", "aarch64", "--machine", "virt", "--boot", "uefi", "--video", "virtio")
+	}
+	// Trixie's GRUB (terminal_output gfxterm serial) needs a video device.
+	return append(args, "--video", "vga")
 }
 
 // leaseAddr is the IPv4 address `virsh domifaddr --source lease` (out)

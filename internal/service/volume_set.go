@@ -115,6 +115,14 @@ func (d *Deployer) RestoreVolumes(ctx context.Context, p *PreparedVolumeRestore,
 		return s, errors.New("Volume Restore is not configured")
 	}
 	preview := p.Preview()
+	if r := d.deps.Recovery; r != nil && r.localPoint != "" {
+		if preview.SourceNodeID != "" {
+			return s, recoveryBlocked("Local recovery does not move Apps or transfer storage between Nodes")
+		}
+		if err := r.CheckVolumeRestore(ctx, preview.Target.AppID); err != nil {
+			return s, err
+		}
+	}
 	release, err := d.beginAppVolumeOperation(ctx, preview.Target.AppID, preview.SourceNodeID != "")
 	if err != nil {
 		return s, err
@@ -342,7 +350,7 @@ func (d *Deployer) AbandonVolumeRestore(ctx context.Context, appID, setID, fence
 	if r := d.deps.Recovery; r != nil {
 		r.mu.Lock()
 		defer r.mu.Unlock()
-		if err := r.CheckVolumeRestore(ctx); err != nil {
+		if err := r.CheckVolumeRestore(ctx, appID); err != nil {
 			return err
 		}
 	}

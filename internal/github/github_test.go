@@ -46,12 +46,13 @@ func TestConvertManifestReturnsTheAppGitHubCreated(t *testing.T) {
 	})
 
 	app, err := c.ConvertManifest(t.Context(), "the-code")
-
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := service.GitHubApp{ID: 42, URL: "https://github.com/apps/pantalan-node-abcd", AccountName: "acme",
-		AccountType: "Organization", PrivateKey: "PEM", WebhookSecret: "whsec"}
+	want := service.GitHubApp{
+		ID: 42, URL: "https://github.com/apps/pantalan-node-abcd", AccountName: "acme",
+		AccountType: "Organization", PrivateKey: "PEM", WebhookSecret: "whsec",
+	}
 	if app != want {
 		t.Errorf("app = %+v, want %+v", app, want)
 	}
@@ -73,7 +74,6 @@ func TestFindInstallationAsksAsTheAppWithAJWTItsKeySigned(t *testing.T) {
 	})
 
 	inst, err := c.FindInstallation(t.Context(), 42, keyPEM)
-
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +120,6 @@ func TestInstallationTokenIsMintedAsTheAppForTheInstallation(t *testing.T) {
 	})
 
 	token, err := c.InstallationToken(t.Context(), 42, keyPEM, 7)
-
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +160,6 @@ func TestSetWebhookPointsTheAppsHookAtTheURLVerifyingTLSOnlyWhenAsked(t *testing
 		})
 
 		err := c.SetWebhook(t.Context(), 42, keyPEM, "https://203.0.113.7:8443/webhooks/github", verify)
-
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -189,7 +187,6 @@ func TestListRepositoriesReadsEveryPageAsTheInstallation(t *testing.T) {
 	})
 
 	repos, err := c.ListRepositories(t.Context(), "ghs_abc")
-
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -218,7 +215,6 @@ func TestListBranchesReadsEveryPageAsTheInstallation(t *testing.T) {
 	})
 
 	branches, err := c.ListBranches(t.Context(), "ghs_abc", "acme", "shop")
-
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -270,18 +266,40 @@ func checkJWT(pub *rsa.PublicKey, auth, iss string, now int64) error {
 	return nil
 }
 
-func TestLatestReleaseAsksForPantalansNewestReleaseWithoutACredential(t *testing.T) {
+func TestPublishedReleasesReadStablePoliciesWithoutACredential(t *testing.T) {
 	c := newClient(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodGet || r.URL.Path != "/repos/jimcru21/pantalan/releases/latest" || r.Header.Get("Authorization") != "" {
-			http.Error(w, "unexpected "+r.Method+" "+r.URL.Path+" as "+r.Header.Get("Authorization"), http.StatusTeapot)
+		if r.Method != http.MethodGet || r.Header.Get("Authorization") != "" {
+			http.Error(w, "unexpected request", http.StatusTeapot)
 			return
 		}
-		_, _ = w.Write([]byte(`{"tag_name":"v1.3.0","html_url":"https://github.com/jimcru21/pantalan/releases/tag/v1.3.0"}`))
+		switch r.URL.Path {
+		case "/repos/jimcru21/pantalan/releases":
+			_, _ = fmt.Fprintf(w, `[
+			  {"tag_name":"v1.3.0","draft":true},
+			  {"tag_name":"v1.2.0","prerelease":true},
+			  {"tag_name":"v1.1.1","assets":[{"name":"upgrade-path","browser_download_url":"http://%[1]s/malformed"}]},
+			  {"tag_name":"v1.1.0","assets":[{"name":"upgrade-path","browser_download_url":"http://%[1]s/missing"}]},
+			  {"tag_name":"v1.0.0","assets":[{"name":"upgrade-path","browser_download_url":"http://%[1]s/policy"}]},
+			  {"tag_name":"v0.9.4","assets":[{"name":"upgrade-path","browser_download_url":"http://%[1]s/bootstrap"}]},
+			  {"tag_name":"v0.8.0"}]`, r.Host)
+		case "/policy":
+			_, _ = fmt.Fprint(w, "v1.0.0 v0.9.4 v0.9.4\n")
+		case "/malformed":
+			_, _ = fmt.Fprint(w, "v99.0.0 v0.9.4 v0.8.0\n")
+		case "/bootstrap":
+			_, _ = fmt.Fprint(w, "v0.9.4 v0.9.4 v0.8.0\n")
+		default:
+			http.NotFound(w, r)
+		}
 	})
 
-	tag, err := c.LatestRelease(t.Context())
-
-	if err != nil || tag != "v1.3.0" {
-		t.Errorf("LatestRelease = %q, %v; want v1.3.0", tag, err)
+	releases, err := c.PublishedReleases(t.Context(), "v0.8.0")
+	if err != nil || len(releases) != 5 ||
+		!releases[0].PolicyUnavailable || len(releases[0].From) != 0 ||
+		!releases[1].PolicyUnavailable || len(releases[1].From) != 0 ||
+		releases[2].Tag != "v1.0.0" || releases[2].Bootstrap || releases[2].PolicyUnavailable ||
+		strings.Join(releases[2].From, " ") != "v0.9.4" || releases[3].Tag != "v0.9.4" || !releases[3].Bootstrap ||
+		strings.Join(releases[3].From, " ") != "v0.8.0" || releases[4].Tag != "v0.8.0" || len(releases[4].From) != 0 {
+		t.Errorf("PublishedReleases = %+v, %v; want bootstrap v0.9.4 on the supported path from v0.8.0 to v1.0.0", releases, err)
 	}
 }

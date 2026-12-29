@@ -9,20 +9,22 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/pantalan/pantalan/internal/domain"
 )
 
 type RecoveryMode struct {
-	store     RecoveryStore
-	nodes     *AppNodes
-	serving   *Serving
-	databases *DatabaseService
-	mu        sync.Mutex // serializes decisions, explicit effects and recovery route publication
+	store      RecoveryStore
+	nodes      *AppNodes
+	serving    *Serving
+	databases  *DatabaseService
+	localPoint string
+	mu         sync.Mutex // serializes decisions, explicit effects and recovery route publication
 }
 
-func NewRecoveryMode(store RecoveryStore, nodes *AppNodes, serving *Serving, databases *DatabaseService) *RecoveryMode {
-	return &RecoveryMode{store: store, nodes: nodes, serving: serving, databases: databases}
+func NewRecoveryMode(store RecoveryStore, nodes *AppNodes, serving *Serving, databases *DatabaseService, localPoint string) *RecoveryMode {
+	return &RecoveryMode{store: store, nodes: nodes, serving: serving, databases: databases, localPoint: localPoint}
 }
 
 func recoveryBlocked(reason string) error {
@@ -34,7 +36,7 @@ func (r *RecoveryMode) Checklist(ctx context.Context) (RecoveryChecklist, error)
 	if err != nil {
 		return RecoveryChecklist{}, err
 	}
-	inventory, err := InspectRecovery(ctx, r.store, r.nodes)
+	inventory, err := r.inspect(ctx)
 	if err != nil {
 		return RecoveryChecklist{}, err
 	}
@@ -42,10 +44,101 @@ func (r *RecoveryMode) Checklist(ctx context.Context) (RecoveryChecklist, error)
 	if state.Resolutions == nil {
 		state.Resolutions = map[string]string{}
 	}
-	return RecoveryChecklist{
+	for n := range inventory.Apps {
+		a := &inventory.Apps[n]
+		a.BlockedNodeID = r.blockedAppNode(state, inventory, *a)
+	}
+	probe, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	for n := range inventory.Databases {
+		d := &inventory.Databases[n]
+		if r.protectedNode(state, inventory, d.NodeID) {
+			d.BlockedNodeID = d.NodeID
+		}
+		if r.localPoint != "" && len(d.Observed) != 0 {
+			d.CredentialStatus = "unverified"
+			if d.BlockedNodeID == "" && adoptableDatabase(*d) && !d.SavedStopped && probe.Err() == nil {
+				d.CredentialStatus = r.inspectDatabaseCredentials(probe, *d)
+			}
+		}
+	}
+	check := RecoveryChecklist{
 		State: state, Inventory: inventory, Domains: domains,
 		AccessWarning: "Credentials revoked after the Installation Backup was created may work again. Review Admin access, Node trust and external connections.",
-	}, err
+	}
+	if r.localPoint != "" {
+		check.LocalPoint, check.RestoredRelease = r.localPoint, r.nodes.nodes.agents.Version
+		check.AccessWarning = "Rollback can revive old credentials and lose later rotations. Review and rotate restored Admin access, Node trust, workload credentials, and external connections. Compare live credentials with the restored settings before authorizing changes."
+	}
+	return check, err
+}
+
+func (r *RecoveryMode) inspect(ctx context.Context) (RecoveryInspection, error) {
+	i, err := InspectRecovery(ctx, r.store, r.nodes)
+	if err != nil {
+		return i, err
+	}
+	for n := range i.Nodes {
+		node := &i.Nodes[n]
+		node.AgentRelease, node.AgentUpdate = r.nodes.nodes.recoveryAgent(node.NodeID)
+	}
+	if r.localPoint != "" {
+		for n := range i.Apps {
+			a := &i.Apps[n]
+			a.Idle = a.Status == RecoveryMissing && a.SavedDeploymentID == "" && len(a.MissingVolumeIDs) == 0
+		}
+	}
+	return i, nil
+}
+
+func (r *RecoveryMode) nodeReady(n RecoveryNodeInspection) bool {
+	return n.Status == RecoveryAvailable && n.State == domain.NodeReady &&
+		(r.localPoint == "" || domain.IsFirstNode(n.NodeID) || n.AgentRelease == r.nodes.nodes.agents.Version)
+}
+
+func heldNode(s domain.RecoveryState, id string) bool {
+	return id != "" && s.Resolution(domain.RecoveryNodePrefix, id) == RecoveryAcknowledged
+}
+
+func (r *RecoveryMode) protectedNode(s domain.RecoveryState, i RecoveryInspection, id string) bool {
+	return heldNode(s, id) || !slices.ContainsFunc(i.Nodes, func(n RecoveryNodeInspection) bool {
+		return n.NodeID == id && r.nodeReady(n)
+	})
+}
+
+func (r *RecoveryMode) blockedAppNode(s domain.RecoveryState, i RecoveryInspection, a RecoveryAppInspection) string {
+	switch {
+	case r.protectedNode(s, i, a.NodeID):
+		return a.NodeID
+	case heldNode(s, a.SavedNodeID):
+		return a.SavedNodeID
+	default:
+		return ""
+	}
+}
+
+func (r *RecoveryMode) inspectDatabaseCredentials(ctx context.Context, d RecoveryDatabaseInspection) string {
+	db, err := r.store.GetDatabase(ctx, d.DatabaseID)
+	if err != nil || db.Engine != domain.EngineRedis || db.Password == "" {
+		return "unverified"
+	}
+	rt, err := r.databases.runtimeOf(ctx, db)
+	if err != nil {
+		return "unverified"
+	}
+	var reply strings.Builder
+	_, stderr, err := rt.ExecStream(ctx, d.Observed[0].ID, []string{"redis-cli", "--raw", "-x", "AUTH"}, strings.NewReader(db.Password), &reply)
+	if err != nil {
+		return "unverified"
+	}
+	switch out := strings.TrimSpace(reply.String() + stderr); {
+	case out == "OK":
+		return "accepted"
+	case strings.Contains(out, "WRONGPASS"), strings.Contains(out, "without any password configured"):
+		return "rejected"
+	default:
+		return "unverified"
+	}
 }
 
 func (r *RecoveryMode) domains(ctx context.Context) ([]RecoveryDomain, error) {
@@ -95,15 +188,23 @@ func (r *RecoveryMode) Decide(ctx context.Context, d RecoveryDecision) error {
 		}
 		state.PublicIP = ip.String()
 	case RecoveryActivate:
-		if !state.AccessReviewed || !state.OriginalFenced {
-			return recoveryBlocked("review restored access and acknowledge that the original Node is fenced first")
+		if !state.AccessReviewed {
+			return recoveryBlocked("review and acknowledge the risk of revived credentials first")
+		}
+		if r.localPoint == "" && !state.OriginalFenced {
+			return recoveryBlocked("acknowledge that the original Node is fenced first")
 		}
 		state.Activated, republish = true, true
+	case RecoveryReconcileNodeAgent:
+		if err := r.reconcileNodeAgent(ctx, &state, d); err != nil {
+			return err
+		}
 	case RecoveryAcknowledgeNode, RecoveryAcknowledgeApp, RecoveryAcknowledgeDatabase, RecoveryAcknowledgeDomain:
 		if err := r.acknowledge(ctx, &state, d); err != nil {
 			return err
 		}
-		republish = state.Activated && d.Action == RecoveryAcknowledgeApp
+		republish = state.Activated && (d.Action == RecoveryAcknowledgeApp ||
+			d.Action == RecoveryAcknowledgeNode && domain.IsFirstNode(d.ID))
 	case RecoveryAdoptApp, RecoveryDeployStateless, RecoveryRestoreAppData, RecoveryAcceptEmptyVolumes:
 		if err := r.resolveApp(ctx, &state, d); err != nil {
 			return err
@@ -164,6 +265,39 @@ func (r *RecoveryMode) acknowledge(ctx context.Context, state *domain.RecoverySt
 		return err
 	}
 	state.SetResolution(prefix, d.ID, RecoveryAcknowledged)
+	if d.Action == RecoveryAcknowledgeNode {
+		delete(state.Resolutions, string(domain.RecoveryRoutesPrefix)+d.ID)
+	}
+	return nil
+}
+
+func (r *RecoveryMode) reconcileNodeAgent(ctx context.Context, state *domain.RecoveryState, d RecoveryDecision) error {
+	if !state.Activated {
+		return recoveryBlocked("activate and choose a connected Node")
+	}
+	n, err := r.store.GetNode(ctx, d.ID)
+	if err != nil {
+		return err
+	}
+	if n.State != domain.NodeReady {
+		return recoveryBlocked("the Node registration is not ready")
+	}
+	if !domain.IsFirstNode(d.ID) && r.localPoint != "" {
+		same, err := r.nodes.nodes.reconcileRecoveryAgent(d.ID, d.Token)
+		if err != nil || !same {
+			return err // review the link again after the replacement has connected
+		}
+	}
+	if heldNode(*state, d.ID) {
+		i, err := r.inspect(ctx)
+		if err != nil {
+			return err
+		}
+		if !slices.ContainsFunc(i.Nodes, func(n RecoveryNodeInspection) bool { return n.NodeID == d.ID && r.nodeReady(n) }) {
+			return recoveryBlocked("the Node is not available for workload inspection")
+		}
+		delete(state.Resolutions, string(domain.RecoveryNodePrefix)+d.ID)
+	}
 	return nil
 }
 
@@ -176,14 +310,20 @@ func (r *RecoveryMode) resolveApp(ctx context.Context, state *domain.RecoverySta
 	} else if set.Pending() {
 		return ErrVolumeSetReconcile
 	}
-	i, err := InspectRecovery(ctx, r.store, r.nodes)
+	i, err := r.inspect(ctx)
 	if err != nil {
 		return err
 	}
 	a := inspectedApp(i, d.ID)
+	if r.blockedAppNode(*state, i, a) != "" {
+		return recoveryBlocked("reconcile this App's Nodes first")
+	}
+	if r.localPoint != "" && d.Action == RecoveryAdoptApp && !a.Idle && !d.CredentialsReviewed {
+		return recoveryBlocked("review this App's live credentials and acknowledge discrepancies before adopting")
+	}
 	var grant string
 	switch {
-	case d.Action == RecoveryAdoptApp && usableApp(a) && d.Token == a.SavedContainerID:
+	case d.Action == RecoveryAdoptApp && adoptableApp(a) && d.Token == a.SavedContainerID:
 		grant = RecoveryAdoptedPrefix + a.SavedContainerID
 	case d.Action == RecoveryRestoreAppData && a.RestoredStopped && state.Activated:
 		grant = d.Action
@@ -201,12 +341,15 @@ func (r *RecoveryMode) resolveApp(ctx context.Context, state *domain.RecoverySta
 	return nil
 }
 
-func usableApp(a RecoveryAppInspection) bool {
-	return a.Status == RecoveryExact && len(a.MissingVolumeIDs) == 0 && len(a.Observed) == 1 && a.Observed[0].State == RecoveryContainerRunning
+func adoptableApp(a RecoveryAppInspection) bool {
+	return a.Idle || !a.RestoredStopped && a.Status == RecoveryExact && len(a.MissingVolumeIDs) == 0 && len(a.Observed) == 1 &&
+		(a.SavedStopped && a.Observed[0].State == RecoveryContainerExited ||
+			!a.SavedStopped && a.Observed[0].State == RecoveryContainerRunning)
 }
 
 func reviewedApp(s domain.RecoveryState, a RecoveryAppInspection) bool {
-	return usableApp(a) && s.Resolution(domain.RecoveryAppPrefix, a.AppID) == RecoveryAdoptedPrefix+a.SavedContainerID
+	return !heldNode(s, a.NodeID) && !heldNode(s, a.SavedNodeID) && adoptableApp(a) &&
+		s.Resolution(domain.RecoveryAppPrefix, a.AppID) == RecoveryAdoptedPrefix+a.SavedContainerID
 }
 
 func inspectedApp(i RecoveryInspection, id string) RecoveryAppInspection {
@@ -226,13 +369,24 @@ func volumeConsent(a RecoveryAppInspection) string {
 }
 
 // CheckVolumeRestore gates explicit storage changes without approving a Deployment.
-func (r *RecoveryMode) CheckVolumeRestore(ctx context.Context) error {
+func (r *RecoveryMode) CheckVolumeRestore(ctx context.Context, appID string) error {
 	s, err := r.store.RecoveryState(ctx)
 	if err != nil {
 		return err
 	}
 	if !s.Activated || s.Complete {
 		return recoveryBlocked("activate the installation before changing App Volume data")
+	}
+	if r.localPoint != "" {
+		i, err := r.inspect(ctx)
+		if err != nil {
+			return err
+		}
+		a := inspectedApp(i, appID)
+		if r.protectedNode(s, i, a.NodeID) || heldNode(s, a.SavedNodeID) ||
+			s.Resolution(domain.RecoveryAppPrefix, appID) == RecoveryAcknowledged || a.Status == RecoveryConflict {
+			return recoveryBlocked("review this App and reconcile its Nodes before changing Volume data")
+		}
 	}
 	return nil
 }
@@ -247,18 +401,24 @@ func (r *RecoveryMode) CheckDeployment(ctx context.Context, app domain.App) (rep
 	if !s.Activated || s.Complete {
 		return "", recoveryBlocked("activate the installation and resolve this App first")
 	}
-	i, err := InspectRecovery(ctx, r.store, r.nodes)
+	i, err := r.inspect(ctx)
 	if err != nil {
 		return "", err
 	}
 	a := inspectedApp(i, app.ID)
+	if r.protectedNode(s, i, a.NodeID) || heldNode(s, a.SavedNodeID) {
+		return "", recoveryBlocked("reconcile the App's Nodes before deploying")
+	}
 	grant := s.Resolution(domain.RecoveryAppPrefix, app.ID)
 	if app.BuildType != domain.BuildImage && slices.ContainsFunc(i.Nodes, func(n RecoveryNodeInspection) bool {
-		return n.Role == domain.NodeRoleBuild && (n.State != domain.NodeReady || n.Status != RecoveryAvailable)
+		return n.Role == domain.NodeRoleBuild && (!r.nodeReady(n) || heldNode(s, n.NodeID))
 	}) {
 		return "", recoveryBlocked("the configured Build Node is unavailable; Pantalan will not switch the build to another Node")
 	}
-	if usableApp(a) && grant == RecoveryAdoptedPrefix+a.SavedContainerID {
+	if reviewedApp(s, a) {
+		if a.Idle {
+			return "", nil
+		}
 		if !domain.IsFirstNode(a.NodeID) {
 			return "", recoveryBlocked("a surviving App on an added Node keeps serving until normal activation; its whole route table cannot be safely replaced by a Deployment")
 		}
@@ -297,7 +457,7 @@ func (r *RecoveryMode) resolveDatabase(ctx context.Context, s *domain.RecoverySt
 	if err != nil {
 		return err
 	}
-	i, err := InspectRecovery(ctx, r.store, r.nodes)
+	i, err := r.inspect(ctx)
 	if err != nil {
 		return err
 	}
@@ -305,11 +465,18 @@ func (r *RecoveryMode) resolveDatabase(ctx context.Context, s *domain.RecoverySt
 		if check.DatabaseID != d.ID {
 			continue
 		}
+		if r.protectedNode(*s, i, check.NodeID) {
+			return recoveryBlocked("reconcile the Database's Node first")
+		}
 		persistent := check.VolumeName != ""
-		if d.Action == RecoveryAdoptDatabase && check.Status == RecoveryUnverified && len(check.Observed) == 1 &&
-			check.Observed[0].State == RecoveryContainerRunning && (!persistent || check.VolumePresent) && d.Token == check.Observed[0].ID {
-			if err := r.databases.adoptRecoveryDatabase(ctx, db, check.Observed[0].ID); err != nil {
-				return err
+		if d.Action == RecoveryAdoptDatabase && adoptableDatabase(check) && d.Token == check.Observed[0].ID {
+			if r.localPoint != "" && !d.CredentialsReviewed {
+				return recoveryBlocked("review this Database's live credentials and acknowledge discrepancies before adopting")
+			}
+			if !check.SavedStopped {
+				if err := r.databases.adoptRecoveryDatabase(ctx, db, check.Observed[0].ID); err != nil {
+					return err
+				}
 			}
 			s.SetResolution(domain.RecoveryDatabasePrefix, d.ID, RecoveryAdoptedPrefix+check.Observed[0].ID)
 			return nil
@@ -334,14 +501,23 @@ func (r *RecoveryMode) resolveDatabase(ctx context.Context, s *domain.RecoverySt
 func (r *RecoveryMode) Refresh(ctx context.Context, node string) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	s, err := r.store.RecoveryState(ctx)
+	if err != nil || heldNode(s, node) {
+		return err
+	}
 	if !domain.IsFirstNode(node) {
+		if r.localPoint != "" {
+			version, _ := r.nodes.nodes.recoveryAgent(node)
+			if version != r.nodes.nodes.agents.Version {
+				return nil
+			}
+		}
 		if err := r.serving.withdrawFencedVolumeRoutes(ctx, node); err != nil {
 			return err
 		}
 	}
-	s, err := r.store.RecoveryState(ctx)
-	if err != nil || !s.Activated {
-		return err
+	if !s.Activated {
+		return nil
 	}
 	if domain.IsFirstNode(node) {
 		if err := r.refreshLocal(ctx, s); err != nil {
@@ -363,6 +539,12 @@ func (r *RecoveryMode) Refresh(ctx context.Context, node string) error {
 
 func (r *RecoveryMode) verifiedRoutes(ctx context.Context, state domain.RecoveryState, i RecoveryInspection, node string, strict bool) (map[string]domain.Deployment, error) {
 	routes := make(map[string]domain.Deployment)
+	if r.protectedNode(state, i, node) {
+		if strict {
+			return nil, recoveryBlocked("reconcile the App Node before publishing its routes")
+		}
+		return routes, nil
+	}
 	for _, a := range i.Apps {
 		if a.NodeID != node && a.SavedNodeID != node {
 			continue
@@ -371,6 +553,9 @@ func (r *RecoveryMode) verifiedRoutes(ctx context.Context, state domain.Recovery
 			if strict {
 				return nil, recoveryBlocked("resolve all workloads on this App Node before replacing its route table")
 			}
+			continue
+		}
+		if a.Idle || a.SavedStopped {
 			continue
 		}
 		app, err := r.store.GetApp(ctx, a.AppID)
@@ -405,7 +590,7 @@ func (r *RecoveryMode) verifiedRoutes(ctx context.Context, state domain.Recovery
 
 func (r *RecoveryMode) refreshLocal(ctx context.Context, state domain.RecoveryState) error {
 	version := r.serving.recoveryRouteVersion()
-	i, err := InspectRecovery(ctx, r.store, r.nodes)
+	i, err := r.inspect(ctx)
 	if err != nil {
 		return err
 	}
@@ -418,13 +603,18 @@ func (r *RecoveryMode) refreshLocal(ctx context.Context, state domain.RecoverySt
 
 func (r *RecoveryMode) publishAdded(ctx context.Context, state domain.RecoveryState, node string) error {
 	version := r.serving.recoveryRouteVersion()
-	i, err := InspectRecovery(ctx, r.store, r.nodes)
+	i, err := r.inspect(ctx)
 	if err != nil {
 		return err
 	}
 	for _, workload := range i.Orphans {
 		if workload.NodeID == node {
 			return recoveryBlocked("unrecognized workloads still exist on this App Node")
+		}
+	}
+	for _, volume := range i.OrphanVolumes {
+		if volume.NodeID == node {
+			return recoveryBlocked("unrecognized storage still exists on this App Node")
 		}
 	}
 	routes, err := r.verifiedRoutes(ctx, state, i, node, true)
@@ -435,13 +625,13 @@ func (r *RecoveryMode) publishAdded(ctx context.Context, state domain.RecoverySt
 }
 
 func (r *RecoveryMode) checkComplete(ctx context.Context, state domain.RecoveryState) (partial bool, err error) {
-	if !state.Activated || state.PublicIP == "" {
+	if !state.Activated || r.localPoint == "" && state.PublicIP == "" {
 		return false, recoveryBlocked("activate and confirm the replacement Public IP first")
 	}
-	if r.nodes.PublicIP(ctx, domain.FirstNodeID) != state.PublicIP {
-		return false, recoveryBlocked("the replacement Node's configured or detected Public IP must match the confirmed address")
+	if state.PublicIP != "" && r.nodes.PublicIP(ctx, domain.FirstNodeID) != state.PublicIP {
+		return false, recoveryBlocked("the Node's configured or detected Public IP must match the confirmed address")
 	}
-	i, err := InspectRecovery(ctx, r.store, r.nodes)
+	i, err := r.inspect(ctx)
 	if err != nil {
 		return false, err
 	}
@@ -453,9 +643,9 @@ func (r *RecoveryMode) checkComplete(ctx context.Context, state domain.RecoveryS
 		return true
 	}
 	for _, n := range i.Nodes {
-		if n.Status != RecoveryAvailable || n.State != domain.NodeReady {
+		if !r.nodeReady(n) || heldNode(state, n.NodeID) {
 			if !held(domain.RecoveryNodePrefix, n.NodeID, n.NodeID) {
-				return false, recoveryBlocked("acknowledge the unavailable Nodes or reconnect them")
+				return false, recoveryBlocked("reconcile the Node agents with the restored Release or acknowledge the unavailable Nodes")
 			}
 		}
 	}
@@ -471,7 +661,7 @@ func (r *RecoveryMode) checkComplete(ctx context.Context, state domain.RecoveryS
 	}
 	heldApps := make(map[string]bool)
 	for _, a := range i.Apps {
-		if !reviewedApp(state, a) {
+		if !reviewedApp(state, a) || r.protectedNode(state, i, a.NodeID) {
 			if !held(domain.RecoveryAppPrefix, a.AppID, a.NodeID) && !held(domain.RecoveryNodePrefix, a.SavedNodeID, a.SavedNodeID) {
 				return false, recoveryBlocked("resolve or acknowledge the remaining Apps")
 			}
@@ -479,7 +669,7 @@ func (r *RecoveryMode) checkComplete(ctx context.Context, state domain.RecoveryS
 		}
 	}
 	for _, d := range i.Databases {
-		if !reviewedDatabase(state, d) && !held(domain.RecoveryDatabasePrefix, d.DatabaseID, d.NodeID) {
+		if (!reviewedDatabase(state, d) || r.protectedNode(state, i, d.NodeID)) && !held(domain.RecoveryDatabasePrefix, d.DatabaseID, d.NodeID) {
 			return false, recoveryBlocked("resolve or acknowledge the remaining Databases")
 		}
 	}
@@ -507,9 +697,15 @@ func (r *RecoveryMode) checkComplete(ctx context.Context, state domain.RecoveryS
 	return partial, nil
 }
 
+func adoptableDatabase(d RecoveryDatabaseInspection) bool {
+	return d.Status == RecoveryUnverified && len(d.Observed) == 1 && (d.VolumeName == "" || d.VolumePresent) &&
+		(d.SavedStopped && d.Observed[0].State == RecoveryContainerExited ||
+			!d.SavedStopped && d.Observed[0].State == RecoveryContainerRunning)
+}
+
 func reviewedDatabase(s domain.RecoveryState, d RecoveryDatabaseInspection) bool {
-	return d.Status == RecoveryUnverified && len(d.Observed) == 1 && d.Observed[0].State == RecoveryContainerRunning &&
-		(d.VolumeName == "" || d.VolumePresent) && s.Resolution(domain.RecoveryDatabasePrefix, d.DatabaseID) == RecoveryAdoptedPrefix+d.Observed[0].ID
+	return !heldNode(s, d.NodeID) && adoptableDatabase(d) &&
+		s.Resolution(domain.RecoveryDatabasePrefix, d.DatabaseID) == RecoveryAdoptedPrefix+d.Observed[0].ID
 }
 
 func (r *RecoveryMode) CheckBackup(ctx context.Context, databaseID string, kind domain.BackupKind) error {
@@ -521,12 +717,12 @@ func (r *RecoveryMode) CheckBackup(ctx context.Context, databaseID string, kind 
 		!strings.HasPrefix(s.Resolution(domain.RecoveryDatabasePrefix, databaseID), RecoveryAdoptedPrefix) {
 		return ErrRecoveryConflict
 	}
-	i, err := InspectRecovery(ctx, r.store, r.nodes)
+	i, err := r.inspect(ctx)
 	if err != nil {
 		return err
 	}
 	for _, d := range i.Databases {
-		if d.DatabaseID == databaseID && reviewedDatabase(s, d) {
+		if d.DatabaseID == databaseID && !d.SavedStopped && reviewedDatabase(s, d) && !r.protectedNode(s, i, d.NodeID) {
 			return nil
 		}
 	}

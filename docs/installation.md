@@ -180,12 +180,19 @@ prompt appears only when there's no Admin.
 The installer compares the release it installs (the latest, or
 `--version vX.Y.Z`) with what `pantalan version` says is installed:
 
-- **Newer:** the binary is replaced atomically and the service restarted.
+- **Newer, supported starting Release:** the installer checks for a fresh
+  [Verification receipt](administration.md#submit-a-verification-receipt)
+  from the installed Release before changing anything. Only a supported
+  step into the designated bootstrap Release may omit the receipt. The
+  binary is then replaced atomically and the service restarted.
   The Admin, sessions, apps and the certificate carry over. If the new
   release changes the database schema, the service snapshots the database
   to `/var/lib/pantalan/pantalan.db.bak-<schema version>` before migrating
   it (the two most recent snapshots are kept). The summary opens with
   `Upgraded vA → vB` and has no Admin or password lines.
+- **Newer, unsupported starting Release:** refused before changing the
+  installation. Follow the starting Releases and any intermediate steps
+  in the target Release's notes rather than jumping to the newest tag.
 - **The same:** a repair. Anything missing is put back, and the service is
   restarted.
 - **Older:** refused, before anything changes. See
@@ -194,17 +201,80 @@ The installer compares the release it installs (the latest, or
 The unit file is rewritten on every run; your own changes in
 `/etc/systemd/system/pantalan.service.d/` are left alone.
 
+### Prepare and validate an Upgrade
+
+1. Read the target Release's notes and `upgrade-path` asset before choosing
+   a hop. The supported path is **v0.21.0 → v0.22.0 → v1.0.0**. Only
+   v0.21.0 can enter the bootstrap Release, v0.22.0, and only this hop
+   can omit the Verification receipt. v1.0.0 accepts only v0.22.0 and
+   requires a fresh receipt. A direct v0.21.0 → v1.0.0 Upgrade is refused.
+   Use each hop's specific installer, not the latest download URL.
+   From an older Release, follow the published starting Releases for
+   each intermediate hop. If no supported path is documented, stop.
+2. Confirm a fresh SSH login with working `sudo` and an independent
+   console or other way back in. Inventory both running and stopped
+   workloads, their App Nodes, the Build Node, Domains, Certificates
+   and the Admin access you will check afterwards. Allow free space for
+   the verified downloads and a complete Local recovery point without
+   deleting existing points. Schedule a window without active builds,
+   Backups or restores. For a direct SSH hop into the bootstrap Release
+   from a source without the work lock, finish that work and stop
+   `pantalan.service` before running the installer. Docker workloads
+   continue running. Later Releases drain the work before replacing Pantalan.
+   A relocated `PANTALAN_DATA_DIR` must be a single absolute directory.
+   Set it in the installed EnvironmentFile or a persistent
+   `pantalan.service.d` drop-in, grant that directory write access in
+   the service's `ReadWritePaths`, and restart the service before upgrading.
+   The installer refuses conflicting settings, external EnvironmentFiles,
+   and unit mount overrides, even when an old default directory still exists.
+   Older installers generated the Upgrade request units for the default
+   directory; use SSH for the first Upgrade after relocating if those
+   units still watch the old path.
+3. [Make and retrieve an Installation Backup](administration.md#create-and-verify-an-installation-backup)
+   off the Node. Check that you can retrieve it and use the matching
+   Recovery Kit. Except for v0.21.0 → v0.22.0,
+   [verify and submit a fresh receipt](administration.md#submit-a-verification-receipt)
+   from a separately trusted verifier before each hop. Keep the Recovery Key and
+   verifier private key off Pantalan. Also take separate
+   [Database Backups](administration.md#recover-database-contents) and
+   [Volume Backups](administration.md#recover-app-volumes), and verify
+   how you would restore them. An Installation Backup protects
+   installation state, not Database contents or Volume files. Redis
+   has no Pantalan Backup; plan independently for data you must keep.
+4. Use **Settings → Upgrades** or the specific target's verified
+   `install.sh`, not a newer hop. The Dashboard and proxy can briefly
+   stop answering. Healthy Docker containers stay running and stopped
+   workloads stay stopped; don't restart them to make a check pass.
+   When the Dashboard returns, verify the reported Release, Admin
+   sign-in and Admin Token, placements, live routes and Certificates,
+   Project connectivity, a real workload read/write, and a Deployment
+   on the Build Node if configured. Added Node agents should return on
+   the new Release without manual repair. A failed prerequisite is a
+   deferral; an attempted failure calls for investigation before any retry.
+5. If the Dashboard does not come back, collect the service and installer
+   logs over SSH and follow [Rolling back](#rolling-back). Have the
+   verified off-Node copy available if the Local recovery points are
+   missing or damaged; never use it to overwrite the original Node.
+
 ### Upgrade without SSH
 
 The Admin can Upgrade Pantalan from the Dashboard's Settings, on the
 Upgrades panel (see [administration](administration.md#upgrades)).
-Automation can do it over the API, with the Admin Token: `POST /api/v1/upgrade/check` finds the newest Release,
-then `POST /api/v1/upgrade` Upgrades to it. `GET /api/v1/upgrade` says
+Automation can do it over the API, with the Admin Token:
+`POST /api/v1/upgrade/check` finds the supported path (`upgrade_path`, in
+order; `path_error` explains when no path is supported). When `newer` is
+true, `latest` is the next supported step, and `POST /api/v1/upgrade`
+requests it. Check again after each hop. `GET /api/v1/upgrade` says
 whether an Upgrade is `running` and how the last one ended (`last_upgrade`:
 from and to which Release, ok or not, the installer step it failed at and
 the end of the installer's output). It refuses with 409 while an Upgrade
 waits or runs, for a development build, for an install without the Upgrade
-units and when there's no newer Release.
+units and when there's no supported next Release.
+If verification is missing, expired or no longer trusted, the request
+also returns 409. `blocker` on the Upgrade status gives the live reason
+and remediation. A prerequisite that changes after the request was
+accepted is checked again before the Upgrade runs; `last_upgrade.deferred`
+identifies an unmet prerequisite, not a failed Upgrade.
 `PUT /api/v1/upgrade/automatic` turns automatic Upgrades on or off.
 
 An Upgrade restarts Pantalan, which would cut short a build, a Backup or
@@ -285,30 +355,64 @@ On an added Node, the Node agent reads SSH status itself.
 
 ### Rolling back
 
-The installer doesn't downgrade, because a newer release may have migrated
-the database to a schema the older one doesn't know (an older binary
-refuses such a database rather than damage it). To go back, remove the
-newer binary, restore the snapshot taken when the database was migrated,
-and install the older release (with `install.sh` downloaded as in
-[Install](#install)):
+Sign in over SSH and use the independently installed, root-only recovery
+command. It works without the Dashboard, the active Pantalan binary,
+Release downloads or a Recovery Key.
 
 ```sh
-sudo sh install.sh --uninstall
-sudo ls -l /var/lib/pantalan/   # pick the pantalan.db.bak-<version> taken at the upgrade you're undoing
-sudo install -m 0600 -o pantalan -g pantalan /var/lib/pantalan/pantalan.db.bak-<version> /var/lib/pantalan/pantalan.db
-sudo rm -f /var/lib/pantalan/pantalan.db-wal /var/lib/pantalan/pantalan.db-shm
-sudo sh install.sh --version v1.2.3
+sudo /usr/local/sbin/pantalan-recover list
+sudo /usr/local/sbin/pantalan-recover restore <point-id>
 ```
 
-`--uninstall` stops the service and removes the binary but keeps the data,
-config and Admin (see [Uninstall and purge](#uninstall-and-purge)), and with
-no binary installed there's nothing to compare against, so the older
-release installs. Removing the `-wal` and `-shm` files matters: they belong
-to the newer database. Anything that changed after the snapshot was taken
-(apps, deployments, a new password) is lost. With no snapshot, the database
-was never migrated in place: skip the restore. If the older release still
-can't read the database, the install stops at "Checking the Admin username"
-with the database's error and changes nothing else.
+Choose a Local recovery point by its Release and capture time. Type its full
+ID to acknowledge that later Pantalan changes will be lost and older
+credentials may work again. Any other input cancels without replacing
+anything. The command restores the matching Release, service, settings,
+identity and SQLite state, not Volume files or Database contents.
+
+If interrupted, run the same `restore` command with the same point ID.
+Pantalan cannot start normally while replacement is incomplete. A legacy
+bootstrap source without Recovery Mode is restored offline and stays fenced.
+Correct the cause of the failed Upgrade, then retry the exact bootstrap
+installer named by the recovery command. It starts the Recovery checklist,
+not ordinary startup. Do not start the older service or remove the fence.
+If the bootstrap still cannot run, leave the original fenced.
+
+Once the Dashboard is in Recovery Mode, sign in with the restored Admin credentials: old Dashboard sessions
+are no longer valid. Review Admin access, Node trust, workload credentials
+and external connections before acknowledging the credential risk. Rotate
+revived credentials with the affected clients and providers; a newer workload
+can still use credentials that the restored settings no longer contain.
+
+In the Recovery checklist, compare saved Deployments and storage with what
+the Nodes report. Do not remove a newer container or restore over newer data
+just to match the checklist. Reconcile connected Nodes running a different
+Release: this replaces the Node agent, not its workloads. Acknowledge an
+unavailable Node to proceed with resolved resources. Its workloads stay
+blocked across restarts. When it returns, review the reconnected Node and
+its workloads before checking completion again.
+
+An attempted Upgrade failure or Local recovery suspends automatic Upgrades.
+A missing or stale prerequisite only defers the Upgrade. Completing
+Recovery Mode and restarting do not clear suspension. Once the Dashboard
+is back in normal operation and you have reviewed the reason, choose
+**Settings → Upgrades → Resume automatic Upgrades** to clear it. This keeps
+the saved on/off setting; with automatic Upgrades enabled, the next daily
+check can act if the Upgrade is eligible.
+
+For API operators, read `GET /api/v1/upgrade` and review `suspended_reason`
+against the failure and `GET /api/v1/recovery` checklist. After completing
+Recovery Mode and returning to normal operation, send
+`POST /api/v1/upgrade/automatic/resume` with `{"reason":"<reviewed suspended_reason>"}`.
+Use the exact reviewed reason; a changed reason or unfinished recovery
+requires another review. The response is `202` for a queued resumption:
+check `GET /api/v1/upgrade` again for the cleared reason. The Admin Token
+must travel over a trusted HTTPS connection.
+
+Without a usable Local recovery point, fence the original Node and
+[restore an Installation Backup on a clean Node](administration.md#restore-on-a-clean-node).
+Never restore an Installation Backup in place. A SQLite migration snapshot
+is not a Local recovery point and cannot restore the Release or identity.
 
 ### Uninstall and purge
 
@@ -324,9 +428,14 @@ Upgrade's and the Firewall's root helper's too) and `/usr/local/bin/pantalan`. I
 database, TLS certificate and builds), your `pantalan.service.d/` drop-ins,
 the app containers (`label=pantalan.app`, which listen only on loopback),
 the Project networks (`label=pantalan.project`), the `pantalan/*` images
-and the `pantalan` user. Running the install command
-again brings it all back as it was: the same Admin and password, Admin
-Token, certificate and apps, with no `--admin-user` needed.
+and the `pantalan` user. Reinstall the **same Release** to bring it back,
+with the same Admin and password, Admin Token, certificate and Apps.
+Then take the supported Upgrade path if you want to move to a newer
+Release. If an earlier uninstall did not record its Release, the installer
+refuses to open the retained state as a fresh installation; identify and
+recover its originating Release before trying an Upgrade. For a relocated
+data directory, uninstall without `--purge` and review what to delete
+separately. The installer does not recursively purge that directory.
 
 ```sh
 sudo sh install.sh --purge
@@ -334,7 +443,8 @@ sudo sh install.sh --purge
 
 `--purge` does what `--uninstall` does and also deletes what it keeps: the
 drop-ins, `/etc/pantalan/`, `/var/lib/pantalan/`, the app containers, the
-Project networks, the `pantalan/*` images and the `pantalan` user. There's no undo, so it asks you
+Project networks, the `pantalan/*` images, the `pantalan` user, the offline
+recovery command and all Local recovery points. There's no undo, so it asks you
 to type `purge` on the terminal. With no terminal it refuses unless you add
 `--yes` (`--purge --yes`); `--yes` is accepted only with `--purge`.
 

@@ -29,8 +29,9 @@ type NodeService struct {
 	movesMu     sync.Mutex
 	moveSources map[string]int
 
-	mu    sync.Mutex
-	links map[string]NodeLink // by Node ID, while its Node agent is connected
+	mu               sync.Mutex
+	links            map[string]NodeLink // by Node ID, while its Node agent is connected
+	recoveryVersions map[string]string   // version reported on the authenticated recovery link
 	// pending are the new secrets of the Nodes being set up again, by
 	// Node ID, until their setup ends.
 	pending map[string]*pendingSecret
@@ -229,6 +230,7 @@ func (s *NodeService) OnConnect(f func(linked context.Context, id string)) {
 // restored Node registrations or automatically replacing the Node agent.
 func (s *NodeService) PreserveRecoveryLinks() {
 	s.recoveryLink = true
+	s.recoveryVersions = make(map[string]string)
 }
 
 // Connect records that the Node agent of Node id is connected over link,
@@ -264,6 +266,11 @@ func (s *NodeService) Connect(ctx context.Context, id, secret, hostname, version
 	if !s.recoveryLink {
 		s.versionLocked(id, version, link)
 	} else {
+		s.recoveryVersions[id] = version
+		if old := s.replacing[id]; old != nil {
+			close(old.done)
+			delete(s.replacing, id)
+		}
 		s.changedLocked()
 	}
 	if stop := s.linked[id]; stop != nil {
@@ -283,6 +290,7 @@ func (s *NodeService) Connect(ctx context.Context, id, secret, hostname, version
 		s.mu.Lock()
 		if s.links[id] == link {
 			delete(s.links, id)
+			delete(s.recoveryVersions, id)
 		}
 		s.mu.Unlock()
 	}()

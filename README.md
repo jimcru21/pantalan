@@ -308,6 +308,8 @@ All under `/api/v1`, with `Authorization: Bearer <Admin Token>`.
  | `GET` `POST` | `/nodes` | List Nodes or start setting up an App or Build Node (`role`: `app` or `build`, plus `host`, `ssh_port`, `ssh_user`, `agent_address`; `202`, before setup ends). `/nodes/new` gives Pantalan's SSH public key and suggested address |
 | `GET` `DELETE` | `/nodes/{id}` | Get or remove a Node; `POST /setup` sets it up again, `/setup/stream` follows its setup log, `/usage?range=` reads its Usage history. `GET /firewall` reads its Firewall, `PUT /firewall` turns it on or off, `POST /firewall/rules` opens a port, and `PUT` and `DELETE /firewall/rules/{rule}` edit and close one |
 | `GET` `POST` | `/ssh-keys` | List saved SSH keys, or save one under a name; `DELETE /ssh-keys/{id}` deletes it |
+| `GET` `POST` | `/installation-backup-verification` | Read current verification status or submit a [signed Verification receipt](docs/administration.md#submit-a-verification-receipt) |
+| `PUT` | `/installation-backup-verification/verifier` | Register, replace or revoke the independent verifier's public key; see the [request format](docs/administration.md#submit-a-verification-receipt) |
 
 Container and image pages answer `{"items": [...], "total": 42, "page": 1, "page_size": 25}`.
 Search ignores case, and sort ties use ascending ID. Page numbers start at 1;
@@ -368,7 +370,7 @@ for the push to find it.
 
 | Task | Command |
 |---|---|
- | Upgrade to the latest release | **Settings → Upgrades**, or download `install.sh` again and run `sudo sh install.sh` |
+| Upgrade to the next supported Release | **Settings → Upgrades**, or download the next supported Release's `install.sh` and run `sudo sh install.sh` |
 | Repair a broken install | `sudo sh install.sh` |
 | New Admin password | `sudo pantalan admin reset-password` |
 | Show the Admin's username | `sudo pantalan admin show` |

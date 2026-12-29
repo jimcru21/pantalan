@@ -95,6 +95,7 @@ ufw disable
 			t.Fatal("the wildcard port was not reachable from the test host while protection was Off")
 		}
 		if newerTag != "" {
+			prepareVerifiedUpgrade(t, n)
 			if r := (installer{release: newerTag}).run(t, n); r.Code != 0 {
 				t.Fatalf("Upgrade exited %d", r.Code)
 			}

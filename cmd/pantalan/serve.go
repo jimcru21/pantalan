@@ -25,7 +25,9 @@ import (
 	"github.com/pantalan/pantalan/internal/github"
 	"github.com/pantalan/pantalan/internal/health"
 	"github.com/pantalan/pantalan/internal/installationbackup"
+	"github.com/pantalan/pantalan/internal/installationstate"
 	"github.com/pantalan/pantalan/internal/letsencrypt"
+	"github.com/pantalan/pantalan/internal/localrecovery"
 	"github.com/pantalan/pantalan/internal/nodeinfo"
 	"github.com/pantalan/pantalan/internal/nodelink"
 	"github.com/pantalan/pantalan/internal/pantalan"
@@ -85,6 +87,11 @@ func (l *certificatesLater) hasCertificate(host string) bool {
 }
 
 func serve(ctx context.Context, log *slog.Logger, cfg config.Config, store *sqlite.Store, getenv func(string) string, world World, bin binary, recovering bool, recoveryNotify string) error {
+	var upgradeWorkGate func() (func(), error)
+	_, installedSettings := os.Stat("/etc/pantalan/pantalan.env")
+	if cfg.DataDir == localrecovery.DataDir || installedSettings == nil && getenv("INVOCATION_ID") != "" {
+		upgradeWorkGate = installationstate.TryUpgradeWork
+	}
 	// HTTPS is optional: without it Apps are served over plain HTTP, and
 	// no Domain can get a Certificate, so it is bound before they start.
 	httpsListener, noHTTPS := net.Listen("tcp", cfg.ProxyTLSAddr)
@@ -139,8 +146,7 @@ func serve(ctx context.Context, log *slog.Logger, cfg config.Config, store *sqli
 	// daily ticker of its own rather than hold the maintenance up.
 	refreshes := time.NewTicker(24 * time.Hour)
 	defer refreshes.Stop()
-	releaseChecks := time.NewTicker(24 * time.Hour)
-	defer releaseChecks.Stop()
+	releaseInterval := 24 * time.Hour
 
 	_, dashboardPort, err := net.SplitHostPort(cfg.DashboardAddr)
 	if err != nil {
@@ -163,7 +169,16 @@ func serve(ctx context.Context, log *slog.Logger, cfg config.Config, store *sqli
 	// installer harness points it at its fake release.
 	if api := getenv("PANTALAN_RELEASES_API_URL"); api != "" {
 		releases.API = api
+		// Exact-asset qualification drives the daily scheduler without
+		// waiting a day; the production release endpoint uses 24 hours.
+		if interval, err := time.ParseDuration(getenv("PANTALAN_RELEASE_CHECK_TEST_INTERVAL")); err == nil && interval > 0 {
+			releaseInterval = interval
+		}
 	}
+	releaseChecks := time.NewTicker(releaseInterval)
+	defer releaseChecks.Stop()
+	upgradePoll := time.NewTicker(10 * time.Second)
+	defer upgradePoll.Stop()
 
 	buildNode := &build.BuildNode{Socket: filepath.Join(cfg.DataDir, "build-node", "docker.sock")}
 
@@ -234,6 +249,7 @@ func serve(ctx context.Context, log *slog.Logger, cfg config.Config, store *sqli
 		CatalogReleases: github.NewCatalogReleases(filepath.Join(cfg.DataDir, "catalog-trust")),
 		Cloudflare:      cloudflare.New(),
 		UpgradeRunner:   upgrader.Files{Dir: cfg.DataDir, PathUnit: "/etc/systemd/system/pantalan-upgrade.path"},
+		UpgradeWorkGate: upgradeWorkGate,
 		Firewall:        firewall.Helper{Socket: firewall.Socket},
 		SSHStatus:       sshstatus.Helper{Socket: sshstatus.Socket},
 		SSHProtection:   sshprotection.Helper{Socket: sshprotection.Socket},
@@ -291,6 +307,7 @@ func serve(ctx context.Context, log *slog.Logger, cfg config.Config, store *sqli
 		NodeTicks:               nodeTicks.C,
 		RefreshTicks:            refreshes.C,
 		ReleaseTicks:            releaseChecks.C,
+		UpgradePollTicks:        upgradePoll.C,
 		UsageTicks:              minuteTicks(ctx),
 		SampleTicks:             world.SampleTicks,
 		EventsBackoff:           world.EventsBackoff,

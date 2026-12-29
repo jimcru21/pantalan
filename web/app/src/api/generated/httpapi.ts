@@ -472,6 +472,17 @@ export interface GeneratedRecoveryKit {
 }
 
 //////////
+// source: installation_backup_receipt.go
+
+/**
+ * SetInstallationBackupVerifierRequest replaces trust; an explicitly empty key revokes it.
+ */
+export interface SetInstallationBackupVerifierRequest {
+  previous_revision: number /* int */;
+  public_key?: string;
+}
+
+//////////
 // source: node_types.go
 
 /**
@@ -1107,6 +1118,7 @@ export interface RecoveryChecklistResponse {
  */
 export interface ErrorResponse {
   error: string;
+  reason?: string;
   field?: string;
   dns_conflict_token?: string;
 }
@@ -1299,7 +1311,7 @@ export interface ConfirmTemplateSetupRequest {
 
 /**
  * Upgrade is the body of GET /api/v1/upgrade: the Release Pantalan runs,
- * whether this install can Upgrade, and the newest Release found.
+ * whether this install can Upgrade, and the supported Upgrade path.
  */
 export interface Upgrade {
   /**
@@ -1313,12 +1325,20 @@ export interface Upgrade {
    */
   cant_upgrade_reason: domain.CantUpgrade;
   /**
-   * Latest is the newest Release a check found, "" before one has;
-   * Newer is whether it is newer than Running, a Release; an install
-   * that can't Upgrade from the Dashboard is told too.
+   * Latest is the next supported Release when Newer is true, otherwise
+   * the newest published Release, or "" before a successful check.
    */
   latest: string;
   newer: boolean;
+  /**
+   * UpgradePath lists the supported hops in order, not including Running.
+   */
+  upgrade_path?: string[];
+  path_error?: string;
+  /**
+   * Blocker is the current prerequisite for the next Upgrade.
+   */
+  blocker?: { reason: string; message: string };
   /**
    * CheckedAt is when Pantalan last checked for a newer Release,
    * missing before its first check; CheckError why that check failed,
@@ -1337,16 +1357,21 @@ export interface Upgrade {
    */
   last_upgrade?: UpgradeResult;
   /**
-   * Automatic is whether the daily check Upgrades to the newest
-   * Release; off by default.
+   * Automatic is whether the daily check takes the next supported hop.
    */
   automatic: boolean;
+  suspended_reason?: string;
+  resume_pending?: boolean;
+  recovery_mode?: boolean;
 }
 /**
  * AutomaticUpgrades is the body of PUT /api/v1/upgrade/automatic.
  */
 export interface AutomaticUpgrades {
   automatic: boolean;
+}
+export interface ResumeAutomaticUpgrades {
+  reason: string;
 }
 /**
  * UpgradeWork is what a waiting Upgrade waits for: the Deployments
@@ -1370,8 +1395,9 @@ export interface UpgradeResult {
   from: string;
   to: string;
   ok: boolean;
+  deferred?: string;
   /**
-   * Error says why it failed; Step is the installer's step it failed
+   * Error says why it failed or was deferred; Step is the installer's step it failed
    * at, "" when it failed before the installer ran; Log is the end of
    * the installer's output.
    */

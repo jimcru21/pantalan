@@ -152,6 +152,7 @@ export const appPaths = {
 export const backupDestinationPath = "/api/v1/backup-destination";
 export const installationBackupKeysPath = "/api/v1/installation-backup-keys";
 export const installationBackupsPath = "/api/v1/installation-backups";
+export const installationBackupVerificationPath = "/api/v1/installation-backup-verification";
 
 const databases = "/api/v1/databases";
 const database = (id: string) => `${databases}/${encodeURIComponent(id)}`;
@@ -229,6 +230,7 @@ export const upgradePath = "/api/v1/upgrade";
 export const upgradeCheckPath = "/api/v1/upgrade/check";
 /** PUT: turn automatic Upgrades on or off. */
 export const upgradeAutomaticPath = "/api/v1/upgrade/automatic";
+export const upgradeResumePath = "/api/v1/upgrade/automatic/resume";
 
 export const notificationPaths = {
   /** GET the Notifications, newest first. */

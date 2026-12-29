@@ -9,6 +9,12 @@ import _ "embed"
 //go:embed install.sh
 var installScript string
 
+// InstalledDataDirScript resolves the same layout for offline Local recovery
+// as the standalone installer, without running any installer steps.
+func InstalledDataDirScript() string {
+	return "PANTALAN_INSTALL_NO_MAIN=1\n" + installScript + "\nresolve_installed_layout\nprintf '%s\\n' \"$DATA_DIR\"\n"
+}
+
 // PrepareNode is a script for sh, run as root on a server Pantalan adds as
 // a Node: install.sh's prepare_node. It refuses the server with the
 // installer's own messages (distro, systemd, architecture, Docker), and

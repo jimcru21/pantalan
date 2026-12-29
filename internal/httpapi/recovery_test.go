@@ -205,6 +205,81 @@ func TestRecoveryModeProtectsSurvivorsAndReleasesOnlyResolvedApps(t *testing.T) 
 	}
 }
 
+func TestLocalRecoveryReconcilesMixedAgentsWithoutReleasingUnreviewedNodes(t *testing.T) {
+	s := newSeam(t)
+	s.installUpgradeReceipt()
+	s.setAutomaticUpgrades(true, withToken(adminToken))
+	const reason = "local-recovery: 20261229T000000.000000000Z-v1.2.0"
+	s.upgrader.suspended = reason
+
+	mixed, secret := s.addBuildNode()
+	offline, offlineSecret := s.addAppNode()
+	protected := s.createPrivateApp("protected")
+	if err := s.store.SetAppNode(t.Context(), protected, offline); err != nil {
+		t.Fatal(err)
+	}
+	s.enterRecovery("local-upgrade-rollback")
+	if n := s.onlyNotification("Local recovery"); !strings.Contains(n.Message, reason) {
+		t.Fatalf("recovery Notification lost its reason: %+v", n)
+	}
+	agent := s.startNodeAgent(secret, "build", running("v1.3.0"))
+	agent.waitConnectedAs("v1.3.0")
+	got := s.get("/api/v1/recovery", withToken(adminToken))
+	if !strings.Contains(got.body, `"agent_release":"v1.3.0"`) || !strings.Contains(got.body, `"restored_release":"v1.2.0"`) {
+		t.Errorf("mixed agent not reported: %s", got.body)
+	}
+	s.recoveryAction(http.StatusConflict, "activate", "", "")
+	s.recoveryAction(http.StatusNoContent, "review-access", "", "")
+	s.recoveryAction(http.StatusNoContent, "activate", "", "")
+	s.recoveryAction(http.StatusNoContent, "reconcile-node-agent", mixed, "v1.3.0")
+	agent.waitConnectedAs(pantalanVersion)
+	s.recoveryAction(http.StatusNoContent, "acknowledge-node", offline, "")
+	s.recoveryAction(http.StatusNoContent, "complete", "", "")
+	if state := s.recoveryChecklist().State; !state.PartiallyComplete || state.Complete {
+		t.Fatalf("acknowledging the Node fully completed recovery: %+v", state)
+	}
+
+	s.restart()
+	tick(s.releaseTicks)
+	if req := s.requestedUpgrade(); req != "" {
+		t.Fatalf("Recovery Mode requested an Upgrade after restart: %q", req)
+	}
+	if got := s.get("/api/v1/upgrade", withToken(adminToken)); !strings.Contains(got.body, reason) {
+		t.Fatalf("local suspension was lost: %s", got.body)
+	}
+	if got := s.do(http.MethodPost, "/api/v1/upgrade/automatic/resume", "", withToken(adminToken)); got.status != http.StatusConflict {
+		t.Fatalf("resumption before full reconciliation = %d %s", got.status, got.body)
+	}
+	s.reconnected(mixed, agent)
+	reconnected := s.startNodeAgent(offlineSecret, "app")
+	reconnected.waitConnectedAs(pantalanVersion)
+	s.recoveryAction(http.StatusConflict, "adopt-app", protected, "")
+	if got := s.do(http.MethodPost, "/api/v1/apps/"+protected+"/deployments", "", withToken(adminToken)); got.status != http.StatusConflict {
+		t.Fatalf("a reconnected but held App could deploy: %d %s", got.status, got.body)
+	}
+	s.recoveryAction(http.StatusNoContent, "reconcile-node-agent", offline, pantalanVersion)
+	s.recoveryAction(http.StatusNoContent, "adopt-app", protected, "")
+	s.recoveryAction(http.StatusNoContent, "complete", "", "")
+	if state := s.recoveryChecklist().State; !state.Complete {
+		t.Fatalf("the reviewed reconnected Node did not complete recovery: %+v", state)
+	}
+	s.stop()
+	s.edges.RecoveryMode = false // recovery-boot retires the handoff after full completion
+	s.startAfterRestart()
+	s.github.publish("v1.3.0")
+	tick(s.releaseTicks)
+	if req := s.requestedUpgrade(); req != "" {
+		t.Fatalf("completed recovery resumed automatic Upgrades: %q", req)
+	}
+	if got := s.do(http.MethodPost, "/api/v1/upgrade/automatic/resume", `{"reason":"`+reason+`"}`, withToken(adminToken)); got.status != http.StatusAccepted {
+		t.Fatalf("resumption after recovery = %d %s", got.status, got.body)
+	}
+	tick(s.releaseTicks)
+	if req := s.requestedUpgrade(); req != "v1.3.0" {
+		t.Fatalf("the next eligible daily check after resumption requested %q", req)
+	}
+}
+
 func TestRecoveryModeRequiresExplicitPersistentDatabaseDataDecision(t *testing.T) {
 	s := newSeam(t)
 	db := s.createDatabase("postgres")

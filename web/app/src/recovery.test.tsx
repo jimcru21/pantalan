@@ -64,6 +64,35 @@ const respond = (value: RecoveryChecklist) =>
 const agent = createAgent();
 const namedButton = (name: string) => screen.getByRole("button", { name });
 
+test("uses the service's Node protection instead of offering an adoption it will refuse", async () => {
+  const value = checklist();
+  value.local_point = "point";
+  value.restored_release = "v0.22.0";
+  value.state.activated = true;
+  value.inventory.databases.push({
+    database_id: "ledger",
+    node_id: "old-worker",
+    status: "unverified",
+    blocked_node_id: "old-worker",
+    credential_status: "unverified",
+    observed: [
+      {
+        node_id: "old-worker",
+        saved: false,
+        container: { id: "redis-id", name: "redis", state: "running" },
+      },
+    ],
+    volume_present: true,
+  });
+  renderApp("/recovery", { api: { [`GET ${path}`]: () => respond(value) } });
+
+  expect(await screen.findByRole("link", { name: "Node connectivity" })).toHaveAttribute(
+    "href",
+    "#node-connectivity",
+  );
+  expect(screen.queryByRole("button", { name: "Adopt observed Database" })).not.toBeInTheDocument();
+});
+
 test("gates activation, reports failed decisions, and reloads acknowledged blocks from the server", async () => {
   const value = checklist();
   const decisions: RecoveryDecision[] = [];

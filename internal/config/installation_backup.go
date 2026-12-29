@@ -63,6 +63,19 @@ func CheckInstallationSettings(settings map[string]string) error {
 // InstalledSettings reads the installer's systemd EnvironmentFile without
 // executing shell or expanding variables. It is called under the capture lock.
 func InstalledSettings(filename, dataDir string) (map[string]string, error) {
+	values, err := ReadInstalledEnvironment(filename)
+	if err != nil {
+		return nil, err
+	}
+	getenv := func(key string) string { return values[key] }
+	if filepath.Clean(DataDir(getenv)) != filepath.Clean(dataDir) {
+		return nil, errors.New("PANTALAN_DATA_DIR must match the installed configuration before taking an Installation Backup")
+	}
+	return InstallationSettings(getenv), nil
+}
+
+// ReadInstalledEnvironment reads the installer's systemd EnvironmentFile.
+func ReadInstalledEnvironment(filename string) (map[string]string, error) {
 	f, err := os.Open(filename)
 	if err != nil {
 		return nil, fmt.Errorf("read installed configuration (or use --from-env for a custom service): %w", err)
@@ -73,15 +86,7 @@ func InstalledSettings(filename, dataDir string) (map[string]string, error) {
 	if err != nil || len(data) > limit {
 		return nil, errors.New("cannot read installed configuration or it exceeds the supported size")
 	}
-	values, err := environmentFile(string(data))
-	if err != nil {
-		return nil, err
-	}
-	getenv := func(key string) string { return values[key] }
-	if filepath.Clean(DataDir(getenv)) != filepath.Clean(dataDir) {
-		return nil, errors.New("PANTALAN_DATA_DIR must match the installed configuration before taking an Installation Backup")
-	}
-	return InstallationSettings(getenv), nil
+	return environmentFile(string(data))
 }
 
 // environmentFile implements systemd's EnvironmentFile quoting: only a quote

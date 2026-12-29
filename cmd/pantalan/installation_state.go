@@ -28,10 +28,17 @@ func openNormalStore(ctx context.Context, dataDir string) (*sqlite.Store, error)
 	if err != nil {
 		return nil, err
 	}
-	s, err := store.RecoveryState(ctx)
-	if err != nil && !errors.Is(err, domain.ErrNotFound) || err == nil && !s.Complete {
+	if err := checkNormalStore(ctx, store); err != nil {
 		store.Close()
-		return nil, errors.New("Recovery Mode is not complete; refusing normal startup")
+		return nil, err
 	}
 	return store, nil
+}
+
+func checkNormalStore(ctx context.Context, store *sqlite.Store) error {
+	s, err := store.RecoveryState(ctx)
+	if err != nil && !errors.Is(err, domain.ErrNotFound) || err == nil && !s.Complete {
+		return errors.New("Recovery Mode is not complete; refusing normal startup")
+	}
+	return nil
 }

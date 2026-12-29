@@ -23,8 +23,9 @@ const (
 
 // Files is the request watched by systemd and the result left by its root runner.
 type Files struct {
-	Dir      string
-	PathUnit string // the path unit installed for the runner; only the service checks it
+	Dir            string
+	PathUnit       string // the path unit installed for the runner; only the service checks it
+	SuspensionPath string // default: installationstate.AutomaticUpgradeSuspension
 }
 
 func (f Files) Available() bool {
@@ -32,14 +33,23 @@ func (f Files) Available() bool {
 	return err == nil
 }
 
-func (f Files) Request(release string) error {
-	tmp, err := writeTemp(f.Dir, requestFile, []byte(release+"\n"))
+const AutomaticPrefix = "automatic "
+
+func (f Files) Request(release string, automatic bool) error {
+	if automatic {
+		release = AutomaticPrefix + release
+	}
+	return f.request(requestFile, release)
+}
+
+func (f Files) request(name, value string) error {
+	tmp, err := writeTemp(f.Dir, name, []byte(value+"\n"))
 	if err != nil {
 		return err
 	}
 	defer os.Remove(tmp)
 	// The link appears whole and leaves an existing request untouched.
-	if err := os.Link(tmp, filepath.Join(f.Dir, requestFile)); errors.Is(err, os.ErrExist) {
+	if err := os.Link(tmp, filepath.Join(f.Dir, name)); errors.Is(err, os.ErrExist) {
 		return fmt.Errorf("%w: an Upgrade is running already", domain.ErrConflict)
 	} else {
 		return err
@@ -56,7 +66,7 @@ func (f Files) PendingSince() (time.Time, bool) {
 
 func (f Files) DropRequest() (string, error) {
 	b, _ := os.ReadFile(filepath.Join(f.Dir, requestFile))
-	return strings.TrimSpace(string(b)), f.RemoveRequest()
+	return strings.TrimPrefix(strings.TrimSpace(string(b)), AutomaticPrefix), f.RemoveRequest()
 }
 
 func (f Files) Result() (*service.UpgradeResult, error) {
@@ -89,11 +99,14 @@ func (f Files) WriteResult(r service.UpgradeResult) error {
 	return os.Rename(tmp, filepath.Join(f.Dir, resultFile))
 }
 
-// RequestedRelease is the root runner's trust boundary, checked before
-// downloading anything: it only accepts a plain vX.Y.Z newer than installed.
-func (f Files) RequestedRelease(installed string) (string, error) {
+// ReadRequest reads only a short, plain file from the service-owned directory.
+func (f Files) ReadRequest() (string, error) {
+	return f.readRequest(requestFile)
+}
+
+func (f Files) readRequest(name string) (string, error) {
 	// No symlink, FIFO or device: the service owns the directory.
-	file, err := os.OpenFile(filepath.Join(f.Dir, requestFile), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	file, err := os.OpenFile(filepath.Join(f.Dir, name), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return "", fmt.Errorf("refused: can't read the request: %w", err)
 	}
@@ -101,25 +114,22 @@ func (f Files) RequestedRelease(installed string) (string, error) {
 	if fi, err := file.Stat(); err != nil || !fi.Mode().IsRegular() {
 		return "", errors.New("refused: the request isn't a plain file")
 	}
-	b, err := io.ReadAll(io.LimitReader(file, 64))
+	b, err := io.ReadAll(io.LimitReader(file, 129))
 	if err != nil {
 		return "", fmt.Errorf("refused: can't read the request: %w", err)
 	}
-	to := strings.TrimSpace(string(b))
-	switch {
-	case !domain.IsRelease(to):
-		// Not echoed: it is anything the service wrote.
-		return "", errors.New("refused: the request names no Release like v1.2.3")
-	case !domain.IsRelease(installed):
-		return "", fmt.Errorf("refused: the installed Pantalan is %s, not a Release", installed)
-	case !domain.NewerRelease(to, installed):
-		return "", fmt.Errorf("refused: %s isn't newer than the installed %s", to, installed)
+	if len(b) > 128 {
+		return "", errors.New("refused: the request is too long")
 	}
-	return to, nil
+	return strings.TrimSpace(string(b)), nil
 }
 
 func (f Files) RemoveRequest() error {
-	err := os.Remove(filepath.Join(f.Dir, requestFile))
+	return f.removeRequest(requestFile)
+}
+
+func (f Files) removeRequest(name string) error {
+	err := os.Remove(filepath.Join(f.Dir, name))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
@@ -135,6 +145,9 @@ func writeTemp(dir, name string, b []byte) (string, error) {
 	_, err = f.Write(b)
 	if err == nil {
 		err = f.Chmod(0o644)
+	}
+	if err == nil {
+		err = f.Sync()
 	}
 	if cerr := f.Close(); err == nil {
 		err = cerr

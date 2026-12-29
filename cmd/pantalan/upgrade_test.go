@@ -14,17 +14,32 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/pantalan/pantalan/internal/upgrader"
 )
 
 func TestUpgradeCommandRecordsInstallerOutcome(t *testing.T) {
 	for _, c := range []struct {
-		name, script, log, step, failure string
-		code                             int
+		name, script, log, step, failure, deferred string
+		code                                       int
 	}{
-		{name: "success", script: `printf 'Installed %s\n' "$2"`, log: "Installed v1.3.0\n"},
+		{name: "success", script: "\nRELEASE_POLICY='v1.3.0 v0.9.4 v1.2.0'\n" + `test "$PANTALAN_UPGRADE_FROM" = v1.2.0 && printf 'Installed %s\n' "$2"`, log: "Installed v1.3.0\n"},
+		{
+			name: "legacy installer", code: 1,
+			script:   `echo 'legacy installer ran'`,
+			failure:  "v1.3.0 has no declared Upgrade policy. Nothing was changed",
+			deferred: "upgrade_path",
+		},
+		{
+			name: "receipt expired in the installer", code: 1,
+			script:   "\nRELEASE_POLICY='v1.3.0 v0.9.4 v1.2.0'\n" + `echo 'pantalan-install: Upgrade deferred: Capture and verify a new Installation Backup. Nothing was changed.'; exit 43`,
+			log:      "pantalan-install: Upgrade deferred: Capture and verify a new Installation Backup. Nothing was changed.\n",
+			failure:  "Capture and verify a new Installation Backup. Nothing was changed.",
+			deferred: "verification_receipt",
+		},
 		{
 			name: "failure", code: 1,
-			script:  `echo 'failed during "Installing packages"'; exit 3`,
+			script:  "\nRELEASE_POLICY='v1.3.0 v0.9.4 v1.2.0'\n" + `echo 'failed during "Installing packages"'; exit 3`,
 			log:     "failed during \"Installing packages\"\n",
 			step:    "Installing packages",
 			failure: "the installer failed: exit status 3",
@@ -62,8 +77,20 @@ func TestUpgradeCommandRecordsInstallerOutcome(t *testing.T) {
 				world:  World{Clock: func() time.Time { return time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC) }},
 			}
 
-			if code := runUpgrade(t.Context(), inv, "v1.2.0"); code != c.code {
+			runner := upgrader.Files{Dir: dir, SuspensionPath: filepath.Join(dir, "automatic-upgrades-suspended")}
+			if code := runUpgrade(t.Context(), inv, "v1.2.0", runner); code != c.code {
 				t.Fatalf("exit code = %d, want %d (stderr %q)", code, c.code, stderr.String())
+			}
+			reason, err := runner.Suspension()
+			if err != nil {
+				t.Fatal(err)
+			}
+			var wantReason string
+			if c.code != 0 && c.deferred == "" {
+				wantReason = "The Upgrade from v1.2.0 to v1.3.0 failed at Installing packages: the installer failed: exit status 3"
+			}
+			if reason != wantReason {
+				t.Errorf("suspension = %q, want %q", reason, wantReason)
 			}
 
 			if _, err := os.Lstat(request); !errors.Is(err, os.ErrNotExist) {
@@ -84,6 +111,9 @@ func TestUpgradeCommandRecordsInstallerOutcome(t *testing.T) {
 				"started_at": "2026-12-14T10:00:00Z", "ended_at": "2026-12-14T10:00:00Z",
 				"from": "v1.2.0", "to": "v1.3.0", "ok": c.code == 0,
 				"error": c.failure, "step": c.step, "log": c.log,
+			}
+			if c.deferred != "" {
+				want["deferred"] = c.deferred
 			}
 			if !maps.Equal(got, want) {
 				t.Errorf("the result = %s, want %v", b, want)

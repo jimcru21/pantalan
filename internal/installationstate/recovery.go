@@ -12,6 +12,26 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// AutomaticUpgradeSuspension is a root-written, service-readable reason
+// outside the files Local recovery restores. Its presence suspends automatic
+// Upgrades until the Admin explicitly resumes them, independently of Recovery Mode.
+const AutomaticUpgradeSuspension = "/etc/pantalan/automatic-upgrades-suspended"
+
+// InstallerLock is shared by the installer, Local recovery and root Upgrade handoff.
+const InstallerLock = "/run/pantalan-installer.lock"
+
+func LockInstaller() (func(), error) {
+	fd, err := unix.Open(InstallerLock, unix.O_CREAT|unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err := unix.Flock(fd, unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		unix.Close(fd)
+		return nil, fmt.Errorf("another Pantalan installer or recovery is running; retry: %w", err)
+	}
+	return func() { unix.Close(fd) }, nil
+}
+
 const (
 	recoveryMarker  = "recovery-mode"
 	recoveryPending = "pantalan-recovery-v1\n"

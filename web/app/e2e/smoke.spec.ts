@@ -36,6 +36,56 @@ test("signs in on a narrow phone and keeps the selected theme", async ({ page, a
   await expect(page.getByRole("region", { name: "Node health" })).toBeVisible();
 });
 
+test("reviews and resumes suspended automatic Upgrades by keyboard", async ({ page, admin }) => {
+  const reason = "local-recovery: 20261229T000000.000000000Z-v1.2.0";
+  let suspended = true;
+  await page.route("**/api/v1/upgrade", (route) =>
+    route.fulfill({
+      json: {
+        running: "v1.2.0",
+        latest: "",
+        newer: false,
+        state: "idle",
+        can_upgrade: true,
+        automatic: true,
+        suspended_reason: suspended ? reason : undefined,
+      },
+    }),
+  );
+  await page.route("**/api/v1/upgrade/automatic/resume", async (route) => {
+    expect(route.request().postDataJSON()).toEqual({ reason });
+    suspended = false;
+    await route.fulfill({
+      status: 202,
+      json: {
+        running: "v1.2.0",
+        latest: "",
+        newer: false,
+        state: "idle",
+        can_upgrade: true,
+        automatic: true,
+      },
+    });
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/settings#upgrades");
+  await page.getByLabel("Username").fill(admin.username);
+  await page.getByLabel("Password").fill(admin.password);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page).not.toHaveURL(/\/login/);
+  await page.goto("/settings#upgrades");
+
+  const panel = page.getByRole("region", { name: "Upgrades" });
+  await expect(panel.getByText(reason)).toBeVisible();
+  const automatic = panel.getByRole("switch", { name: "Automatic Upgrades" });
+  await expect(automatic).toBeDisabled();
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+  await panel.getByRole("button", { name: "Resume automatic Upgrades" }).press("Enter");
+  await expect(panel.getByText(reason)).toHaveCount(0);
+  await expect(automatic).toBeEnabled();
+  await expect(automatic).toBeChecked();
+});
+
 test("shows SSH protection separately from the Firewall", async ({ page, admin }) => {
   await page.goto("/security");
   await page.getByLabel("Username").fill(admin.username);

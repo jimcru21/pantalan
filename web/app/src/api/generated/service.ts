@@ -84,6 +84,8 @@ export interface RecoveryNodeInspection {
   state: domain.NodeState;
   status: RecoveryInventoryStatus;
   inventory: domain.RecoveryInventory;
+  agent_release?: string;
+  agent_update?: string;
 }
 export interface RecoveryObservedContainer {
   node_id: string;
@@ -111,6 +113,9 @@ export interface RecoveryAppInspection {
   missing_volume_ids: string[];
   removed_volume_ids: string[];
   restored_stopped?: boolean;
+  saved_stopped?: boolean;
+  idle?: boolean;
+  blocked_node_id?: string;
 }
 export interface RecoveryDatabaseInspection {
   database_id: string;
@@ -119,6 +124,9 @@ export interface RecoveryDatabaseInspection {
   observed: RecoveryObservedContainer[];
   volume_name?: string;
   volume_present: boolean;
+  saved_stopped?: boolean;
+  blocked_node_id?: string;
+  credential_status?: string;
 }
 
 //////////
@@ -129,6 +137,8 @@ export interface RecoveryChecklist {
   inventory: RecoveryInspection;
   domains: RecoveryDomain[];
   access_warning: string;
+  local_point?: string;
+  restored_release?: string;
 }
 export interface RecoveryDomain {
   hostname: string;
@@ -142,6 +152,7 @@ export const RecoveryFenceOriginal = "fence-original";
 export const RecoveryConfirmPublicIP = "confirm-public-ip";
 export const RecoveryActivate = "activate";
 export const RecoveryAcknowledgeNode = "acknowledge-node";
+export const RecoveryReconcileNodeAgent = "reconcile-node-agent";
 export const RecoveryAcknowledgeApp = "acknowledge-app";
 export const RecoveryAcknowledgeDatabase = "acknowledge-database";
 export const RecoveryAcknowledgeDomain = "acknowledge-domain";
@@ -163,11 +174,13 @@ export const RecoveryRoutesReviewed = "reviewed";
 export const RecoveryAdoptedPrefix = "adopt:";
 export const RecoveryEmptyPrefix = "empty:";
 export const RecoveryContainerRunning = "running";
+export const RecoveryContainerExited = "exited";
 export interface RecoveryDecision {
   action: string;
   id?: string;
   public_ip?: string;
   token?: string;
+  credentials_reviewed?: boolean;
 }
 
 //////////

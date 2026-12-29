@@ -363,6 +363,50 @@ func wantUpgrade(t *testing.T, turns *service.Turns, state domain.UpgradeState, 
 	}
 }
 
+func TestExternalUpgradeExcludesBuildsBackupsAndRestores(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		turns := service.NewTurns(time.Now, time.After)
+		u := followUpgrades(turns)
+		held, active := true, 0
+		turns.UseUpgradeWorkGate(func() (func(), error) {
+			if held {
+				return nil, nil
+			}
+			active++
+			return func() { active-- }, nil
+		})
+		build := arrive(t.Context(), deploys(turns), appNode)
+		if build.started {
+			t.Fatal("build started during direct SSH Upgrade")
+		}
+		for _, take := range []func(domain.Node) (func(), error){turns.Backup, turns.Restore} {
+			if done, err := take(appNode); done != nil || !errors.Is(err, domain.ErrConflict) {
+				t.Fatalf("Backup or restore did not defer: %v", err)
+			}
+		}
+
+		held = false
+		u.timeGoesBy()
+		backup, err := turns.Backup(appNode)
+		if err != nil {
+			t.Fatal(err)
+		}
+		restore, err := turns.Restore(appNode)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !build.started || active != 3 {
+			t.Fatalf("build, Backup and restore should share the installer lock; held: %d", active)
+		}
+		build.done()
+		backup()
+		restore()
+		if active != 0 {
+			t.Fatal("finished work did not release its locks")
+		}
+	})
+}
+
 func TestADeploymentWaitsForAnUpgradeThatWaitsOrRuns(t *testing.T) {
 	const line = "==> waiting for the Upgrade of Pantalan to end\n"
 	synctest.Test(t, func(t *testing.T) {

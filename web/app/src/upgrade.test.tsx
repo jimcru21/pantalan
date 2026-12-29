@@ -35,8 +35,7 @@ const failed = () =>
   anUpgrade({
     running: "v1.2.0",
     checked_at: twoHoursAgo(),
-    check_error:
-      "github: GET /repos/jimcru21/pantalan/releases/latest: 403 API rate limit exceeded",
+    check_error: "github: GET /repos/jimcru21/pantalan/releases: 403 API rate limit exceeded",
   });
 
 describe("the sidebar update notice", () => {
@@ -73,14 +72,62 @@ describe("the sidebar update notice", () => {
 });
 
 describe("the Upgrades panel", () => {
-  it("shows the newest Release, when Pantalan last checked and Check now", async () => {
-    renderApp("/settings", { api: upgradeApi(newer()) });
+  it("offers the next supported Release and shows the remaining hops", async () => {
+    renderApp("/settings", {
+      api: upgradeApi({ ...newer(), upgrade_path: ["v1.3.0", "v1.4.0", "v1.5.0"] }),
+    });
 
     const panel = await screen.findByRole("region", { name: "Upgrades" });
-    expect(await within(panel).findByText(/available/)).toBeInTheDocument();
-    expect(panel).toHaveTextContent("Newestv1.3.0 available");
+    expect(await within(panel).findByRole("button", { name: "Upgrade to v1.3.0" })).toBeEnabled();
+    expect(panel).toHaveTextContent("Next Upgradev1.3.0 available");
+    expect(panel).toHaveTextContent("Thenv1.4.0, v1.5.0");
     expect(panel).toHaveTextContent("Last checked2h ago");
     expect(within(panel).getByRole("button", { name: "Check now" })).toBeEnabled();
+  });
+
+  it("shows a queued deferral and its remediation without marking an Upgrade failed", async () => {
+    const message = "Capture and verify a new Installation Backup.";
+    renderApp("/settings", {
+      api: upgradeApi({
+        ...newer(),
+        automatic: true,
+        blocker: { reason: "receipt_expired", message },
+        last_upgrade: {
+          started_at: twoHoursAgo(),
+          ended_at: twoHoursAgo(),
+          from: "v1.2.0",
+          to: "v1.3.0",
+          ok: false,
+          deferred: "receipt_expired",
+          error: message,
+          step: "",
+          log: "",
+        },
+      }),
+    });
+
+    const panel = within(await screen.findByRole("region", { name: "Upgrades" }));
+    expect(await panel.findByText(/Upgrade deferred/)).toBeVisible();
+    expect(panel.getByText(message)).toBeVisible();
+    expect(panel.getByRole("link", { name: "Installation Backup verification" })).toHaveAttribute(
+      "href",
+      "/settings#installation-backup-verification",
+    );
+    expect(panel.getByRole("switch", { name: "Automatic Upgrades" })).toBeChecked();
+    expect(panel.queryByRole("button", { name: /Upgrade to|Upgrade again/ })).toBeNull();
+    expect(panel.queryByText(/failed|Nothing was rolled back/)).toBeNull();
+  });
+
+  it("explains an unreachable Release without offering an Upgrade", async () => {
+    const path_error = "No supported Upgrade path from v1.2.0 to a newer Release.";
+    renderApp("/settings", {
+      api: upgradeApi(anUpgrade({ latest: "v1.4.0", checked_at: twoHoursAgo(), path_error })),
+    });
+
+    const panel = await screen.findByRole("region", { name: "Upgrades" });
+    expect(await within(panel).findByText(path_error)).toBeVisible();
+    expect(within(panel).queryByRole("button", { name: /Upgrade to/ })).toBeNull();
+    expect(within(panel).queryByText(/up to date/i)).toBeNull();
   });
 
   it("says the running Release is up to date", async () => {
@@ -89,8 +136,7 @@ describe("the Upgrades panel", () => {
     });
 
     const panel = await screen.findByRole("region", { name: "Upgrades" });
-    expect(await within(panel).findByText(/up to date/)).toBeInTheDocument();
-    expect(panel).toHaveTextContent("Newestv1.2.0, up to date");
+    expect(await within(panel).findByText("Up to date")).toBeInTheDocument();
   });
 
   it("says Pantalan hasn't checked yet", async () => {
@@ -109,7 +155,7 @@ describe("the Upgrades panel", () => {
     ).toBeInTheDocument();
     expect(
       within(panel).getByText(
-        "github: GET /repos/jimcru21/pantalan/releases/latest: 403 API rate limit exceeded",
+        "github: GET /repos/jimcru21/pantalan/releases: 403 API rate limit exceeded",
       ),
     ).toBeInTheDocument();
     expect(panel).toHaveTextContent("Last checked2h ago");
@@ -129,7 +175,7 @@ describe("the Upgrades panel", () => {
     expect(await within(panel).findByRole("status")).toHaveTextContent(
       "Checked just now: v1.3.0 is available.",
     );
-    expect(panel).toHaveTextContent("Newestv1.3.0 available");
+    expect(panel).toHaveTextContent("Next Upgradev1.3.0 available");
     expect(await screen.findByRole("link", { name: "Update available" })).toBeInTheDocument();
   });
 
@@ -154,6 +200,32 @@ describe("the Upgrades panel", () => {
 });
 
 describe("automatic Upgrades", () => {
+  it("shows a durable suspension and submits its reason only on explicit resumption", async () => {
+    const reason = "local-recovery: 20261229T000000.000000000Z-v1.2.0";
+    const upgrade = anUpgrade({ automatic: true });
+    const resume = vi.fn(async (request: Request) => {
+      expect(await request.json()).toEqual({ reason });
+      return json<Upgrade>(upgrade);
+    });
+    const { user } = renderApp("/settings", {
+      api: {
+        ...upgradeApi({ ...upgrade, suspended_reason: reason }),
+        "POST /api/v1/upgrade/automatic/resume": resume,
+      },
+    });
+
+    const panel = within(await screen.findByRole("region", { name: "Upgrades" }));
+    expect(await panel.findByText(reason)).toBeVisible();
+    expect(panel.getByRole("switch", { name: "Automatic Upgrades" })).toBeDisabled();
+    expect(resume).not.toHaveBeenCalled();
+    const button = panel.getByRole("button", { name: "Resume automatic Upgrades" });
+    expect(button).toHaveAttribute("data-agent-confirm");
+    await user.click(button);
+    expect(await panel.findByText(/Check daily and take/)).toBeVisible();
+    expect(panel.queryByText(reason)).toBeNull();
+    expect(panel.getByRole("switch", { name: "Automatic Upgrades" })).toBeChecked();
+  });
+
   it("are switched on and off on the Upgrades panel", async () => {
     const sent: unknown[] = [];
     let automatic = false;
@@ -201,7 +273,8 @@ describe("Upgrading from the Upgrades panel", () => {
       api: {
         ...upgradeApi(newer()),
         "GET /api/v1/upgrade": () => json<Upgrade>(upgrading ? running() : newer()),
-        "POST /api/v1/upgrade": () => {
+        "POST /api/v1/upgrade": async (request) => {
+          expect(await request.json()).toEqual({ release: "v1.3.0" });
           upgrading = true;
           return json<Upgrade>(running(), { status: 202 });
         },
@@ -241,8 +314,10 @@ describe("Upgrading from the Upgrades panel", () => {
     });
 
     const panel = await screen.findByRole("region", { name: "Upgrades" });
-    expect(await within(panel).findByText(/sudo sh install.sh/)).toBeInTheDocument();
-    expect(panel).toHaveTextContent("Newestv1.3.0 available");
+    expect(await within(panel).findByText(/sudo sh install.sh/)).toHaveTextContent(
+      "/releases/download/v1.3.0/install.sh",
+    );
+    expect(panel).toHaveTextContent("Next Upgradev1.3.0 available");
     expect(within(panel).getByRole("button", { name: "Check now" })).toBeEnabled();
     expect(within(panel).queryByRole("button", { name: /Upgrade/ })).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Update available" })).toBeInTheDocument();

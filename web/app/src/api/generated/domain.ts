@@ -1129,6 +1129,40 @@ export interface InstallationBackupKeyRecord {
 }
 
 //////////
+// source: installation_backup_receipt.go
+
+/**
+ * VerificationReceiptPayload is the public evidence signed by the independent verifier.
+ */
+export interface VerificationReceiptPayload {
+  version: number /* int */;
+  artifact_digest: string;
+  installation_id: string;
+  release: string;
+  recipient_fingerprint: string;
+  captured_at: string /* RFC 3339 */;
+  verified_at: string /* RFC 3339 */;
+}
+/**
+ * VerificationReceipt is the versioned off-Node evidence. Signature is base64 Ed25519.
+ */
+export interface VerificationReceipt {
+  payload: VerificationReceiptPayload;
+  signature: string;
+}
+/**
+ * InstallationBackupVerification is evaluated against current trust and time on every read.
+ */
+export interface InstallationBackupVerification {
+  verifier_revision: number /* int */;
+  verifier_fingerprint?: string;
+  receipt?: VerificationReceiptPayload;
+  valid: boolean;
+  reason?: string;
+  message?: string;
+}
+
+//////////
 // source: local_image.go
 
 /**
@@ -1339,11 +1373,13 @@ export const NotificationNodeStatusWorse: NotificationKind = "node_status_worse"
  */
 export const NotificationNodeSetupFailed: NotificationKind = "node_setup_failed";
 /**
- * NotificationUpgradeFailed is an automatic Upgrade that failed, read
- * from the root runner's result; an Upgrade the Admin started makes
- * none.
+ * NotificationUpgradeFailed reports automatic Upgrade suspension after a failure or Local recovery.
  */
 export const NotificationUpgradeFailed: NotificationKind = "upgrade_failed";
+/**
+ * NotificationUpgradeDeferred is an unmet prerequisite for an automatic Upgrade.
+ */
+export const NotificationUpgradeDeferred: NotificationKind = "upgrade_deferred";
 /**
  * NotificationImageCleanupFailed is a scheduled Local image cleanup failure on a reachable Node.
  */

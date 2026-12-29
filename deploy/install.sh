@@ -23,6 +23,7 @@ set -eu
 # The release this script installs by default. release.yml replaces the
 # placeholder with the release's tag; an unreplaced copy needs --version.
 DEFAULT_VERSION=@VERSION@
+RELEASE_POLICY='@UPGRADE_PATH@'
 
 REPO_URL=https://github.com/jimcru21/pantalan
 INSTALL_URL=$REPO_URL/releases/latest/download/install.sh
@@ -31,14 +32,21 @@ INSTALL_URL=$REPO_URL/releases/latest/download/install.sh
 RELEASE_BASE_URL=${PANTALAN_RELEASE_BASE_URL:-$REPO_URL/releases/download}
 
 BIN=/usr/local/bin/pantalan
+RECOVERY_BIN=/usr/local/sbin/pantalan-recover
 CONFIG_DIR=/etc/pantalan
 ENV_FILE=$CONFIG_DIR/pantalan.env
 # Written once an install has run to its end, its firewall step included: the
 # env file is there earlier, so it doesn't tell a finished install.
 FINISHED_FILE=$CONFIG_DIR/installed
-DATA_DIR=/var/lib/pantalan
+RETAINED_RELEASE=$CONFIG_DIR/uninstalled-release
+UPGRADE_SUSPENSION=$CONFIG_DIR/automatic-upgrades-suspended
+DEFAULT_DATA_DIR=/var/lib/pantalan
+DATA_DIR=$DEFAULT_DATA_DIR
+LOCAL_RECOVERY_DIR=/var/lib/pantalan-recovery
+BOOTSTRAP_RETRY_FILE=$LOCAL_RECOVERY_DIR/bootstrap-retry
 UNIT_FILE=/etc/systemd/system/pantalan.service
 DROPIN_DIR=$UNIT_FILE.d
+LOCAL_RECOVERY_DROPIN=$DROPIN_DIR/zz-pantalan-local-recovery.conf
 # The root runner of Upgrades from the Dashboard (ADR 0013): the path unit
 # starts the oneshot when the service writes the request file.
 UPGRADE_PATH_UNIT=/etc/systemd/system/pantalan-upgrade.path
@@ -96,6 +104,13 @@ TMP_DIR=
 TEE_PID=
 VERSION=
 UPGRADED_FROM=       # the older version installed before, on an upgrade
+UPGRADE_RECEIPT_EXEMPT=0 # set only after accepting the source of a bootstrap Upgrade
+UPGRADE_DEFERRED=
+UPGRADE_ATTEMPT=
+UPGRADE_STARTED=
+UPGRADE_WORK_GATE=
+STATE_LOCK_HELD=
+BOOTSTRAP_RETRY=
 ARCH=
 OS_ID=
 OS_CODENAME=
@@ -130,6 +145,9 @@ say() { printf '%s\n' "$*"; }
 warn() { printf 'pantalan-install: warning: %s\n' "$*" >&2; }
 
 die() {
+	if [ -n "$UPGRADED_FROM" ] && [ "$STEP" = "Checking this Node" ]; then
+		defer_upgrade 45 "$*"
+	fi
 	printf 'pantalan-install: %s\n' "$*" >&2
 	exit 1
 }
@@ -273,17 +291,33 @@ install_finished() {
 # installed_version: what the installed binary says its version is, or
 # that it fails to run. It fails when no binary is installed.
 installed_version() {
-	[ -x "$HOST_ROOT$BIN" ] || return 1
+	if [ ! -x "$HOST_ROOT$BIN" ]; then
+		if ! path_present "$HOST_ROOT$BIN" && ! path_present "$HOST_ROOT$UNIT_FILE"; then
+			if [ -f "$HOST_ROOT$RETAINED_RELEASE" ] && [ ! -L "$HOST_ROOT$RETAINED_RELEASE" ]; then
+				cat "$HOST_ROOT$RETAINED_RELEASE"
+				return 0
+			fi
+			if ! path_present "$HOST_ROOT$ENV_FILE" && ! path_present "$HOST_ROOT$DATA_DIR" &&
+				! path_present "$HOST_ROOT$FINISHED_FILE" && ! path_present "$HOST_ROOT$RETAINED_RELEASE"; then
+				# A preconfigured drop-in is not installation state, but it can hide relocated state.
+				path_present "$HOST_ROOT$DROPIN_DIR" || return 1
+				if (resolve_installed_layout; [ "$DATA_DIR" = "$DEFAULT_DATA_DIR" ]) 2>/dev/null; then
+					return 1
+				fi
+			fi
+			printf '%s\n' "nothing: retained installation state has no verified Release"
+			return 0
+		fi
+		printf '%s\n' "nothing: the binary is missing or not executable"
+		return 0
+	fi
 	iv_version=$("$HOST_ROOT$BIN" version 2>/dev/null) || iv_version="nothing: it fails to run"
 	printf '%s\n' "$iv_version"
 }
 
-# db_snapshots: the names of the pantalan.db.bak-* snapshots in DATA_DIR,
-# one per line.
-db_snapshots() {
-	for ds_path in "$HOST_ROOT$DATA_DIR"/pantalan.db.bak-*; do
-		[ ! -e "$ds_path" ] || printf '%s\n' "${ds_path##*/}"
-	done
+require_release_binary() {
+	is_release_tag "$1" ||
+		die "the installed $BIN reports $1, not a Release version. The installer cannot verify a Local recovery point from it. Use Local recovery instead of replacing it. Nothing was changed."
 }
 
 docker_responds() { docker version --format '{{.Server.Version}}' >/dev/null 2>&1; }
@@ -401,7 +435,7 @@ start_log() {
 	chown root:root "$LOG_FILE"
 	chmod 0600 "$LOG_FILE"
 	mkfifo "$TMP_DIR/log"
-	tee -a "$LOG_FILE" <"$TMP_DIR/log" &
+	tee -a "$LOG_FILE" <"$TMP_DIR/log" 8<&- &
 	TEE_PID=$!
 	# fd 3 and 4 keep the terminal for stop_log.
 	exec 3>&1 4>&2 >"$TMP_DIR/log" 2>&1
@@ -417,7 +451,18 @@ stop_log() {
 
 on_exit() {
 	oe_code=$?
-	if [ "$oe_code" -ne 0 ]; then
+	if [ -n "$UPGRADE_STARTED" ]; then
+		if [ "$oe_code" -eq 0 ] || [ -n "$UPGRADE_DEFERRED" ] ||
+			suspend_automatic_upgrades "The Upgrade from $UPGRADED_FROM to $VERSION failed during $STEP. See $LOG_FILE or the installer's output."; then
+			if [ -n "$UPGRADE_ATTEMPT" ]; then
+				rm -f "$HOST_ROOT$UPGRADE_SUSPENSION.attempt"
+				sync -f "$HOST_ROOT$CONFIG_DIR"
+			fi
+		else
+			warn "Could not write the automatic Upgrade suspension to $UPGRADE_SUSPENSION."
+		fi
+	fi
+	if [ "$oe_code" -ne 0 ] && [ -z "$UPGRADE_DEFERRED" ]; then
 		printf '\npantalan-install: failed during "%s".\n' "$STEP" >&2
 		[ -z "$TEE_PID" ] || printf 'The full log is %s.\n' "$LOG_FILE" >&2
 		printf 'Fix the problem above and run the same command again: it picks up where it stopped.\n' >&2
@@ -512,8 +557,6 @@ preflight() {
 	check_arch
 	check_systemd
 	check_tools
-	resolve_version
-	compare_installed_version
 	classify_docker
 	check_port "$(proxy_port)" "the app proxy needs it"
 	check_port "$(proxy_tls_port)" "Pantalan keeps it for app HTTPS"
@@ -566,20 +609,29 @@ resolve_version() {
 # compare_installed_version: a newer VERSION than the installed binary's is
 # an upgrade, the same one a repair; an older one is refused, since the
 # newer binary may have migrated the database to a schema the older one
-# doesn't know. With no binary installed (a first install, or after
-# --uninstall) there is nothing to compare.
+# doesn't know. Retained state without the active binary can only be repaired
+# with the exact Release recorded when it was uninstalled.
 compare_installed_version() {
 	cv_installed=$(installed_version) || return 0
-	if ! is_release_tag "$cv_installed"; then
-		warn "the installed $BIN reports $cv_installed, not a release version; replacing it with $VERSION"
-		return 0
-	fi
+	require_release_binary "$cv_installed"
 	if [ "$cv_installed" = "$VERSION" ]; then
+		resolve_installed_layout
 		say "Pantalan $VERSION is installed: repairing anything missing."
 		return 0
 	fi
-	cv_newest=$(printf '%s\n%s\n' "$cv_installed" "$VERSION" | sort -V | tail -n 1)
+	cv_newest=$(printf '%s\n%s\n' "$cv_installed" "$VERSION" | LC_ALL=C sort -V | tail -n 1)
 	if [ "$cv_newest" = "$VERSION" ]; then
+		check_upgrade_path "$cv_installed"
+		[ -x "$HOST_ROOT$BIN" ] ||
+			defer_upgrade 42 "Reinstall $cv_installed before Upgrading retained state."
+		resolve_installed_layout upgrade
+		if [ "$UPGRADE_RECEIPT_EXEMPT" -eq 1 ]; then
+			say "This is a supported Upgrade into the bootstrap Release."
+		else
+			[ -z "$BOOTSTRAP_RETRY" ] ||
+				defer_upgrade 42 "A fenced legacy recovery can only retry its designated bootstrap Release."
+			check_upgrade_receipt
+		fi
 		UPGRADED_FROM=$cv_installed
 		say "Pantalan $cv_installed is installed: upgrading to $VERSION."
 		return 0
@@ -587,25 +639,203 @@ compare_installed_version() {
 	refuse_downgrade "$cv_installed"
 }
 
-# refuse_downgrade INSTALLED: stops, saying how to roll back by hand from a
-# snapshot. Each migration snapshots the database first as
-# pantalan.db.bak-<schema version>; the binary refuses a newer schema.
+# The policy is baked into the target installer and is never supplied by
+# the caller, including the root runner or an older Pantalan binary.
+check_upgrade_path() {
+	cup_from=$1
+	# Release preparation validates these literal words; do not evaluate them.
+	# shellcheck disable=SC2086
+	set -- $RELEASE_POLICY
+	if [ "${1:-}" != "$VERSION" ] || [ -z "${2:-}" ]; then
+		defer_upgrade 42 "$VERSION has no declared Upgrade policy."
+	fi
+	cup_bootstrap=$2
+	shift 2
+	for cup_source in "$@"; do
+		if [ "$cup_source" = "$cup_from" ]; then
+			if [ "$VERSION" = "$cup_bootstrap" ]; then
+				UPGRADE_RECEIPT_EXEMPT=1
+			fi
+			return 0
+		fi
+	done
+	if [ "$#" -eq 0 ]; then
+		defer_upgrade 42 "No supported Upgrade path from $cup_from to $VERSION: $VERSION accepts no starting Releases."
+	fi
+	defer_upgrade 42 "Cannot Upgrade directly from $cup_from to $VERSION. First reach a supported starting Release ($*); see $REPO_URL/releases/tag/$VERSION for the required steps."
+}
+
+# Never prefer an old default tree to the single directory selected by the unit.
+resolve_installed_layout() {
+	[ ! -L "$HOST_ROOT$ENV_FILE" ] ||
+		defer_upgrade 42 "The Pantalan EnvironmentFile is a symbolic link."
+	vl_unit=$(systemctl show pantalan.service -p FragmentPath -p NeedDaemonReload -p EnvironmentFiles \
+		-p Environment -p PassEnvironment -p UnsetEnvironment -p RootDirectory -p RootImage -p BindPaths \
+		-p BindReadOnlyPaths -p TemporaryFileSystem -p ExecStart) ||
+		defer_upgrade 42 "The installer could not inspect the installed pantalan.service."
+	vl_environment=$(systemctl show-environment) ||
+		defer_upgrade 42 "The installer could not inspect the systemd manager environment."
+	vl_env_files=$(printf '%s\n' "$vl_unit" | sed -n 's/^EnvironmentFiles=//p')
+	vl_fragment=$(printf '%s\n' "$vl_unit" | sed -n 's/^FragmentPath=//p')
+	case "$vl_fragment" in
+	"$UNIT_FILE" | '') ;;
+	*) defer_upgrade 42 "The Pantalan unit is not in its installed location." ;;
+	esac
+	if [ "$vl_env_files" != "$ENV_FILE (ignore_errors=no)" ] &&
+		{ [ -n "$vl_fragment" ] || [ -n "$vl_env_files" ]; }; then
+		defer_upgrade 42 "The installer cannot verify pantalan.service: use the installed EnvironmentFile only."
+	fi
+	if [ "${1:-}" = upgrade ] &&
+		{ [ -z "$vl_fragment" ] || ! printf '%s\n' "$vl_unit" | grep -Fxq 'NeedDaemonReload=no' ||
+			{ ! printf '%s\n' "$vl_unit" | grep -Fq "ExecStart={ path=$BIN ; argv[]=$BIN serve ;" &&
+				! printf '%s\n' "$vl_unit" | grep -Fq "ExecStart={ path=$BIN ; argv[]=$BIN recovery-boot ;" &&
+				{ [ -z "$BOOTSTRAP_RETRY" ] || ! printf '%s\n' "$vl_unit" | grep -Fq 'ExecStart={ path=/bin/false ; argv[]=/bin/false ;'; }; }; }; then
+		defer_upgrade 42 "The installer cannot verify pantalan.service. Reload systemd and check the unit and its drop-ins."
+	fi
+	if printf '%s\n%s\n' "$vl_unit" "$vl_environment" |
+		grep -Eq '^PANTALAN_DATA_DIR=|^PassEnvironment=.*PANTALAN_DATA_DIR|^(RootDirectory|RootImage|BindPaths|BindReadOnlyPaths|TemporaryFileSystem)=.+'; then
+		defer_upgrade 42 "The installer cannot verify inherited data settings or a systemd mount override."
+	fi
+	vl_assignments=$(printf '%s\n' "$vl_unit" | sed -n 's/^Environment=//p')
+	if [ -z "$vl_fragment" ] && [ -z "$vl_assignments" ]; then
+		# A missing main unit may be what repair or Local recovery must fix.
+		# Do not infer the default directory from unparsed logical lines.
+		vl_assignments=$(for vl_dropin in "$HOST_ROOT$DROPIN_DIR"/*.conf; do
+			path_present "$vl_dropin" || continue
+			[ -f "$vl_dropin" ] && [ ! -L "$vl_dropin" ] || exit 1
+			awk '
+				/^[[:space:]]*[#;]/ { next }
+				/\\[[:space:]]*$/ { exit 1 }
+				/^[[:space:]]*\[/ { service = $0 ~ /^[[:space:]]*\[Service\][[:space:]]*$/ }
+				service && /^[[:space:]]*(EnvironmentFile|PassEnvironment|RootDirectory|RootImage|BindPaths|BindReadOnlyPaths|TemporaryFileSystem)[[:space:]]*=/ { exit 1 }
+				service && sub(/^[[:space:]]*Environment[[:space:]]*=[[:space:]]*/, "") { print }
+			' "$vl_dropin" || exit 1
+		done) || defer_upgrade 42 "Cannot verify the persistent Pantalan drop-ins."
+	fi
+	vl_inline=$(printf '%s\n' "$vl_assignments" | awk '
+		{
+			while (match($0, /"([^"\\]|\\.)*"|[^[:space:]"]+/)) {
+				word = substr($0, RSTART, RLENGTH)
+				$0 = substr($0, RSTART + RLENGTH)
+				gsub(/^"|"$/, "", word)
+				if (sub(/^PANTALAN_DATA_DIR=/, "", word)) {
+					if (word == "" || word ~ /\\/ || selected && dir != word) exit 1
+					selected = 1
+					dir = word
+				}
+			}
+		}
+		END { if (selected) print dir }') || defer_upgrade 42 "Cannot verify the inline Pantalan data directory."
+	vl_file=
+	if [ -e "$HOST_ROOT$ENV_FILE" ] && grep -Eq '^[[:space:]]*PANTALAN_DATA_DIR[[:space:]]*=' "$HOST_ROOT$ENV_FILE"; then
+		# Let systemd parse its EnvironmentFile syntax; never source it as shell.
+		vl_file=$(systemd-run --wait --pipe --collect --quiet -p "User=$SERVICE_USER" \
+			-p NoNewPrivileges=yes -p "EnvironmentFile=$HOST_ROOT$ENV_FILE" \
+			/usr/bin/printenv PANTALAN_DATA_DIR && printf '.') ||
+			defer_upgrade 42 "Cannot read the Pantalan data directory from the EnvironmentFile."
+		vl_file=${vl_file%'
+.'}
+		[ -n "$vl_file" ] || defer_upgrade 42 "PANTALAN_DATA_DIR is explicitly empty in the EnvironmentFile."
+	fi
+	if [ -n "$vl_file" ] && [ -n "$vl_inline" ] && [ "$vl_file" != "$vl_inline" ]; then
+		defer_upgrade 42 "The Pantalan EnvironmentFile and unit disagree on PANTALAN_DATA_DIR."
+	fi
+	vl_selected=${vl_file:-${vl_inline:-$DEFAULT_DATA_DIR}}
+	if [ "$vl_selected" != "$DEFAULT_DATA_DIR" ] &&
+		printf '%s\n' "$vl_unit" | grep -q '^UnsetEnvironment=.*PANTALAN_DATA_DIR'; then
+		defer_upgrade 42 "pantalan.service unsets its configured data directory."
+	fi
+	case "$vl_selected" in
+	/*) ;;
+	*) defer_upgrade 42 "PANTALAN_DATA_DIR must be an absolute path." ;;
+	esac
+	for vl_reserved in /etc /run /usr /proc /sys /dev "$LOCAL_RECOVERY_DIR" /var/lib/docker /var/lib/containerd; do
+		case "$vl_selected/" in "$vl_reserved/"*) defer_upgrade 42 "PANTALAN_DATA_DIR overlaps a system or workload directory." ;; esac
+		case "$vl_reserved/" in "$vl_selected/"*) defer_upgrade 42 "PANTALAN_DATA_DIR overlaps a system or workload directory." ;; esac
+	done
+	if [ "$vl_selected" = / ] ||
+		[ "$(printf '%s' "$vl_selected" | LC_ALL=C tr -d '\000-\037\042\047\134\177%')" != "$vl_selected" ] ||
+		[ "$(realpath -ms -- "$vl_selected")" != "$vl_selected" ] ||
+		[ "$(realpath -m -- "$HOST_ROOT$vl_selected")" != "$HOST_ROOT$vl_selected" ]; then
+		defer_upgrade 42 "PANTALAN_DATA_DIR is not a single canonical directory without symbolic links."
+	fi
+	vl_pid=$(systemctl show -p MainPID --value pantalan.service) ||
+		defer_upgrade 42 "The installer could not inspect the running Pantalan service."
+	case "$vl_pid" in
+	'') [ -z "$vl_fragment" ] || defer_upgrade 42 "Cannot verify the running Pantalan service." ;;
+	*[!0-9]*) defer_upgrade 42 "Cannot verify the running Pantalan service." ;;
+	esac
+	if [ -n "$vl_pid" ] && [ "$vl_pid" != 0 ]; then
+		vl_result=0
+		vl_live=$(grep -az '^PANTALAN_DATA_DIR=' "$HOST_ROOT/proc/$vl_pid/environ" 2>/dev/null && printf '.') || vl_result=$?
+		if [ "$vl_result" -eq 2 ]; then
+			vl_result=0
+			vl_live=$(runuser -u "$SERVICE_USER" -- grep -az '^PANTALAN_DATA_DIR=' "$HOST_ROOT/proc/$vl_pid/environ" && printf '.') || vl_result=$?
+		fi
+		case "$vl_result" in
+		0) vl_live=${vl_live#PANTALAN_DATA_DIR=}; vl_live=${vl_live%.} ;;
+		1) vl_live= ;;
+		*) defer_upgrade 42 "The installer could not verify the running Pantalan environment; retry when the service is stable." ;;
+		esac
+		[ "${vl_live:-$DEFAULT_DATA_DIR}" = "$vl_selected" ] ||
+			defer_upgrade 42 "The running service and installed configuration use different data directories. Restart the configured service before retrying."
+	fi
+	DATA_DIR=$vl_selected
+}
+
+# This must run using the originating Release's state, before preflight or capture.
+check_upgrade_receipt() {
+	if cur_error=$(PANTALAN_DATA_DIR="$HOST_ROOT$DATA_DIR" "$HOST_ROOT$BIN" installation-backup require-receipt 2>&1); then
+		return 0
+	fi
+	say "If you lost the Recovery Kit, replace the Recovery Kit before capturing and verifying a new Installation Backup." >&2
+	say "Verify a copy off the Node and import its Verification receipt; S3 is not required." >&2
+	defer_upgrade 43 "${cur_error:-The installed Release could not confirm a fresh Verification receipt.}"
+}
+
+# Publish only complete, root-owned reasons. Retain the first unresolved one.
+suspend_automatic_upgrades() (
+	path_present "$UPGRADE_SUSPENSION" && return 0
+	su_tmp=$(mktemp "$CONFIG_DIR/.upgrade-suspended.XXXXXX") || return
+	trap 'rm -f "$su_tmp"' EXIT
+	printf '%s\n' "$1" >"$su_tmp" &&
+		chmod 0644 "$su_tmp" && sync -f "$su_tmp" &&
+		{ ln "$su_tmp" "$UPGRADE_SUSPENSION" || path_present "$UPGRADE_SUSPENSION"; } &&
+		sync -f "$CONFIG_DIR"
+)
+
+# A catchable failure records its step in on_exit. A power loss or SIGKILL
+# instead leaves this locked marker, which becomes readable as a failure.
+begin_upgrade_attempt() {
+	bu_config=$HOST_ROOT$CONFIG_DIR
+	[ -d "$bu_config" ] || defer_upgrade 42 "The installed configuration directory is missing."
+	path_present "$HOST_ROOT$UPGRADE_SUSPENSION" || path_present "$HOST_ROOT$UPGRADE_SUSPENSION.attempt" || {
+		bu_tmp=$(mktemp "$bu_config/.upgrade-attempt.XXXXXX")
+		exec 6<>"$bu_tmp"
+		flock -x 6
+		printf '%s\n' "The Upgrade from $UPGRADED_FROM to $VERSION was interrupted. Check the service and installer logs before resuming." >&6
+		chmod 0644 "$bu_tmp"
+		sync -f "$bu_tmp"
+		mv -f "$bu_tmp" "$HOST_ROOT$UPGRADE_SUSPENSION.attempt"
+		sync -f "$bu_config"
+		UPGRADE_ATTEMPT=1
+	}
+	UPGRADE_STARTED=1
+}
+
+# The root runner recognizes these preflight exits as deferrals, not failures.
+defer_upgrade() {
+	UPGRADE_DEFERRED=1
+	say "pantalan-install: Upgrade deferred: $2 Nothing was changed." >&2
+	exit "$1"
+}
+
+# An older binary alone is not a rollback; explain the explicit recovery path.
 refuse_downgrade() {
-	rd_snapshots=$(db_snapshots | paste -s -d ',' - | sed 's/,/, /g')
 	{
 		say "pantalan-install: Pantalan $1 is installed, and $VERSION is older. Nothing was changed."
-		say "The installer doesn't downgrade: $1 may have moved pantalan.db to a schema $VERSION doesn't know."
-		say "To roll back to $VERSION, remove $1 (data and config stay), restore the pantalan.db.bak-<version>"
-		say "snapshot taken when $DATA_DIR/pantalan.db was migrated (here: ${rd_snapshots:-none}), then install $VERSION:"
-		say ""
-		say "  $(run_again --uninstall)"
-		say "  sudo install -m 0600 -o $SERVICE_USER -g $SERVICE_USER $DATA_DIR/pantalan.db.bak-<version> $DATA_DIR/pantalan.db"
-		say "  sudo rm -f $DATA_DIR/pantalan.db-wal $DATA_DIR/pantalan.db-shm"
-		say "  $(run_again --version "$VERSION")"
-		say ""
-		say "No snapshot means pantalan.db was never upgraded in place: skip the two middle lines"
-		say "($VERSION refuses a schema it doesn't know rather than damage it). Restoring a snapshot"
-		say "loses what changed after it was taken. See $REPO_URL#rolling-back"
+		say "To restore a Local recovery point, run sudo $RECOVERY_BIN list and see $REPO_URL/blob/main/docs/installation.md#rolling-back"
+		say "If no point is usable, fence the original Node and restore an Installation Backup on a clean Node."
 	} >&2
 	exit 1
 }
@@ -767,21 +997,59 @@ check_port() {
 
 # A different Release may not speak this installer's helper protocol.
 # Run its own verified installer before touching the host (even the log).
-run_release_installer() (
+run_release_installer() {
+	lock_installer
+	refuse_ordinary_restore pending
 	check_tools
-	ri_dir=$(mktemp -d /tmp/pantalan-install.XXXXXX)
-	trap 'rm -rf "$ri_dir"' EXIT
+	TMP_DIR=$(mktemp -d /tmp/pantalan-install.XXXXXX)
+	trap on_exit EXIT
+	trap 'exit 130' INT
+	trap 'exit 143' TERM
 	ri_base=$RELEASE_BASE_URL/$VERSION
-	fetch "$ri_base/install.sh" "$ri_dir/install.sh"
-	fetch "$ri_base/SHA256SUMS" "$ri_dir/SHA256SUMS"
-	ri_sum=$(cd "$ri_dir" && sha256sum install.sh)
-	grep -Fxq "$ri_sum" "$ri_dir/SHA256SUMS" ||
+	ri_installed=$(installed_version || :)
+	ri_upgrade=
+	if [ -n "$ri_installed" ]; then
+		require_release_binary "$ri_installed"
+		if [ "$ri_installed" != "$VERSION" ]; then
+			[ "$(printf '%s\n%s\n' "$ri_installed" "$VERSION" | LC_ALL=C sort -V | tail -n 1)" = "$VERSION" ] ||
+				refuse_downgrade "$ri_installed"
+			ri_upgrade=1
+		fi
+	fi
+	step "Checking the Release policy"
+	fetch "$ri_base/SHA256SUMS" "$TMP_DIR/SHA256SUMS"
+	if [ -n "$ri_upgrade" ]; then
+		grep -Eq '^[0-9a-f]{64}  upgrade-path$' "$TMP_DIR/SHA256SUMS" ||
+			defer_upgrade 42 "$VERSION has no declared Upgrade policy."
+		fetch "$ri_base/upgrade-path" "$TMP_DIR/upgrade-path"
+		ri_sum=$(cd "$TMP_DIR" && sha256sum upgrade-path)
+		grep -Fxq "$ri_sum" "$TMP_DIR/SHA256SUMS" ||
+			defer_upgrade 42 "Could not verify the Upgrade policy for $VERSION."
+		RELEASE_POLICY=$(cat "$TMP_DIR/upgrade-path")
+		compare_installed_version
+		refuse_ordinary_restore
+		check_upgrade_work_source
+		begin_upgrade_attempt
+	fi
+	step "Downloading the installer for $VERSION"
+	fetch "$ri_base/install.sh" "$TMP_DIR/install.sh"
+	ri_sum=$(cd "$TMP_DIR" && sha256sum install.sh)
+	grep -Fxq "$ri_sum" "$TMP_DIR/SHA256SUMS" ||
 		die "checksum mismatch for install.sh in $VERSION. Nothing was installed."
-	grep -Fxq "DEFAULT_VERSION=$VERSION" "$ri_dir/install.sh" ||
+	grep -Fxq "DEFAULT_VERSION=$VERSION" "$TMP_DIR/install.sh" ||
 		die "install.sh from $VERSION doesn't declare that release. Nothing was installed."
-	# Use stdin so the script doesn't suggest retrying from our temporary file.
-	sh -s -- "$@" <"$ri_dir/install.sh"
-)
+	if [ -n "$ri_upgrade" ]; then
+		grep -Fxq "RELEASE_POLICY='$RELEASE_POLICY'" "$TMP_DIR/install.sh" ||
+			defer_upgrade 42 "The installer and published policy for $VERSION do not match."
+	fi
+	# The checked installer inherits the lock and still applies its own checks.
+	ri_status=0
+	sh -s -- "$@" <"$TMP_DIR/install.sh" || ri_status=$?
+	case "$ri_status" in
+	42 | 43 | 44 | 45) UPGRADE_DEFERRED=1 ;;
+	esac
+	return "$ri_status"
+}
 
 download_release() {
 	dr_asset=pantalan_${VERSION}_linux_${ARCH}
@@ -859,7 +1127,7 @@ collect_inputs() {
 admin_exists() {
 	[ -f "$DATA_DIR/pantalan.db" ] || return 1
 	ae_code=0
-	EXISTING_ADMIN=$("$NEW_BIN" admin show 2>"$TMP_DIR/admin-show.err") || ae_code=$?
+	EXISTING_ADMIN=$(PANTALAN_DATA_DIR="$DATA_DIR" "$NEW_BIN" admin show 2>"$TMP_DIR/admin-show.err") || ae_code=$?
 	case $ae_code in
 	0) return 0 ;;
 	3) return 1 ;;
@@ -870,8 +1138,26 @@ admin_exists() {
 	esac
 }
 
+# Capture the originating Release after the target downloads and every
+# eligibility/refusal check, but before changing the installed service.
+fetch_prior_checksum() {
+	cr_asset=pantalan_${UPGRADED_FROM}_linux_${ARCH}
+	fetch "$RELEASE_BASE_URL/$UPGRADED_FROM/SHA256SUMS" "$TMP_DIR/prior-sums"
+	PRIOR_CHECKSUM=$(awk -v asset="$cr_asset" '
+		$2 == asset || $2 == "*" asset { sum = $1; matches++ }
+		END { if (matches == 1) print sum; else exit 1 }
+	' "$TMP_DIR/prior-sums") || die "could not verify the installed $UPGRADED_FROM binary: SHA256SUMS must list $cr_asset exactly once"
+}
+
+capture_recovery_point() {
+	set -- local-recovery capture "$UPGRADED_FROM" "$PRIOR_CHECKSUM"
+	[ "$UPGRADE_RECEIPT_EXEMPT" -eq 0 ] || set -- "$@" "$VERSION"
+	PANTALAN_DATA_DIR="$DATA_DIR" "$NEW_BIN" "$@" ||
+		die "could not capture and validate a Local recovery point. The installed Release was not changed; check the error above and retry."
+}
+
 # ---------------------------------------------------------------------------
-# Step 4: packages. The first change to the host.
+# Step 4: packages.
 
 install_packages() {
 	ip_missing=
@@ -938,16 +1224,61 @@ wait_for_docker() {
 # ---------------------------------------------------------------------------
 # Step 5: the service user, directories, env file and binary.
 
+check_upgrade_work_source() {
+	if [ "$("$HOST_ROOT$BIN" local-recovery work-lock 2>/dev/null || :)" = pantalan-upgrade-lock-v1 ]; then
+		UPGRADE_WORK_GATE=1
+	else
+		check_legacy_upgrade_work
+	fi
+}
+
+check_legacy_upgrade_work() {
+	[ "$UPGRADE_RECEIPT_EXEMPT" -eq 1 ] ||
+		defer_upgrade 45 "This source lacks the installer work lock."
+	# The older managed runner was already admitted by its service's
+	# work exclusion. Direct SSH needs a stopped controller.
+	if [ -n "${INVOCATION_ID:-}" ] &&
+		[ "$INVOCATION_ID" = "$(systemctl show -p InvocationID --value pantalan-upgrade.service)" ] &&
+		[ "$(cat "$DATA_DIR/upgrade-request" 2>/dev/null || :)" = "$VERSION" ]; then
+		return 0
+	fi
+	[ "$(systemctl show -p ActiveState --value pantalan.service)" = inactive ] ||
+		defer_upgrade 45 "This source cannot drain work for a live SSH Upgrade. Finish builds, Backups and restores and stop pantalan.service before entering the bootstrap Release."
+	case "$(systemctl show -p ActiveState --value pantalan-upgrade.service)" in
+	inactive | failed) ;;
+	*) defer_upgrade 45 "The older Upgrade runner is still busy. Wait for it before entering the bootstrap Release." ;;
+	esac
+	! path_present "$DATA_DIR/upgrade-request" ||
+		defer_upgrade 45 "An older Upgrade request still exists. Let the older Upgrade runner finish before retrying."
+}
+
+# Builds, Backups and restores in the service hold shared locks here.
+lock_upgrade_work() {
+	if [ -z "$UPGRADE_WORK_GATE" ]; then
+		check_legacy_upgrade_work
+		return
+	fi
+	exec 9<"$CONFIG_DIR"
+	flock -w 900 9 ||
+		defer_upgrade 45 "Builds, Backups or restores are still running. Let them finish and try again."
+}
+
 lock_installation_state() {
 	exec 8<"$DATA_DIR"
-	flock -w 900 8 || die "another operation on $DATA_DIR has not finished; try again"
+	if ! flock -w 900 8; then
+		[ -z "$UPGRADED_FROM" ] || defer_upgrade 45 "Another operation on $DATA_DIR has not finished; try again."
+		die "another operation on $DATA_DIR has not finished; try again"
+	fi
 	lis_locked=$(stat -Lc '%d:%i' /proc/self/fd/8) || die "could not identify the locked data directory"
 	lis_current=$(stat -Lc '%d:%i' "$DATA_DIR" 2>/dev/null) || lis_current=
 	[ "$lis_current" = "$lis_locked" ] || die "$DATA_DIR changed while waiting for its lock; try again"
+	STATE_LOCK_HELD=1
 }
 
 refuse_recovery_install() {
 	if [ -e "$DATA_DIR/recovery-mode" ] || [ -L "$DATA_DIR/recovery-mode" ]; then
+		[ -z "$BOOTSTRAP_RETRY" ] || return 0
+		[ -z "$UPGRADED_FROM" ] || defer_upgrade 42 "Finish Recovery Mode before Upgrading."
 		die "this installation is in Recovery Mode; the regular installer cannot change it"
 	fi
 }
@@ -968,8 +1299,13 @@ ensure_service_user() {
 setup_files() (
 	ensure_service_user
 	install -d -m 0750 -o "$SERVICE_USER" -g "$SERVICE_USER" "$DATA_DIR"
-	lock_installation_state
+	[ -n "$STATE_LOCK_HELD" ] || lock_installation_state
 	refuse_recovery_install
+	# Keep a separate verified copy before changing the active installation.
+	install -m 0700 -o root -g root "$NEW_BIN" "$RECOVERY_BIN.new"
+	sync "$RECOVERY_BIN.new"
+	mv -f "$RECOVERY_BIN.new" "$RECOVERY_BIN"
+	sync "${RECOVERY_BIN%/*}"
 	install -d -m 0750 -o root -g "$SERVICE_USER" "$CONFIG_DIR"
 	write_env_file
 	add_env_setting PANTALAN_FIREWALL "$FIREWALL_MODE"
@@ -978,6 +1314,7 @@ setup_files() (
 	# Replaced atomically: a rename within /usr/local/bin.
 	install -m 0755 -o root -g root "$NEW_BIN" "$BIN.new"
 	mv -f "$BIN.new" "$BIN"
+	rm -f "$RETAINED_RELEASE"
 	install -m 0755 -o root -g root "$NEW_RAILPACK" "$RAILPACK_BIN.new"
 	mv -f "$RAILPACK_BIN.new" "$RAILPACK_BIN"
 )
@@ -1019,7 +1356,7 @@ add_env_setting() {
 
 ensure_admin() {
 	ea_code=0
-	"$BIN" admin show >/dev/null 2>"$TMP_DIR/admin.err" || ea_code=$?
+	PANTALAN_DATA_DIR="$DATA_DIR" "$BIN" admin show >/dev/null 2>"$TMP_DIR/admin.err" || ea_code=$?
 	case $ea_code in
 	0) return 0 ;;
 	3) ;;
@@ -1029,11 +1366,11 @@ ensure_admin() {
 		;;
 	esac
 	# stdout is the password alone; it stays out of the log.
-	ADMIN_PASSWORD=$("$BIN" admin create --username "$ADMIN_USER" 2>"$TMP_DIR/admin.err") || {
+	ADMIN_PASSWORD=$(PANTALAN_DATA_DIR="$DATA_DIR" "$BIN" admin create --username "$ADMIN_USER" 2>"$TMP_DIR/admin.err") || {
 		cat "$TMP_DIR/admin.err" >&2
 		die "couldn't create the Admin $ADMIN_USER"
 	}
-	ADMIN_USER=$("$BIN" admin show)
+	ADMIN_USER=$(PANTALAN_DATA_DIR="$DATA_DIR" "$BIN" admin show)
 	ADMIN_CREATED=1
 	say "Created the Admin $ADMIN_USER."
 }
@@ -1068,18 +1405,28 @@ start_service() {
 		die "pantalan-volume-capture.socket didn't start: see systemctl status pantalan-volume-capture.socket"
 	systemctl restart pantalan.service
 	wait_for_dashboard
-	FINGERPRINT=$("$BIN" tls fingerprint)
+	FINGERPRINT=$(PANTALAN_DATA_DIR="$DATA_DIR" "$BIN" tls fingerprint)
 }
 
 # write_unit overwrites the unit on every run; local changes belong in
 # pantalan.service.d/ drop-ins.
 write_unit() {
-	print_unit simple serve >"$UNIT_FILE.new"
+	if [ -n "$BOOTSTRAP_RETRY" ]; then
+		print_unit notify recovery-boot >"$UNIT_FILE.new"
+	else
+		print_unit simple serve >"$UNIT_FILE.new"
+	fi
 	chmod 0644 "$UNIT_FILE.new"
 	mv -f "$UNIT_FILE.new" "$UNIT_FILE"
+	rm -f "$LOCAL_RECOVERY_DROPIN"
 }
 
 print_unit() {
+	pu_data_environment=
+	if [ "$DATA_DIR" != "$DEFAULT_DATA_DIR" ]; then
+		pu_data_environment="Environment=\"PANTALAN_DATA_DIR=$DATA_DIR\"
+"
+	fi
 	cat <<EOF
 # Written by the Pantalan installer and replaced on every run. Put your own
 # changes in /etc/systemd/system/pantalan.service.d/*.conf.
@@ -1094,14 +1441,14 @@ Type=$1
 User=$SERVICE_USER
 Group=$SERVICE_USER
 EnvironmentFile=$ENV_FILE
-ExecStart=$BIN $2
+${pu_data_environment}ExecStart=$BIN $2
 Restart=on-failure
 RestartSec=2s
 AmbientCapabilities=CAP_NET_BIND_SERVICE
 CapabilityBoundingSet=CAP_NET_BIND_SERVICE
 NoNewPrivileges=yes
 ProtectSystem=strict
-ReadWritePaths=$DATA_DIR
+ReadWritePaths="$DATA_DIR"
 PrivateTmp=yes
 
 [Install]
@@ -1122,6 +1469,7 @@ Documentation=$REPO_URL
 
 [Path]
 PathExists=$DATA_DIR/upgrade-request
+PathExists=$DATA_DIR/upgrade-resume-request
 
 [Install]
 WantedBy=multi-user.target
@@ -1134,12 +1482,14 @@ Documentation=$REPO_URL
 
 [Service]
 Type=oneshot
+Environment="PANTALAN_DATA_DIR=$DATA_DIR"
 ExecStart=$BIN upgrade
 TimeoutStartSec=30min
 EOF
 	chmod 0644 "$UPGRADE_PATH_UNIT.new" "$UPGRADE_UNIT.new"
 	mv -f "$UPGRADE_PATH_UNIT.new" "$UPGRADE_PATH_UNIT"
 	mv -f "$UPGRADE_UNIT.new" "$UPGRADE_UNIT"
+	rm -f "$UPGRADE_PATH_UNIT.d/zz-pantalan-local-recovery.conf" "$UPGRADE_UNIT.d/zz-pantalan-local-recovery.conf"
 }
 
 # write_firewall_units overwrites, on every run like the service's unit, the
@@ -1775,6 +2125,15 @@ remove_pantalan() {
 	check_systemd
 	[ -z "$OPT_PURGE" ] || purge_preflight
 	step "Removing the service"
+	if [ -z "$OPT_PURGE" ] && [ -x "$BIN" ]; then
+		rp_version=$(installed_version)
+		require_release_binary "$rp_version"
+		rp_release=$(mktemp "$CONFIG_DIR/.uninstalled-release.XXXXXX")
+		printf '%s\n' "$rp_version" >"$rp_release"
+		sync -f "$rp_release"
+		mv -f "$rp_release" "$RETAINED_RELEASE"
+		sync -f "$CONFIG_DIR"
+	fi
 	remove_service
 	step "Removing Pantalan's firewall rules"
 	remove_firewall_rules
@@ -1927,7 +2286,7 @@ purge_preflight() {
 	{
 		say "--purge deletes, for good: $CONFIG_DIR (with the Admin Token), $DATA_DIR (the"
 		say "database, the TLS certificate and builds), $DROPIN_DIR, Pantalan's app"
-		say "containers, Project networks and pantalan/* images, and the $SERVICE_USER user."
+		say "containers, Project networks and pantalan/* images, all Local recovery points, and the $SERVICE_USER user."
 	} >/dev/tty
 	pp_answer=$(ask "Type purge to delete all of it: ")
 	[ "$pp_answer" = purge ] || die "the purge wasn't confirmed (typed \"$pp_answer\", not purge). Nothing was changed."
@@ -1960,7 +2319,7 @@ remove_apps() {
 
 remove_files() (
 	[ ! -d "$DATA_DIR" ] || lock_installation_state
-	for rf_path in "$DROPIN_DIR" "$CONFIG_DIR" "$DATA_DIR" "$VOLUME_CAPTURE_STATE_DIR"; do
+	for rf_path in "$DROPIN_DIR" "$CONFIG_DIR" "$DATA_DIR" "$VOLUME_CAPTURE_STATE_DIR" "$LOCAL_RECOVERY_DIR" "$RECOVERY_BIN" "$RECOVERY_BIN.new"; do
 		[ -e "$rf_path" ] || continue
 		rm -rf "$rf_path"
 		say "Removed $rf_path."
@@ -1982,7 +2341,7 @@ remove_service_user() {
 print_purged() {
 	say ""
 	say "Pantalan is purged: its service, binary, config, data, unit drop-ins, app"
-	say "containers, Project networks, pantalan/* images and the $SERVICE_USER user are gone."
+	say "containers, Project networks, pantalan/* images, Local recovery points and the $SERVICE_USER user are gone."
 	say "Docker, ufw and git are left as they are: the installer never removes them."
 	print_kept_ssh_rules
 	say "  Install log      $LOG_FILE"
@@ -2055,8 +2414,15 @@ turn_on_live_restore() {
 # Serialize restore with this installer's ordinary install and removal paths.
 lock_installer() {
 	(umask 077; : >>"$INSTALLER_LOCK")
-	exec 7<"$INSTALLER_LOCK"
-	flock -n 7 || die "another Pantalan installer is running; try again"
+	if [ "$(stat -Lc '%d:%i' /proc/self/fd/7 2>/dev/null || :)" != "$(stat -Lc '%d:%i' "$INSTALLER_LOCK")" ]; then
+		exec 7<"$INSTALLER_LOCK"
+	fi
+	if ! flock -n 7; then
+		if [ -n "${PANTALAN_UPGRADE_FROM:-}" ]; then
+			defer_upgrade 45 "Another Pantalan installer or recovery is running; try again."
+		fi
+		die "another Pantalan installer is running; try again"
+	fi
 }
 
 path_present() { [ -e "$1" ] || [ -L "$1" ]; }
@@ -2131,7 +2497,7 @@ restore_check_destination() {
 	[ -z "$rc_dropins" ] || restore_occupied "pantalan.service overrides"
 	rc_receipt=$HOST_ROOT$RESTORE_DIR
 	if ! path_present "$rc_receipt"; then
-		for rc_path in "$DATA_DIR" "$CONFIG_DIR" "$CONFIG_DIR.restore" "$BIN" "$UNIT_FILE" \
+		for rc_path in "$DATA_DIR" "$CONFIG_DIR" "$CONFIG_DIR.restore" "$BIN" "$RECOVERY_BIN" "$UNIT_FILE" "$LOCAL_RECOVERY_DIR" \
 			"$VOLUME_CAPTURE_SOCKET_UNIT" "$VOLUME_CAPTURE_UNIT"; do
 			! path_present "$HOST_ROOT$rc_path" || restore_occupied "$rc_path"
 		done
@@ -2169,6 +2535,7 @@ restore_check_destination() {
 		restore_same_file "$rc_receipt/pantalan.env" "$HOST_ROOT$ENV_FILE"
 	fi
 	! path_present "$HOST_ROOT$BIN" || restore_same_file "$rc_receipt/pantalan" "$HOST_ROOT$BIN"
+	! path_present "$HOST_ROOT$RECOVERY_BIN" || restore_same_file "$rc_receipt/pantalan" "$HOST_ROOT$RECOVERY_BIN"
 	! path_present "$HOST_ROOT$UNIT_FILE" || restore_same_file "$rc_receipt/pantalan.service" "$HOST_ROOT$UNIT_FILE"
 	for rc_path in "$VOLUME_CAPTURE_SOCKET_UNIT" "$VOLUME_CAPTURE_UNIT"; do
 		! path_present "$HOST_ROOT$rc_path" || restore_same_file "$rc_receipt/${rc_path##*/}" "$HOST_ROOT$rc_path"
@@ -2229,12 +2596,21 @@ restore_clean_work() {
 }
 
 refuse_ordinary_restore() {
+	if path_present "$LOCAL_RECOVERY_DIR/restore-in-progress"; then
+		die "a Local recovery is incomplete; retry the same point with sudo $RECOVERY_BIN restore"
+	fi
 	if path_present "$DATA_DIR.restore" ||
 		{ path_present "$DATA_DIR.restore-work" && ! path_present "$DATA_DIR/recovery-mode"; }; then
 		die "an Installation Backup restore is incomplete; retry it with the original inputs"
 	fi
 	if [ -z "$OPT_UNINSTALL$OPT_PURGE" ]; then
-		refuse_recovery_install
+		if [ -z "$BOOTSTRAP_RETRY" ] && path_present "$BOOTSTRAP_RETRY_FILE"; then
+			[ -n "$VERSION" ] || resolve_version
+			"$RECOVERY_BIN" check-bootstrap-retry "$VERSION" ||
+				die "the legacy controller is fenced. Retry the designated bootstrap installer, or restore the same Local recovery point and retry."
+			BOOTSTRAP_RETRY=1
+		fi
+		[ "${1:-}" = pending ] || refuse_recovery_install
 	fi
 }
 
@@ -2334,6 +2710,7 @@ restore_installation() {
 		restore_publish_dir "$RESTORE_DIR/data" "$DATA_DIR"
 	fi
 	restore_publish_config
+	restore_publish_file "$RESTORE_DIR/pantalan" "$RECOVERY_BIN" 0700
 	restore_publish_file "$RESTORE_DIR/pantalan" "$BIN" 0755
 	restore_publish_file "$RESTORE_DIR/pantalan.service" "$UNIT_FILE" 0644
 	for ri_unit in "$VOLUME_CAPTURE_SOCKET_UNIT" "$VOLUME_CAPTURE_UNIT"; do
@@ -2370,41 +2747,108 @@ main() {
 		restore_installation
 		return
 	fi
-	refuse_ordinary_restore
+	if ! path_present "$BOOTSTRAP_RETRY_FILE"; then
+		if path_present "$HOST_ROOT$ENV_FILE" || path_present "$HOST_ROOT$UNIT_FILE"; then
+			refuse_ordinary_restore pending
+		else
+			refuse_ordinary_restore
+		fi
+	fi
 	if [ -n "$OPT_VERSION" ] && [ "$OPT_VERSION" != "$DEFAULT_VERSION" ]; then
 		resolve_version
 		run_release_installer "$@"
 		return
 	fi
 	lock_installer
+	refuse_ordinary_restore pending
+	if [ -z "$OPT_UNINSTALL$OPT_PURGE" ]; then
+		resolve_version
+		if [ -n "${PANTALAN_AUTOMATIC_UPGRADE:-}" ] &&
+			{ path_present "$UPGRADE_SUSPENSION" || path_present "$UPGRADE_SUSPENSION.attempt"; }; then
+			defer_upgrade 44 "Automatic Upgrades are suspended. Review the reason and explicitly resume them."
+		fi
+		if [ -n "${PANTALAN_UPGRADE_FROM:-}" ] && [ "$(installed_version || :)" != "$PANTALAN_UPGRADE_FROM" ]; then
+			defer_upgrade 42 "The installed Release changed while this Upgrade was waiting. Check Releases and request the supported step again."
+		fi
+		compare_installed_version
+	else
+		if path_present "$ENV_FILE" || path_present "$UNIT_FILE"; then
+			resolve_installed_layout
+		fi
+		if [ -n "$OPT_PURGE" ] && [ "$DATA_DIR" != "$DEFAULT_DATA_DIR" ]; then
+			die "--purge cannot recursively remove a relocated data directory. Uninstall first and review that directory separately."
+		fi
+	fi
 	refuse_ordinary_restore
-	restore_clean_work
-	start_log "$@"
 	trap on_exit EXIT
 	trap 'exit 130' INT
 	trap 'exit 143' TERM
 	if [ -n "$OPT_UNINSTALL$OPT_PURGE" ]; then
+		restore_clean_work
+		start_log "$@"
 		remove_pantalan
 		return 0
 	fi
 
+	TMP_DIR=$(mktemp -d /tmp/pantalan-install.XXXXXX)
 	step "Checking this Node"
 	preflight
 	step "Downloading Pantalan $VERSION"
+	if [ -n "$UPGRADED_FROM" ]; then
+		if [ "$DOCKER_STATE" != ok ] || ! pkg_installed git || ! pkg_installed ca-certificates; then
+			defer_upgrade 45 "The installed dependencies are not ready. Repair the originating Release before taking this Upgrade step."
+		fi
+		check_upgrade_work_source
+		begin_upgrade_attempt
+	fi
 	download_release
 	download_railpack
 	step "Checking the Admin username"
 	collect_inputs
-	step "Installing packages"
-	install_packages
+	if [ -n "$UPGRADED_FROM" ]; then
+		step "Checking the originating Release"
+		fetch_prior_checksum
+		lock_upgrade_work
+		lock_installation_state
+		locked_data_dir=$DATA_DIR
+		resolve_installed_layout upgrade
+		[ "$DATA_DIR" = "$locked_data_dir" ] ||
+			defer_upgrade 42 "The configured data directory changed while the Upgrade was preparing."
+		refuse_recovery_install
+		if [ "$UPGRADE_RECEIPT_EXEMPT" -eq 0 ]; then
+			check_upgrade_receipt
+		fi
+		if [ -n "$BOOTSTRAP_RETRY" ]; then
+			say "Using the validated Local recovery point for this fenced legacy installation."
+		else
+			step "Capturing a Local recovery point"
+			capture_recovery_point
+			if [ "$UPGRADE_RECEIPT_EXEMPT" -eq 0 ]; then
+				check_upgrade_receipt
+			fi
+		fi
+	fi
+	restore_clean_work
+	start_log "$@"
+	if [ -z "$UPGRADED_FROM" ]; then
+		step "Installing packages"
+		install_packages
+	fi
 	step "Setting up files"
 	setup_files
+	exec 8<&-
+	STATE_LOCK_HELD=
 	step "Creating the Admin"
 	ensure_admin
 	step "Starting the service"
 	start_service
 	step "Configuring the firewall"
 	configure_firewall
+	if [ -n "$BOOTSTRAP_RETRY" ]; then
+		rm -f "$BOOTSTRAP_RETRY_FILE"
+		sync -f "$LOCAL_RECOVERY_DIR"
+		say "Pantalan is in Recovery Mode. Review surviving workloads before completing recovery."
+	fi
 
 	STEP="Printing the summary"
 	stop_log

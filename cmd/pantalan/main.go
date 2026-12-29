@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -70,7 +71,13 @@ func (w World) now() time.Time {
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	code := run(ctx, os.Args[1:], os.Environ(), Stdio{In: os.Stdin, Out: os.Stdout, Err: os.Stderr}, World{
+	stdio := Stdio{In: os.Stdin, Out: os.Stdout, Err: os.Stderr}
+	if filepath.Base(os.Args[0]) == "pantalan-recover" {
+		code := offlineRestore(ctx, os.Args[1:], stdio)
+		stop()
+		os.Exit(code)
+	}
+	code := run(ctx, os.Args[1:], os.Environ(), stdio, World{
 		ProcRoot:            "/proc",
 		CgroupRoot:          "/sys/fs/cgroup",
 		DockerSocket:        "/var/run/docker.sock",
@@ -117,10 +124,11 @@ var commands = map[string]command{
 	"ssh-recover":              {run: sshRecoverCmd},
 	"volume-capture":           {run: volumeCaptureCmd}, // the local App Node's root helper
 	"serve":                    {opensDataDir: true, run: serveCmd},
-	"recovery-boot":            {opensDataDir: true, run: recoveryBootCmd}, // only for the restore installer
+	"recovery-boot":            {opensDataDir: true, run: recoveryBootCmd}, // only for systemd restore handoffs
 	"tls":                      {opensDataDir: true, run: tlsCmd},
 	"installation-backup-keys": {opensDataDir: true, run: installationBackupKeysCmd},
 	"installation-backup":      {run: installationBackupCmd},
+	"local-recovery":           {run: localRecoveryCmd}, // the installer's root-only Local recovery inventory
 	// Stays root: it runs the installer (ADR 0013).
 	"upgrade": {run: upgradeCmd},
 	"version": {run: versionCmd},
@@ -167,9 +175,10 @@ Commands:
   serve     run the Pantalan service (what the systemd unit runs)
   tls       show or replace the Dashboard's TLS certificate
   installation-backup-keys  manage the public recipient for Installation Backups
-  installation-backup       create or verify an encrypted Installation Backup
+  installation-backup       create or verify an Installation Backup; manage Verification receipts
   upgrade   run the requested Upgrade (what pantalan-upgrade.service runs)
   version   print the version
+  local-recovery            list or validate Local recovery points as root
 `
 
 // usage refuses to guess: a bare or mistyped command must never start a

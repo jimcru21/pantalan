@@ -384,6 +384,9 @@ func (a drillAPI) request(t *testing.T, method, path string, body any, cookie *h
 	if payload != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	if cookie != nil && method != http.MethodGet && method != http.MethodHead {
+		req.Header.Set("Origin", "https://"+a.addr)
+	}
 	if cookie == nil {
 		req.Header.Set("Authorization", "Bearer "+a.token)
 	} else {

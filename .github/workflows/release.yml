@@ -1,8 +1,8 @@
 name: release
 
 # Pushing a vX.Y.Z tag publishes the release the installer downloads:
-# pantalan_<tag>_linux_amd64, pantalan_<tag>_linux_arm64, install.sh with
-# the tag baked in, and SHA256SUMS over all three. Any other v* tag fails
+# both binaries, upgrade-path, install.sh with the tag and policy baked in,
+# and SHA256SUMS over all four. Any other v* tag fails
 # the run before anything is built.
 
 on:
@@ -30,6 +30,40 @@ jobs:
         env:
           TAG: ${{ github.ref_name }}
         run: sh deploy/release.sh check-tag "$TAG"
+
+      - name: Require an explicit supported Upgrade policy
+        env:
+          TAG: ${{ github.ref_name }}
+          BASELINE: ${{ vars.PANTALAN_UPGRADE_BASELINE }}
+        run: |
+          sh deploy/release.sh check-policy "$TAG" "$BASELINE"
+          if [ "$TAG" = "$BASELINE" ]; then
+            read -r origin bootstrap sources < deploy/upgrade-path
+            test "$origin" = "$bootstrap" && test -n "$sources"
+          fi
+
+      - name: Download the published v0.x baseline for v1.0.0
+        if: github.ref_name == 'v1.0.0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BASELINE: ${{ vars.PANTALAN_UPGRADE_BASELINE }}
+        run: |
+          published=$(gh release view "$BASELINE" --json isDraft,isPrerelease,tagName \
+            --jq 'select(.isDraft == false and .isPrerelease == false) | .tagName')
+          test "$published" = "$BASELINE"
+          gh release download "$BASELINE" --dir "$RUNNER_TEMP/baseline"
+          sh deploy/qualification.sh assets "$BASELINE" "$RUNNER_TEMP/baseline"
+          read -r origin bootstrap sources < "$RUNNER_TEMP/baseline/upgrade-path"
+          test "$origin" = "$BASELINE" && test "$bootstrap" = "$BASELINE" && test -n "$sources"
+
+      - if: github.ref_name == 'v1.0.0'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: qualification-baseline
+          path: ${{ runner.temp }}/baseline/
+          if-no-files-found: error
+          retention-days: 7
 
   # The same gate a PR passes: make check, ShellCheck, the cross-build and
   # the installer matrix.
@@ -90,12 +124,23 @@ jobs:
       release-tag: ${{ github.ref_name }}
       release-artifact: release-assets
 
-  # The only job with write access. It runs no repository code: it attests,
-  # drafts, uploads and publishes the assets the build job made. No draft
-  # is created unless the build and both verification gates succeed.
+  upgrade-qualification:
+    name: populated Upgrade and recovery
+    if: github.ref_name == 'v1.0.0'
+    needs: [tag, build]
+    uses: ./.github/workflows/upgrade-qualification.yml
+    permissions:
+      contents: read
+
+  # The only job with write access. For v1.0.0 even a skipped qualification
+  # blocks the draft; the earlier bootstrap cannot depend on its own publication.
   release:
     name: publish release
-    needs: [gate, build, installer-vm]
+    needs: [gate, build, installer-vm, upgrade-qualification]
+    if: >-
+      !cancelled() && needs.gate.result == 'success' && needs.build.result == 'success' &&
+      needs.installer-vm.result == 'success' &&
+      (github.ref_name != 'v1.0.0' || needs.upgrade-qualification.result == 'success')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -115,14 +160,14 @@ jobs:
       - name: Check the assets
         working-directory: release
         run: |
-          want="SHA256SUMS install.sh pantalan_${TAG}_linux_amd64 pantalan_${TAG}_linux_arm64"
+          want="SHA256SUMS install.sh pantalan_${TAG}_linux_amd64 pantalan_${TAG}_linux_arm64 upgrade-path"
           got=$(find . -mindepth 1 -printf '%P\n' | LC_ALL=C sort | paste -sd ' ')
           if [ "$got" != "$want" ]; then
             echo "::error::assets are '$got', want '$want'"
             exit 1
           fi
-          if grep -q '@VERSION@' install.sh; then
-            echo "::error::install.sh still holds the @VERSION@ placeholder"
+          if grep -Eq '@VERSION@|@UPGRADE_PATH@' install.sh; then
+            echo "::error::install.sh still holds an asset preparation placeholder"
             exit 1
           fi
           sha256sum -c --strict SHA256SUMS
@@ -145,7 +190,15 @@ jobs:
               exit 1
             fi
           else
-            gh release create "$TAG" --draft --verify-tag --title "$TAG" --generate-notes
+            read -r target bootstrap sources < release/upgrade-path
+            test "$target" = "$TAG"
+            notes=$(printf '## Supported Upgrade path\n\nDirect starting Releases: %s.\n' "${sources:-none (fresh install and repair only)}")
+            if [ "$TAG" = "$bootstrap" ]; then
+              notes=$(printf '%s\n\nThis is the bootstrap Release. Only the declared steps into it can omit a Verification receipt.\n' "$notes")
+            elif [ "$TAG" = v1.0.0 ]; then
+              notes=$(printf '%s\n\nFrom an older Release, follow the published upgrade-path and notes for %s and its supported earlier hops. Prepare and recover using the [Admin runbook](https://github.com/%s/blob/%s/docs/installation.md#prepare-and-validate-an-upgrade).\n' "$notes" "$bootstrap" "$GH_REPO" "$TAG")
+            fi
+            gh release create "$TAG" --draft --verify-tag --title "$TAG" --generate-notes --notes "$notes"
           fi
 
       - name: Upload the assets

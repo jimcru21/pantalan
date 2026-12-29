@@ -35,6 +35,7 @@ func TestRestoreInstallationBackupOnCleanNode(t *testing.T) {
 
 		// Make a second genuine artifact on N+1, under the same Recovery Kit.
 		// N must reject it, and N+1 must not use it to resume the first restore.
+		importVerifiedUpgradeReceipt(t, source, artifact, kit, key)
 		if r := (installer{release: newerTag}).run(t, source, "--no-firewall"); r.Code != 0 {
 			t.Fatalf("source upgrade = %d", r.Code)
 		}

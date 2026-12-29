@@ -81,6 +81,7 @@ type seam struct {
 	// releaseTicks run the daily check for a newer Release.
 	dailyTicks, backupTicks, idleTicks, nodeTicks, usageTicks, refreshTicks, releaseTicks chan time.Time
 
+	upgradePollTicks        chan time.Time
 	installationBackupTicks chan time.Time
 
 	runtime *fakeRuntime
@@ -300,6 +301,7 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 	t.Cleanup(func() { s.store.Close() })
 	s.deploymentReads = &countedDeployments{Store: store}
 	s.upgrader = &fakeUpgradeRunner{available: !cfg.noUpgradeUnit, now: s.clock.Now}
+	s.upgradePollTicks = make(chan time.Time)
 	s.ssh = newFakeSSH(s)
 	s.ownBinary = &fakeOwnBinary{content: fakeBinary}
 	s.builder = &fakeBuilder{docker: s.runtime}
@@ -371,19 +373,20 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 			}
 			return e
 		},
-		DashboardKey:  func() string { return dashtls.KeyPin(s.srv.Certificate()) },
-		DashboardPort: "8443",
-		DailyTicks:    s.dailyTicks,
-		BackupTicks:   s.backupTicks,
-		IdleTicks:     s.idleTicks,
-		NodeTicks:     s.nodeTicks,
-		UsageTicks:    s.usageTicks,
-		RefreshTicks:  s.refreshTicks,
-		ReleaseTicks:  s.releaseTicks,
-		After:         s.clock.After,
-		SettleAfter:   s.settleAfter,
-		BuildLimit:    cfg.buildLimit,
-		HashAfter:     s.hashWait.After,
+		DashboardKey:     func() string { return dashtls.KeyPin(s.srv.Certificate()) },
+		DashboardPort:    "8443",
+		DailyTicks:       s.dailyTicks,
+		BackupTicks:      s.backupTicks,
+		IdleTicks:        s.idleTicks,
+		NodeTicks:        s.nodeTicks,
+		UsageTicks:       s.usageTicks,
+		RefreshTicks:     s.refreshTicks,
+		ReleaseTicks:     s.releaseTicks,
+		UpgradePollTicks: s.upgradePollTicks,
+		After:            s.clock.After,
+		SettleAfter:      s.settleAfter,
+		BuildLimit:       cfg.buildLimit,
+		HashAfter:        s.hashWait.After,
 	}
 	if cfg.installationBackupCapture != nil {
 		s.installationBackupTicks = make(chan time.Time)

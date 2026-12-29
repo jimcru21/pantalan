@@ -218,7 +218,7 @@ func (h *handler) changeVolumeSet(action string) http.HandlerFunc {
 
 func (h *handler) allowVolumeRestoreChange(w http.ResponseWriter, r *http.Request) bool {
 	if recovery := h.deps.Recovery; recovery != nil {
-		if err := recovery.CheckVolumeRestore(r.Context()); err != nil {
+		if err := recovery.CheckVolumeRestore(r.Context(), r.PathValue("id")); err != nil {
 			h.writeError(w, err)
 			return false
 		}

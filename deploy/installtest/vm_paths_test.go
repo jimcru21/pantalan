@@ -69,6 +69,8 @@ func TestVMInstallRebootUpgradeUninstallPurge(t *testing.T) {
 			}},
 			{"upgrade", func(t *testing.T) {
 				needNewerRelease(t) // the release gate upgrades from the previous release instead
+				prepareVerifiedUpgrade(t, n)
+				previous := localRecoverySource(t, n)
 				r := installer{release: newerTag}.run(t, n)
 				if r.Code != 0 {
 					t.Fatalf("upgrade exited %d", r.Code)
@@ -76,6 +78,7 @@ func TestVMInstallRebootUpgradeUninstallPurge(t *testing.T) {
 				if from, to := parseUpgradeSummary(t, r.Output()); from != tag || to != newerTag {
 					t.Errorf("the summary says Upgraded %s → %s, want %s → %s", from, to, tag, newerTag)
 				}
+				assertLocalRecoveryPoint(t, n, tag, previous)
 				want.Version = newerTag
 				assertInstalled(t, n, want)
 				if got := openDashboard(t, dashboard, want.Fingerprint, session); got != http.StatusOK {
@@ -122,38 +125,41 @@ func TestVMInstallRebootUpgradeUninstallPurge(t *testing.T) {
 func TestVMIPv6NoWithAGlobalAddressStagesTheFirewall(t *testing.T) {
 	t.Parallel()
 	vmOnly(t)
-	forEachDistro(t, func(t *testing.T, d Distro) {
-		n := substrate.Boot(t, d, Bare)
-		r := n.Run(t, Cmd{Script: `set -e
+	forEachDistro(t, checkVMIPv6StagesFirewall)
+}
+
+func checkVMIPv6StagesFirewall(t *testing.T, d Distro) {
+	t.Helper()
+	n := substrate.Boot(t, d, Bare)
+	r := n.Run(t, Cmd{Script: `set -e
 			command -v ufw >/dev/null || { apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -y -q ufw; } >/dev/null
 			sed -i 's/^IPV6=.*/IPV6=no/' /etc/default/ufw
 			grep -qx 'IPV6=no' /etc/default/ufw
 			dev=$(ip -o route show default | awk '{print $5; exit}')
 			ip -6 addr add 2001:db8:53::2/64 dev "$dev" nodad
 			ip -6 addr show scope global | grep -q 2001:db8:53::2`, Timeout: 5 * time.Minute})
-		if r.Code != 0 {
-			t.Fatalf("setting up IPV6=no with a global address exited %d:\n%s", r.Code, r.Output())
-		}
-		defaultsBefore := sh(t, n, "cat /etc/default/ufw")
+	if r.Code != 0 {
+		t.Fatalf("setting up IPV6=no with a global address exited %d:\n%s", r.Code, r.Output())
+	}
+	defaultsBefore := sh(t, n, "cat /etc/default/ufw")
 
-		r = installer{}.run(t, n, "--admin-user", "alice")
-		if r.Code != 0 {
-			t.Fatalf("install exited %d, want 0: a staged firewall is still a working install", r.Code)
-		}
-		s := parseSummary(t, r.Output())
-		assertFirewallLine(t, r.Output(), "ufw NOT enabled (IPV6=no in /etc/default/ufw on a Node with a global IPv6 address): rules are staged; check SSH, then run: ufw --force enable")
-		assertInstalled(t, n, installed{
-			Version:       tag,
-			DashboardPort: 8443,
-			Fingerprint:   s.Fingerprint,
-			AdminUser:     "alice",
-			AdminPassword: s.AdminPassword,
-			Firewall:      firewall{State: ufwStaged},
-		})
-		if got := sh(t, n, "cat /etc/default/ufw"); got != defaultsBefore {
-			t.Errorf("the installer changed /etc/default/ufw")
-		}
+	r = installer{}.run(t, n, "--admin-user", "alice")
+	if r.Code != 0 {
+		t.Fatalf("install exited %d, want 0: a staged firewall is still a working install", r.Code)
+	}
+	s := parseSummary(t, r.Output())
+	assertFirewallLine(t, r.Output(), "ufw NOT enabled (IPV6=no in /etc/default/ufw on a Node with a global IPv6 address): rules are staged; check SSH, then run: ufw --force enable")
+	assertInstalled(t, n, installed{
+		Version:       tag,
+		DashboardPort: 8443,
+		Fingerprint:   s.Fingerprint,
+		AdminUser:     "alice",
+		AdminPassword: s.AdminPassword,
+		Firewall:      firewall{State: ufwStaged},
 	})
+	if got := sh(t, n, "cat /etc/default/ufw"); got != defaultsBefore {
+		t.Errorf("the installer changed /etc/default/ufw")
+	}
 }
 
 // Snap Docker on Ubuntu 24.04 (containers can't run snapd): the installer
@@ -163,26 +169,31 @@ func TestVMSnapDockerAbortsAndIsLeftAlone(t *testing.T) {
 	vmOnly(t)
 	forEachDistro(t, func(t *testing.T, d Distro) {
 		onlyOn(t, d, "ubuntu-24.04")
-		n := substrate.Boot(t, d, Bare)
-		r := n.Run(t, Cmd{Script: `set -e
+		checkVMSnapDockerRefusal(t, d)
+	})
+}
+
+func checkVMSnapDockerRefusal(t *testing.T, d Distro) {
+	t.Helper()
+	n := substrate.Boot(t, d, Bare)
+	r := n.Run(t, Cmd{Script: `set -e
 			snap wait system seed.loaded
 			snap install docker >/dev/null
 			for i in $(seq 60); do /snap/bin/docker version >/dev/null 2>&1 && break; sleep 1; done
 			/snap/bin/docker version --format '{{.Server.Version}}'`, Timeout: 10 * time.Minute})
-		if r.Code != 0 {
-			t.Fatalf("installing snap Docker exited %d:\n%s", r.Code, r.Output())
-		}
-		const snapState = "snap list docker; /snap/bin/docker version --format '{{.Server.Version}}'"
-		before, snapBefore := hostState(t, n), sh(t, n, snapState)
+	if r.Code != 0 {
+		t.Fatalf("installing snap Docker exited %d:\n%s", r.Code, r.Output())
+	}
+	const snapState = "snap list docker; /snap/bin/docker version --format '{{.Server.Version}}'"
+	before, snapBefore := hostState(t, n), sh(t, n, snapState)
 
-		r = installer{}.run(t, n, "--admin-user", "alice")
+	r = installer{}.run(t, n, "--admin-user", "alice")
 
-		assertFailedNaming(t, r, "snap", "Pantalan never removes a Docker for you", "Docker CE")
-		assertUntouched(t, n, before)
-		if got := sh(t, n, snapState); got != snapBefore {
-			t.Errorf("the snap Docker changed:\nbefore:\n%s\nafter:\n%s", snapBefore, got)
-		}
-	})
+	assertFailedNaming(t, r, "snap", "Pantalan never removes a Docker for you", "Docker CE")
+	assertUntouched(t, n, before)
+	if got := sh(t, n, snapState); got != snapBefore {
+		t.Errorf("the snap Docker changed:\nbefore:\n%s\nafter:\n%s", snapBefore, got)
+	}
 }
 
 // An operator on the previous published release runs the new install.sh:
@@ -193,47 +204,107 @@ func TestUpgradeFromThePreviousRelease(t *testing.T) {
 	if previousTag == "" {
 		t.Skip(noPreviousReason)
 	}
+	sources := exactUpgradeSources
+	if len(sources) == 0 {
+		sources = []string{previousTag}
+	}
 	forEachDistro(t, func(t *testing.T, d Distro) {
-		n := substrate.Boot(t, d, Bare)
-		r := installer{published: previousTag}.run(t, n, "--admin-user", "alice")
-		if r.Code != 0 {
-			t.Fatalf("installing the published %s exited %d", previousTag, r.Code)
+		for _, from := range sources {
+			t.Run(from, func(t *testing.T) { upgradeFromPublished(t, d, from) })
 		}
-		first := parseSummary(t, r.Output())
-		// Not assertBinaryVersion: a release before the Railpack pin installs no railpack.
-		if got := sh(t, n, "/usr/local/bin/pantalan version"); got != previousTag {
-			t.Errorf("pantalan version = %q, want the published %q", got, previousTag)
-		}
-		// shortcut: no planted App, since v0.1.0 has no Projects API and migration
-		// 0003 drops its Apps by design; plant one again once the previous release has Projects.
+	})
+}
 
-		sh(t, n, `ufw disable
+func upgradeFromPublished(t *testing.T, d Distro, previousTag string) {
+	t.Helper()
+	n := substrate.Boot(t, d, Bare)
+	r := installer{published: previousTag}.run(t, n, "--admin-user", "alice")
+	if r.Code != 0 {
+		t.Fatalf("installing the published %s exited %d", previousTag, r.Code)
+	}
+	first := parseSummary(t, r.Output())
+	if newerTag != "" {
+		r := (installer{release: newerTag}).run(t, n)
+		assertFailedNaming(t, r, "Cannot Upgrade directly", previousTag, newerTag, tag, "Nothing was changed")
+		sh(t, n, "test \"$(pantalan version)\" = "+shellQuote(previousTag))
+		assertServiceRunning(t, n)
+		sh(t, n, "test \"$(pantalan admin show)\" = alice")
+		assertAdminSignsIn(t, net.JoinHostPort(n.Addr(), "8443"), installed{
+			AdminUser: "alice", AdminPassword: first.AdminPassword,
+			Fingerprint: first.Fingerprint,
+		})
+	}
+	// Not assertBinaryVersion: a release before the Railpack pin installs no railpack.
+	if got := sh(t, n, "/usr/local/bin/pantalan version"); got != previousTag {
+		t.Errorf("pantalan version = %q, want the published %q", got, previousTag)
+	}
+	// shortcut: no planted App, since v0.1.0 has no Projects API and migration
+	// 0003 drops its Apps by design; plant one again once the previous release has Projects.
+
+	sh(t, n, `ufw disable
 			ufw delete allow 22/tcp
 			ufw allow from 192.0.2.1 to any port 22 proto tcp comment office`)
-		before := operatorRules(t, n)
+	before := operatorRules(t, n)
+	if tag != bootstrapTag {
+		prepareVerifiedUpgrade(t, n)
+	}
+	previous := localRecoverySource(t, n)
+	legacy := false
+	if tag == bootstrapTag {
+		gate := n.Run(t, Cmd{Script: "pantalan local-recovery work-lock"})
+		legacy = gate.Code != 0 || strings.TrimSpace(gate.Stdout) != "pantalan-upgrade-lock-v1"
+		if legacy {
+			assertFailedNaming(t, installer{}.run(t, n), "stop pantalan.service", "Nothing was changed")
+			assertServiceRunning(t, n)
+			sh(t, n, "systemctl stop pantalan.service")
+		}
+	}
 
-		r = installer{}.run(t, n)
-		if r.Code != 0 {
-			t.Fatalf("upgrade from %s exited %d", previousTag, r.Code)
-		}
-		if from, to := parseUpgradeSummary(t, r.Output()); from != previousTag || to != tag {
-			t.Errorf("the summary says Upgraded %s → %s, want %s → %s", from, to, previousTag, tag)
-		}
-		if line := summaryField(t, r.Output(), "firewall"); !strings.HasPrefix(line, "off, and left so (ufw is inactive); ") {
-			t.Errorf("the summary does not say ufw was left off: %q", line)
-		}
-		if after := operatorRules(t, n); after != before {
-			t.Errorf("the Upgrade changed the Admin's rules from\n%s\nto\n%s", before, after)
-		}
-		assertInstalled(t, n, installed{
-			Version:       tag,
-			DashboardPort: 8443,
-			Fingerprint:   first.Fingerprint,
-			AdminUser:     "alice",
-			AdminPassword: first.AdminPassword,
-			Firewall:      firewall{State: ufwStaged, SSH: []int{}},
-		})
+	r = installer{}.run(t, n)
+	if r.Code != 0 {
+		t.Fatalf("upgrade from %s exited %d", previousTag, r.Code)
+	}
+	if from, to := parseUpgradeSummary(t, r.Output()); from != previousTag || to != tag {
+		t.Errorf("the summary says Upgraded %s → %s, want %s → %s", from, to, previousTag, tag)
+	}
+	if line := summaryField(t, r.Output(), "firewall"); !strings.HasPrefix(line, "off, and left so (ufw is inactive); ") {
+		t.Errorf("the summary does not say ufw was left off: %q", line)
+	}
+	if after := operatorRules(t, n); after != before {
+		t.Errorf("the Upgrade changed the Admin's rules from\n%s\nto\n%s", before, after)
+	}
+	point := assertLocalRecoveryPoint(t, n, previousTag, previous)
+	t.Logf("SQLite migration snapshots after the Upgrade: %s", sh(t, n,
+		`find /var/lib/pantalan -maxdepth 1 -name 'pantalan.db.bak-*' -printf '%f\n'`))
+	assertInstalled(t, n, installed{
+		Version:       tag,
+		DashboardPort: 8443,
+		Fingerprint:   first.Fingerprint,
+		AdminUser:     "alice",
+		AdminPassword: first.AdminPassword,
+		Firewall:      firewall{State: ufwStaged, SSH: []int{}},
 	})
+	if legacy {
+		shEnv(t, n, `set -eu
+ printf '%s\n' "$POINT" | unshare -n /usr/local/sbin/pantalan-recover restore "$POINT"
+ ! systemctl is-active --quiet pantalan.service
+ test "$(pantalan version)" = "$SOURCE"`, "POINT="+point.ID, "SOURCE="+previousTag)
+		if got := localRecoverySource(t, n); got != previous {
+			t.Fatal("offline legacy recovery did not restore the exact source")
+		}
+		if vm, ok := n.(*vm); ok {
+			vm.Reboot(t)
+			sh(t, n, "! systemctl is-active --quiet pantalan.service")
+		}
+		r := installer{}.run(t, n)
+		if r.Code != 0 || !strings.Contains(r.Output(), "Pantalan is in Recovery Mode") {
+			t.Fatalf("retrying the designated bootstrap did not start Recovery Mode: %s", r.Output())
+		}
+		status, body := api(t, n, "GET", "/api/v1/recovery")
+		if status != 200 || !strings.Contains(body, `"recovery_mode":true`) {
+			t.Fatal("the bootstrap retry entered ordinary startup")
+		}
+	}
 }
 
 // assertUfwRulesLoaded: ufw is running and its user rules for ports are in

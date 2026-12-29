@@ -41,6 +41,13 @@ _Avoid_: Version (alone), build, tag
 Pantalan, on the **Node** it is installed on, moving to a newer **Release**: when the **Admin** asks, or on its own once a day when the Admin has turned automatic Upgrades on. It waits for running builds, **Backups** and restores, never moves to an older Release and leaves that Node's Docker alone; added Nodes' Node agents follow on their own. Docker's daily package upgrade on an added Node is part of a **Node refresh**, not an Upgrade.
 _Avoid_: Update, self-update, auto-update
 
+**Supported Upgrade path**:
+The sequence of **Releases** an **Admin** can follow from the installed **Release** to a target **Release**, including any required intermediate steps.
+
+**Local recovery point**:
+A copy of Pantalan's **Release**, state, configuration and identity kept on its **Node** immediately before an **Upgrade**. It lets the **Admin** recover that installation without reverting **Volume** files or **Database** contents.
+_Avoid_: Installation Backup, migration snapshot, Deployment rollback
+
 **Node refresh**:
 Pantalan bringing what it runs on an added **Node** up to date: Docker's packages, and on the **Build Node** what builds with them. Once a day on its own, and on the Build Node also when the **Admin** asks. Not an **Upgrade**.
 _Avoid_: Docker upgrade, Node update
@@ -104,8 +111,12 @@ _Avoid_: Admin Token, recovery password
 The material the **Admin** keeps off the **Node** to identify, retrieve, verify and decrypt an **Installation Backup**. Its **Recovery Key** and trusted signing fingerprint also let the Admin verify and decrypt **Volume Backups** from that installation; it does not include credentials for the backup destination.
 _Avoid_: Installation Backup, Recovery Key
 
+**Verification receipt**:
+A signed statement from a verifier trusted by the **Admin** that it successfully checked a specific **Installation Backup** off the **Node** at a particular time. It does not guarantee that the copy is still available.
+_Avoid_: Upload confirmation, backup status
+
 **Recovery Mode**:
-The state of a restored Pantalan installation while the **Admin** checks its **Nodes** and workloads against the **Installation Backup**. Automatic changes remain suspended until the Admin completes recovery.
+The state of a restored Pantalan installation while the **Admin** checks its **Nodes** and workloads against the **Installation Backup** or **Local recovery point**. Automatic changes remain suspended until the Admin completes recovery.
 _Avoid_: Maintenance mode, safe mode
 
 **Backup**:
@@ -269,7 +280,7 @@ _Avoid_: Certificate (for the Dashboard), TLS cert
 ### Notifications
 
 **Notification**:
-A short message Pantalan keeps for the **Admin**, and sends to the **Notification Webhook** when one is set, when something fails while nobody is watching: a **Deployment** fails, a scheduled **Backup** fails or can't start, a **Certificate** or the **Dashboard certificate** can't be obtained or renewed, a **Domain**'s DNS record can't be kept pointing at its **Public IP** through the **Cloudflare Connection**, a **Database** or an **App** is killed for running out of memory, a **Node**'s status gets worse, an added Node that can't be reached included, a **Build Node**'s setup fails, or an automatic **Upgrade** fails. A restore, or a **Backup** the Admin asks for, makes none when it fails: the Admin is watching it. The same failure of the same thing makes at most one Notification an hour. The Admin reads them in the Dashboard, which shows each one as it happens and counts the ones not yet seen; Pantalan keeps only the newest hundred.
+A short message Pantalan keeps for the **Admin**, and sends to the **Notification Webhook** when one is set, when a **Deployment** fails, a scheduled **Backup** fails or can't start, a **Certificate** or the **Dashboard certificate** can't be obtained or renewed, a **Domain**'s DNS record can't be kept pointing at its **Public IP** through the **Cloudflare Connection**, a **Database** or an **App** is killed for running out of memory, a **Node**'s status gets worse, an added Node that can't be reached included, a **Build Node**'s setup fails, or a failed **Upgrade** suspends automatic Upgrades, even if the Admin started it over SSH or in the **Dashboard**. A restore, or a **Backup** the Admin asks for, makes none when it fails: the Admin is watching it. The same failure of the same thing makes at most one Notification an hour. The Admin reads them in the Dashboard, which shows each one as it happens and counts the ones not yet seen; Pantalan keeps only the newest hundred.
 _Avoid_: Alert, alarm, ping
 
 **Cleared Notification**:

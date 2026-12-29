@@ -79,6 +79,39 @@ func (s *NodeService) replace(id string, link NodeLink, r *replacement) {
 	}
 }
 
+func (s *NodeService) recoveryAgent(id string) (version, replacing string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	version = s.recoveryVersions[id]
+	if r := s.replacing[id]; r != nil {
+		if r.err != nil {
+			replacing = r.err.Error()
+		} else {
+			replacing = "Replacing the Node agent; wait for it to reconnect."
+		}
+	}
+	return version, replacing
+}
+
+// reconcileRecoveryAgent changes only the authenticated Node agent binary.
+func (s *NodeService) reconcileRecoveryAgent(id, observed string) (same bool, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	link := s.links[id]
+	version := s.recoveryVersions[id]
+	if link == nil || version == "" || version != observed {
+		return false, recoveryBlocked("refresh the Node inspection and confirm its connected agent Release")
+	}
+	if version == s.agents.Version {
+		return true, nil
+	}
+	if r := s.replacing[id]; r != nil && r.err == nil {
+		return false, recoveryBlocked("the Node agent is already being replaced; wait for it to reconnect")
+	}
+	s.versionLocked(id, version, link)
+	return false, nil
+}
+
 // sendBinary sends Pantalan's binary over link with its SHA-256, which
 // the Node agent checks it against.
 func (s *NodeService) sendBinary(link NodeLink) error {

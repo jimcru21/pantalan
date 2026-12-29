@@ -21,19 +21,33 @@ var (
 	// newerTag is the release after tag (N+1), for the upgrade and
 	// downgrade paths; empty when only one release is served (see
 	// startReleaseServer).
-	newerTag string
-	// previousTag is the newest published release older than tag, which
-	// the VM tier upgrades from; empty (with noPreviousReason saying why)
-	// while none is known.
+	newerTag     string
+	bootstrapTag string
+	captureTags  []string // extra local-only fixture Releases for retention
+	// previousTag is the newest published Release accepted by the exact
+	// candidate, or the declared published predecessor of a fixture.
 	previousTag, noPreviousReason string
+	exactUpgradeSources           []string
 )
 
 func TestMain(m *testing.M) {
 	os.Exit(func() int {
+		if os.Getenv("INSTALLTEST_QUALIFICATION_BASELINE") != "" || os.Getenv("INSTALLTEST_QUALIFICATION_BASELINE_DIR") != "" {
+			if os.Getenv("INSTALLTEST_QUALIFICATION_BASELINE") == "" || os.Getenv("INSTALLTEST_QUALIFICATION_BASELINE_DIR") == "" ||
+				os.Getenv("INSTALLTEST_RELEASE_DIR") == "" || os.Getenv("INSTALLTEST_RELEASE_TAG") != "v1.0.0" ||
+				os.Getenv("INSTALLTEST_SUBSTRATE") != "vm" || os.Getenv("INSTALLTEST_VM_REQUIRED") != "1" {
+				fmt.Fprintln(os.Stderr, "installtest: qualification needs mandatory KVM, the published baseline tag and both exact asset directories")
+				return 1
+			}
+		}
 		// VM tests can upgrade from the latest published release to a fake one.
 		published, publishedKnown := os.LookupEnv("INSTALLTEST_PUBLISHED_TAGS")
 		publishedTags := strings.Fields(published)
 		tags := fakeReleaseTags(publishedTags)
+		if os.Getenv("INSTALLTEST_LOCAL_RECOVERY") == "1" && os.Getenv("INSTALLTEST_RELEASE_DIR") == "" {
+			tags = append(tags, fakeReleaseTags(tags)...)
+		}
+		previousTag = previousRelease(publishedTags, tags[0])
 		fixtureDir, useFixtures := os.LookupEnv("INSTALLTEST_FIXTURES_DIR")
 		buildDir, buildFixtures := os.LookupEnv("INSTALLTEST_BUILD_FIXTURES_DIR")
 		if (useFixtures || buildFixtures) && os.Getenv("INSTALLTEST_RELEASE_DIR") != "" || useFixtures && buildFixtures {
@@ -42,7 +56,7 @@ func TestMain(m *testing.M) {
 		}
 		if buildFixtures {
 			start := time.Now()
-			if err := prepareFixtures(buildDir, tags); err != nil {
+			if err := prepareFixtures(buildDir, tags, previousTag); err != nil {
 				fmt.Fprintln(os.Stderr, "installtest: prepare fixtures:", err)
 				return 1
 			}
@@ -93,22 +107,44 @@ func TestMain(m *testing.M) {
 		}
 		defer os.RemoveAll(root)
 		start := time.Now()
-		release, tags, err = startReleaseServer(root, substrate.HostAddr(), fixtureOrigin, tags)
+		release, tags, err = startReleaseServer(root, substrate.HostAddr(), fixtureOrigin, tags, previousTag, publishedTags)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "installtest: fake release:", err)
 			return 1
 		}
 		defer release.Close()
 		tag = tags[0]
+		bootstrapTag = fixtureBootstrap(tag)
+		if len(tags) == 4 {
+			captureTags = tags
+		}
 		if len(tags) > 1 {
 			newerTag = tags[1]
 		}
-		previousTag = previousRelease(publishedTags, tag)
+		if dir := os.Getenv("INSTALLTEST_RELEASE_DIR"); dir != "" {
+			policy, err := os.ReadFile(filepath.Join(dir, "upgrade-path"))
+			fields := strings.Fields(string(policy))
+			if err != nil || len(fields) < 2 || fields[0] != tag {
+				fmt.Fprintln(os.Stderr, "installtest: the exact candidate has no valid upgrade-path")
+				return 1
+			}
+			bootstrapTag = fields[1]
+			if publishedKnown {
+				for _, from := range fields[2:] {
+					if !slices.Contains(publishedTags, from) {
+						fmt.Fprintf(os.Stderr, "installtest: declared source %s for %s is not published\n", from, tag)
+						return 1
+					}
+					exactUpgradeSources = append(exactUpgradeSources, from)
+				}
+			}
+			previousTag = previousRelease(exactUpgradeSources, tag)
+		}
 		switch {
 		case !publishedKnown:
 			noPreviousReason = "INSTALLTEST_PUBLISHED_TAGS is unset, so no published release is known to upgrade from"
 		case previousTag == "":
-			noPreviousReason = "no release older than " + tag + " is published yet"
+			noPreviousReason = "no published starting Release is declared by " + tag
 		}
 		fmt.Fprintf(os.Stderr, "installtest: fake releases %s for %s ready at %s in %s\n",
 			strings.Join(tags, ", "), strings.Join(arches, "+"), release.addr, time.Since(start).Round(time.Second))

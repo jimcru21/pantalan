@@ -31,11 +31,13 @@ type RecoveryInspection struct {
 }
 
 type RecoveryNodeInspection struct {
-	NodeID    string                   `json:"node_id"`
-	Role      domain.NodeRole          `json:"role"`
-	State     domain.NodeState         `json:"state"`
-	Status    RecoveryInventoryStatus  `json:"status"`
-	Inventory domain.RecoveryInventory `json:"inventory"`
+	NodeID       string                   `json:"node_id"`
+	Role         domain.NodeRole          `json:"role"`
+	State        domain.NodeState         `json:"state"`
+	Status       RecoveryInventoryStatus  `json:"status"`
+	Inventory    domain.RecoveryInventory `json:"inventory"`
+	AgentRelease string                   `json:"agent_release,omitempty"`
+	AgentUpdate  string                   `json:"agent_update,omitempty"`
 }
 
 type RecoveryObservedContainer struct {
@@ -64,15 +66,21 @@ type RecoveryAppInspection struct {
 	MissingVolumeIDs    []string                    `json:"missing_volume_ids"`
 	RemovedVolumeIDs    []string                    `json:"removed_volume_ids"`
 	RestoredStopped     bool                        `json:"restored_stopped,omitempty"`
+	SavedStopped        bool                        `json:"saved_stopped,omitempty"`
+	Idle                bool                        `json:"idle,omitempty"`
+	BlockedNodeID       string                      `json:"blocked_node_id,omitempty"`
 }
 
 type RecoveryDatabaseInspection struct {
-	DatabaseID    string                      `json:"database_id"`
-	NodeID        string                      `json:"node_id"`
-	Status        RecoveryInventoryStatus     `json:"status"`
-	Observed      []RecoveryObservedContainer `json:"observed"`
-	VolumeName    string                      `json:"volume_name,omitempty"`
-	VolumePresent bool                        `json:"volume_present"`
+	DatabaseID       string                      `json:"database_id"`
+	NodeID           string                      `json:"node_id"`
+	Status           RecoveryInventoryStatus     `json:"status"`
+	Observed         []RecoveryObservedContainer `json:"observed"`
+	VolumeName       string                      `json:"volume_name,omitempty"`
+	VolumePresent    bool                        `json:"volume_present"`
+	SavedStopped     bool                        `json:"saved_stopped,omitempty"`
+	BlockedNodeID    string                      `json:"blocked_node_id,omitempty"`
+	CredentialStatus string                      `json:"credential_status,omitempty"`
 }
 
 // InspectRecovery compares saved placement and identities to read-only
@@ -174,6 +182,7 @@ func inspectRecovery(ctx context.Context, store RecoveryInventoryStore, inventor
 	for _, app := range apps {
 		a := RecoveryAppInspection{
 			AppID: app.ID, NodeID: recoveryNodeID(app.NodeID), Observed: []RecoveryObservedContainer{}, FencedSourceNodeIDs: app.FencedVolumeNodes,
+			SavedStopped:        app.RunState == domain.AppStopped,
 			ExpectedVolumeNames: []string{}, MissingVolumeIDs: []string{}, RemovedVolumeIDs: []string{},
 		}
 		deps, err := store.ListDeployments(ctx, app.ID)
@@ -244,7 +253,7 @@ func inspectRecovery(ctx context.Context, store RecoveryInventoryStore, inventor
 		result.Apps = append(result.Apps, a)
 	}
 	for _, db := range dbs {
-		d := RecoveryDatabaseInspection{DatabaseID: db.ID, NodeID: recoveryNodeID(db.NodeID), Observed: []RecoveryObservedContainer{}}
+		d := RecoveryDatabaseInspection{DatabaseID: db.ID, NodeID: recoveryNodeID(db.NodeID), Observed: []RecoveryObservedContainer{}, SavedStopped: db.State == domain.DatabaseStopped}
 		n := placement(d.NodeID)
 		d.Status = n.Status
 		if d.Status == RecoveryAvailable {
