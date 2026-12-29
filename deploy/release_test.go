@@ -24,7 +24,8 @@ func TestCheckTagAcceptsOnlyPlainReleaseTags(t *testing.T) {
 		}
 	}
 	for _, tag := range []string{
-		"v1.2.3-rc1", "v1.2.3+build", "1.2.3", "v1.2", "v1.2.3.4", "v1..3", "V1.2.3", "v1.2.3\nv1.2.3", "",
+		"v1.2.3-rc1", "v1.2.3+build", "1.2.3", "v1.2", "v1.2.3.4", "v1..3", "V1.2.3", "v1.2.3\nv1.2.3",
+		"v01.0.0", "v1.00.0", "v1.0.00", "",
 	} {
 		r := releaseScript(t, "", "check-tag", tag)
 		if r.code == 0 {
@@ -32,6 +33,20 @@ func TestCheckTagAcceptsOnlyPlainReleaseTags(t *testing.T) {
 		}
 		if !strings.Contains(r.stderr, "vX.Y.Z") {
 			t.Errorf("check-tag %q: stderr %q doesn't name the vX.Y.Z form", tag, r.stderr)
+		}
+	}
+}
+
+func TestPreparePolicyBindsV1ToTheDesignatedBaseline(t *testing.T) {
+	const baseline = "v0.9.4"
+	r := releaseScript(t, "", "prepare-policy", "v1.0.0", baseline, baseline)
+	if r.code != 0 || r.stdout != "v1.0.0 v0.9.4 v0.9.4\n" {
+		t.Fatalf("prepare-policy = %+v, want the selected baseline as the only source", r)
+	}
+	for _, from := range [][]string{nil, {"v0.9.5"}, {baseline, "v0.9.3"}} {
+		r := releaseScript(t, "", append([]string{"prepare-policy", "v1.0.0", baseline}, from...)...)
+		if r.code == 0 || !strings.Contains(r.stderr, "must accept only the designated baseline "+baseline) {
+			t.Errorf("prepare-policy with %v = %+v, want refusal naming %s", from, r, baseline)
 		}
 	}
 }
@@ -45,7 +60,7 @@ func TestBuildWritesTheReleaseAssets(t *testing.T) {
 		t.Fatalf("build: exit %d; stderr:\n%s", r.code, r.stderr)
 	}
 
-	want := []string{"SHA256SUMS", "install.sh", "pantalan_v1.2.3_linux_amd64", "pantalan_v1.2.3_linux_arm64"}
+	want := []string{"SHA256SUMS", "install.sh", "pantalan_v1.2.3_linux_amd64", "pantalan_v1.2.3_linux_arm64", "upgrade-path"}
 	if got := fileNames(t, dir); !slices.Equal(got, want) {
 		t.Fatalf("assets = %q, want %q", got, want)
 	}
@@ -121,8 +136,12 @@ func TestBuildWritesTheReleaseAssets(t *testing.T) {
 			t.Error("install.sh doesn't set DEFAULT_VERSION=v1.2.3")
 		}
 		src := readFile(t, filepath.Join(repo, "deploy", "install.sh"))
-		if want := strings.Replace(src, "@VERSION@", "v1.2.3", 1); script != want {
-			t.Error("install.sh differs from deploy/install.sh by more than the baked version")
+		policy := readFile(t, filepath.Join(dir, "upgrade-path"))
+		if policy != "v1.2.3 v0.9.4 v1.2.2\n" {
+			t.Errorf("upgrade-path = %q, want the prepared target, baseline and source", policy)
+		}
+		if want := strings.NewReplacer("@VERSION@", "v1.2.3", "@UPGRADE_PATH@", strings.TrimSuffix(policy, "\n")).Replace(src); script != want {
+			t.Error("install.sh differs from deploy/install.sh by more than the baked version and policy")
 		}
 	})
 
@@ -164,7 +183,15 @@ func TestBuildRefusesWhatWouldShipAWrongRelease(t *testing.T) {
 		builds   bool // whether it gets as far as building
 	}{
 		{name: "pre-release tag", checkout: "v1.2.3-rc1", build: "v1.2.3-rc1", stderr: "vX.Y.Z"},
-		{name: "checkout at another tag", checkout: "v1.2.3", build: "v1.2.4", stderr: "want v1.2.4", builds: true},
+		{name: "policy for another tag", checkout: "v1.2.3", build: "v1.2.4", stderr: "must declare v1.2.4"},
+		{
+			name: "checkout at another tag", checkout: "v1.2.3", build: "v1.2.4", stderr: "want v1.2.4", builds: true,
+			edit: func(t *testing.T, repo string) {
+				if err := os.WriteFile(filepath.Join(repo, "deploy", "upgrade-path"), []byte("v1.2.4 v0.9.4 v1.2.3\n"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			},
+		},
 		{
 			name: "uncommitted change", checkout: "v1.2.3", build: "v1.2.3", stderr: "want v1.2.3", builds: true,
 			after: func(t *testing.T, repo string) {
@@ -303,6 +330,9 @@ func taggedCheckout(t *testing.T, tag string, edit func(t *testing.T, repo strin
 		if info.Mode().IsRegular() {
 			copyFile(t, filepath.Join("..", name), filepath.Join(repo, name))
 		}
+	}
+	if err := os.WriteFile(filepath.Join(repo, "deploy", "upgrade-path"), []byte(tag+" v0.9.4 v1.2.2\n"), 0o644); err != nil {
+		t.Fatal(err)
 	}
 	if edit != nil {
 		edit(t, repo)

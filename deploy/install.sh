@@ -23,6 +23,7 @@ set -eu
 # The release this script installs by default. release.yml replaces the
 # placeholder with the release's tag; an unreplaced copy needs --version.
 DEFAULT_VERSION=@VERSION@
+RELEASE_POLICY='@UPGRADE_PATH@'
 
 REPO_URL=https://github.com/jimcru21/pantalan
 INSTALL_URL=$REPO_URL/releases/latest/download/install.sh
@@ -96,6 +97,7 @@ TMP_DIR=
 TEE_PID=
 VERSION=
 UPGRADED_FROM=       # the older version installed before, on an upgrade
+UPGRADE_RECEIPT_EXEMPT=0 # set only after accepting the source of a bootstrap Upgrade
 ARCH=
 OS_ID=
 OS_CODENAME=
@@ -512,8 +514,6 @@ preflight() {
 	check_arch
 	check_systemd
 	check_tools
-	resolve_version
-	compare_installed_version
 	classify_docker
 	check_port "$(proxy_port)" "the app proxy needs it"
 	check_port "$(proxy_tls_port)" "Pantalan keeps it for app HTTPS"
@@ -578,13 +578,42 @@ compare_installed_version() {
 		say "Pantalan $VERSION is installed: repairing anything missing."
 		return 0
 	fi
-	cv_newest=$(printf '%s\n%s\n' "$cv_installed" "$VERSION" | sort -V | tail -n 1)
+	cv_newest=$(printf '%s\n%s\n' "$cv_installed" "$VERSION" | LC_ALL=C sort -V | tail -n 1)
 	if [ "$cv_newest" = "$VERSION" ]; then
+		check_upgrade_path "$cv_installed"
 		UPGRADED_FROM=$cv_installed
 		say "Pantalan $cv_installed is installed: upgrading to $VERSION."
+		if [ "$UPGRADE_RECEIPT_EXEMPT" -eq 1 ]; then
+			say "This is a supported Upgrade into the bootstrap Release."
+		fi
 		return 0
 	fi
 	refuse_downgrade "$cv_installed"
+}
+
+# The policy is baked into the target installer and is never supplied by
+# the caller, including the root runner or an older Pantalan binary.
+check_upgrade_path() {
+	cup_from=$1
+	# Release preparation validates these literal words; do not evaluate them.
+	# shellcheck disable=SC2086
+	set -- $RELEASE_POLICY
+	[ "${1:-}" = "$VERSION" ] && [ -n "${2:-}" ] ||
+		die "$VERSION has no declared Upgrade policy. Nothing was changed."
+	cup_bootstrap=$2
+	shift 2
+	for cup_source in "$@"; do
+		if [ "$cup_source" = "$cup_from" ]; then
+			if [ "$VERSION" = "$cup_bootstrap" ]; then
+				UPGRADE_RECEIPT_EXEMPT=1
+			fi
+			return 0
+		fi
+	done
+	if [ "$#" -eq 0 ]; then
+		die "No supported Upgrade path from $cup_from to $VERSION: $VERSION accepts no starting Releases. Nothing was changed."
+	fi
+	die "Cannot Upgrade directly from $cup_from to $VERSION. First reach a supported starting Release ($*); see $REPO_URL/releases/tag/$VERSION for the required steps. Nothing was changed."
 }
 
 # refuse_downgrade INSTALLED: stops, saying how to roll back by hand from a
@@ -779,6 +808,11 @@ run_release_installer() (
 		die "checksum mismatch for install.sh in $VERSION. Nothing was installed."
 	grep -Fxq "DEFAULT_VERSION=$VERSION" "$ri_dir/install.sh" ||
 		die "install.sh from $VERSION doesn't declare that release. Nothing was installed."
+	if ri_installed=$(installed_version) && is_release_tag "$ri_installed" && [ "$ri_installed" != "$VERSION" ] &&
+		[ "$(printf '%s\n%s\n' "$ri_installed" "$VERSION" | LC_ALL=C sort -V | tail -n 1)" = "$VERSION" ]; then
+		awk -v prefix="RELEASE_POLICY='$VERSION " 'index($0, prefix) == 1 { found = 1 } END { exit !found }' "$ri_dir/install.sh" ||
+			die "$VERSION has no declared Upgrade policy. Nothing was changed."
+	fi
 	# Use stdin so the script doesn't suggest retrying from our temporary file.
 	sh -s -- "$@" <"$ri_dir/install.sh"
 )
@@ -2378,6 +2412,10 @@ main() {
 	fi
 	lock_installer
 	refuse_ordinary_restore
+	if [ -z "$OPT_UNINSTALL$OPT_PURGE" ]; then
+		resolve_version
+		compare_installed_version
+	fi
 	restore_clean_work
 	start_log "$@"
 	trap on_exit EXIT

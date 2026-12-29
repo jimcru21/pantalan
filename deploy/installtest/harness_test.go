@@ -22,9 +22,8 @@ var (
 	// downgrade paths; empty when only one release is served (see
 	// startReleaseServer).
 	newerTag string
-	// previousTag is the newest published release older than tag, which
-	// the VM tier upgrades from; empty (with noPreviousReason saying why)
-	// while none is known.
+	// previousTag is the newest published Release accepted by the exact
+	// candidate, or the declared published predecessor of a fixture.
 	previousTag, noPreviousReason string
 )
 
@@ -34,6 +33,7 @@ func TestMain(m *testing.M) {
 		published, publishedKnown := os.LookupEnv("INSTALLTEST_PUBLISHED_TAGS")
 		publishedTags := strings.Fields(published)
 		tags := fakeReleaseTags(publishedTags)
+		previousTag = previousRelease(publishedTags, tags[0])
 		fixtureDir, useFixtures := os.LookupEnv("INSTALLTEST_FIXTURES_DIR")
 		buildDir, buildFixtures := os.LookupEnv("INSTALLTEST_BUILD_FIXTURES_DIR")
 		if (useFixtures || buildFixtures) && os.Getenv("INSTALLTEST_RELEASE_DIR") != "" || useFixtures && buildFixtures {
@@ -42,7 +42,7 @@ func TestMain(m *testing.M) {
 		}
 		if buildFixtures {
 			start := time.Now()
-			if err := prepareFixtures(buildDir, tags); err != nil {
+			if err := prepareFixtures(buildDir, tags, previousTag); err != nil {
 				fmt.Fprintln(os.Stderr, "installtest: prepare fixtures:", err)
 				return 1
 			}
@@ -93,7 +93,7 @@ func TestMain(m *testing.M) {
 		}
 		defer os.RemoveAll(root)
 		start := time.Now()
-		release, tags, err = startReleaseServer(root, substrate.HostAddr(), fixtureOrigin, tags)
+		release, tags, err = startReleaseServer(root, substrate.HostAddr(), fixtureOrigin, tags, previousTag)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "installtest: fake release:", err)
 			return 1
@@ -103,12 +103,30 @@ func TestMain(m *testing.M) {
 		if len(tags) > 1 {
 			newerTag = tags[1]
 		}
-		previousTag = previousRelease(publishedTags, tag)
+		if dir := os.Getenv("INSTALLTEST_RELEASE_DIR"); dir != "" {
+			policy, err := os.ReadFile(filepath.Join(dir, "upgrade-path"))
+			fields := strings.Fields(string(policy))
+			if err != nil || len(fields) < 2 || fields[0] != tag {
+				fmt.Fprintln(os.Stderr, "installtest: the exact candidate has no valid upgrade-path")
+				return 1
+			}
+			var publishedSources []string
+			for _, from := range fields[2:] {
+				if slices.Contains(publishedTags, from) {
+					publishedSources = append(publishedSources, from)
+				}
+			}
+			previousTag = previousRelease(publishedSources, tag)
+			if publishedKnown && len(fields) > 2 && previousTag == "" {
+				fmt.Fprintln(os.Stderr, "installtest: no starting Release declared by the exact candidate is published")
+				return 1
+			}
+		}
 		switch {
 		case !publishedKnown:
 			noPreviousReason = "INSTALLTEST_PUBLISHED_TAGS is unset, so no published release is known to upgrade from"
 		case previousTag == "":
-			noPreviousReason = "no release older than " + tag + " is published yet"
+			noPreviousReason = "no published starting Release is declared by " + tag
 		}
 		fmt.Fprintf(os.Stderr, "installtest: fake releases %s for %s ready at %s in %s\n",
 			strings.Join(tags, ", "), strings.Join(arches, "+"), release.addr, time.Since(start).Round(time.Second))

@@ -81,6 +81,11 @@ func runInstaller(ctx context.Context, inv invocation, release string) (log, ste
 	if !bytes.Contains(sums, []byte(hex.EncodeToString(sum[:])+"  install.sh\n")) {
 		return "", "", fmt.Errorf("install.sh for %s doesn't match its SHA256SUMS: the download is corrupt or was tampered with", release)
 	}
+	// The target installer decides whether this source is accepted. A
+	// legacy installer does not make that check at all.
+	if !bytes.Contains(script, []byte("\nRELEASE_POLICY='"+release+" ")) {
+		return "", "", fmt.Errorf("%s has no declared Upgrade policy. Nothing was changed", release)
+	}
 	dir, err := os.MkdirTemp("", "pantalan-upgrade-")
 	if err != nil {
 		return "", "", err

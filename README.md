@@ -368,7 +368,7 @@ for the push to find it.
 
 | Task | Command |
 |---|---|
- | Upgrade to the latest release | **Settings → Upgrades**, or download `install.sh` again and run `sudo sh install.sh` |
+| Upgrade to the next supported Release | **Settings → Upgrades**, or download the next supported Release's `install.sh` and run `sudo sh install.sh` |
 | Repair a broken install | `sudo sh install.sh` |
 | New Admin password | `sudo pantalan admin reset-password` |
 | Show the Admin's username | `sudo pantalan admin show` |

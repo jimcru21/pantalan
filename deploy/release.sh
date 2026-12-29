@@ -2,18 +2,21 @@
 # Builds Pantalan's release assets, the way .github/workflows/release.yml
 # publishes them. Run it from a clean checkout of the tag:
 #
-#   deploy/release.sh check-tag TAG   exit 0 only for a plain vX.Y.Z tag
-#   deploy/release.sh build TAG DIR   write the release assets into DIR
+#   deploy/release.sh check-tag TAG
+#   deploy/release.sh prepare-policy TAG BASELINE [FROM ...]
+#   deploy/release.sh check-policy TAG BASELINE
+#   deploy/release.sh build TAG DIR
 #
 # The assets are pantalan_<tag>_linux_amd64, pantalan_<tag>_linux_arm64,
-# install.sh with the tag baked into DEFAULT_VERSION, and SHA256SUMS over
-# all three (sha256sum's own format, bare file names). The binaries embed
+# upgrade-path, install.sh with the tag and policy baked in, and SHA256SUMS
+# over all four (sha256sum's own format, bare file names). The binaries embed
 # the Dashboard's frontend, which build makes first, so it needs Node and
 # npm (web/app/.nvmrc) as well as Go.
 set -eu
 
 ARCHES="amd64 arm64"
 INSTALLER=deploy/install.sh
+POLICY=deploy/upgrade-path
 
 say() {
 	printf 'release.sh: %s\n' "$*" >&2
@@ -27,6 +30,8 @@ die() {
 usage() {
 	cat >&2 <<'EOF'
 usage: deploy/release.sh check-tag TAG
+       deploy/release.sh prepare-policy TAG BASELINE [FROM ...]
+       deploy/release.sh check-policy TAG BASELINE
        deploy/release.sh build TAG DIR
 EOF
 	exit 2
@@ -37,13 +42,56 @@ EOF
 # versions stays correct.
 check_tag() {
 	# The first arm catches what the second's globs would let through:
-	# other characters (a suffix, a newline), a fourth part, an empty part.
+	# other characters, a fourth or empty part, or a leading zero.
 	case $1 in
-	v*[!0-9.]* | v*.*.*.* | v*..* | v*. ) ;;
+	v*[!0-9.]* | v*.*.*.* | v*..* | v*. | v0[0-9]* | v*.0[0-9]*) ;;
 	v[0-9]*.[0-9]*.[0-9]*) return 0 ;;
 	esac
 	die "'$1' is not a release tag: releases are cut only from plain vX.Y.Z tags (no pre-releases)"
 }
+
+# The exact same policy goes into the asset read by discovery and the installer.
+prepare_policy() {
+	pp_tag=$1 pp_baseline=$2
+	shift 2
+	check_tag "$pp_tag"
+	check_tag "$pp_baseline"
+	case $pp_baseline in
+	v0.*) ;;
+	*) die "the designated baseline must be a stable v0.x Release" ;;
+	esac
+	if [ "$pp_tag" = v1.0.0 ]; then
+		[ "$#" -eq 1 ] && [ "$1" = "$pp_baseline" ] ||
+			die "v1.0.0 must accept only the designated baseline $pp_baseline"
+	fi
+	pp_sources=
+	for pp_from in "$@"; do
+		check_tag "$pp_from"
+		[ "$pp_from" != "$pp_tag" ] &&
+			[ "$(printf '%s\n%s\n' "$pp_from" "$pp_tag" | LC_ALL=C sort -V | tail -n 1)" = "$pp_tag" ] ||
+			die "$pp_from must be older than $pp_tag"
+		case " $pp_sources " in
+		*" $pp_from "*) die "duplicate starting Release $pp_from" ;;
+		esac
+		pp_sources="$pp_sources $pp_from"
+	done
+	printf '%s %s%s\n' "$pp_tag" "$pp_baseline" "$pp_sources"
+}
+
+read_policy() (
+	rp_tag=$1 rp_expected=$2
+	[ -r "$POLICY" ] || die "prepare $POLICY for $rp_tag with prepare-policy before tagging"
+	set -f
+	# Split the stored words as data; compare to the canonical output below.
+	# shellcheck disable=SC2046
+	set -- $(cat "$POLICY")
+	[ "${1:-}" = "$rp_tag" ] && [ "$#" -ge 2 ] || die "$POLICY must declare $rp_tag and its designated baseline"
+	[ -z "$rp_expected" ] || [ "$2" = "$rp_expected" ] ||
+		die "$POLICY must use the maintainer-selected baseline $rp_expected"
+	rp_policy=$(prepare_policy "$@")
+	printf '%s\n' "$rp_policy" | cmp -s "$POLICY" - || die "$POLICY must match prepare-policy output"
+	printf '%s\n' "$rp_policy"
+)
 
 # build TAG DIR: the release assets for TAG into DIR, from the checkout this
 # script is in. Go stamps the version into the binaries from the tag (no
@@ -57,9 +105,12 @@ build() {
 	linux/amd64 | linux/arm64) ;;
 	*) die "build on linux/amd64 or linux/arm64, not $b_host: the version check runs the binary" ;;
 	esac
-	[ "$(grep -c '@VERSION@' "$INSTALLER")" -eq 1 ] ||
-		die "$INSTALLER must hold exactly one @VERSION@ placeholder (DEFAULT_VERSION=@VERSION@)"
+	grep -Fxq 'DEFAULT_VERSION=@VERSION@' "$INSTALLER" ||
+		die "$INSTALLER must hold the @VERSION@ placeholder"
+	grep -Fxq "RELEASE_POLICY='@UPGRADE_PATH@'" "$INSTALLER" ||
+		die "$INSTALLER must hold the @UPGRADE_PATH@ placeholder"
 	[ -z "$(ls -A "$b_dir")" ] || die "$b_dir isn't empty"
+	b_policy=$(read_policy "$b_tag" "")
 
 	# The Dashboard's frontend first, into web/dist, which the binaries
 	# embed. npm ci installs exactly the lockfile, and --ignore-scripts
@@ -73,7 +124,7 @@ build() {
 	) >&2
 	[ -f web/dist/index.html ] || die "the frontend build wrote no web/dist/index.html"
 
-	b_assets=install.sh
+	b_assets="install.sh upgrade-path"
 	for b_arch in $ARCHES; do
 		say "building pantalan_${b_tag}_linux_$b_arch"
 		CGO_ENABLED=0 GOOS=linux GOARCH=$b_arch \
@@ -87,12 +138,8 @@ build() {
 		die "$b_bin version printed '$b_reports', want $b_tag: build from a clean checkout of the tag"
 	say "$b_bin version: $b_reports"
 
-	sed "s/@VERSION@/$b_tag/" "$INSTALLER" >"$b_dir/install.sh"
-	if grep -q '@VERSION@' "$b_dir/install.sh"; then
-		die "the @VERSION@ placeholder survived in install.sh"
-	fi
-	grep -qx "DEFAULT_VERSION=$b_tag" "$b_dir/install.sh" ||
-		die "install.sh doesn't set DEFAULT_VERSION=$b_tag"
+	sed -e "s/@VERSION@/$b_tag/" -e "s/@UPGRADE_PATH@/$b_policy/" "$INSTALLER" >"$b_dir/install.sh"
+	printf '%s\n' "$b_policy" >"$b_dir/upgrade-path"
 
 	(
 		cd "$b_dir"
@@ -111,6 +158,16 @@ main() {
 	check-tag)
 		[ $# -eq 1 ] || usage
 		check_tag "$1"
+		;;
+	prepare-policy)
+		[ $# -ge 2 ] || usage
+		prepare_policy "$@"
+		;;
+	check-policy)
+		[ $# -eq 2 ] || usage
+		[ -n "$2" ] || die "set PANTALAN_UPGRADE_BASELINE to the maintainer-selected stable v0.x tag"
+		cd "$(dirname "$0")/.."
+		read_policy "$1" "$2" >/dev/null
 		;;
 	build)
 		[ $# -eq 2 ] || usage

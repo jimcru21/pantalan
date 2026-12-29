@@ -1803,7 +1803,7 @@ type fakeGitHub struct {
 	repos         map[int64][]domain.GitHubRepository // by installation ID
 	branches      map[string][]string                 // by "owner/repo", lowercase
 	used          []string                            // the tokens lists were asked with
-	latest        string                              // Pantalan's newest published Release
+	releases      []service.Release                   // Pantalan's published Releases
 	latestFailure string                              // non-empty: asking for latest fails with it
 	beforeLatest  func(context.Context)
 }
@@ -1864,11 +1864,13 @@ func (g *fakeGitHub) SetWebhook(_ context.Context, appID int64, privateKey, url 
 	return nil
 }
 
-// publish is Pantalan's Release tag published on GitHub, the newest.
-func (g *fakeGitHub) publish(tag string) {
+func (g *fakeGitHub) publish(tag string, from ...string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.latest = tag
+	if len(from) == 0 {
+		from = []string{"v1.2.0"} // the default HTTP seam's installed Release
+	}
+	g.releases = append(g.releases, service.Release{Tag: tag, From: from})
 }
 
 // failLatest has asking for the newest Release fail with failure; ""
@@ -1879,16 +1881,16 @@ func (g *fakeGitHub) failLatest(failure string) {
 	g.latestFailure = failure
 }
 
-func (g *fakeGitHub) LatestRelease(ctx context.Context) (string, error) {
+func (g *fakeGitHub) PublishedReleases(ctx context.Context, _ string) ([]service.Release, error) {
 	if g.beforeLatest != nil {
 		g.beforeLatest(ctx)
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.latestFailure != "" {
-		return "", fmt.Errorf("%w: GET /repos/jimcru21/pantalan/releases/latest: %s", service.ErrGitHub, g.latestFailure)
+		return nil, fmt.Errorf("%w: GET /repos/jimcru21/pantalan/releases: %s", service.ErrGitHub, g.latestFailure)
 	}
-	return g.latest, nil
+	return append([]service.Release(nil), g.releases...), nil
 }
 
 func (g *fakeGitHub) fail(failure string) {

@@ -21,10 +21,15 @@ func TestUpgradeCommandRecordsInstallerOutcome(t *testing.T) {
 		name, script, log, step, failure string
 		code                             int
 	}{
-		{name: "success", script: `printf 'Installed %s\n' "$2"`, log: "Installed v1.3.0\n"},
+		{name: "success", script: "\nRELEASE_POLICY='v1.3.0 v0.9.4 v1.2.0'\n" + `printf 'Installed %s\n' "$2"`, log: "Installed v1.3.0\n"},
+		{
+			name: "legacy installer", code: 1,
+			script:  `echo 'legacy installer ran'`,
+			failure: "v1.3.0 has no declared Upgrade policy. Nothing was changed",
+		},
 		{
 			name: "failure", code: 1,
-			script:  `echo 'failed during "Installing packages"'; exit 3`,
+			script:  "\nRELEASE_POLICY='v1.3.0 v0.9.4 v1.2.0'\n" + `echo 'failed during "Installing packages"'; exit 3`,
 			log:     "failed during \"Installing packages\"\n",
 			step:    "Installing packages",
 			failure: "the installer failed: exit status 3",

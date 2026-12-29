@@ -1299,7 +1299,7 @@ export interface ConfirmTemplateSetupRequest {
 
 /**
  * Upgrade is the body of GET /api/v1/upgrade: the Release Pantalan runs,
- * whether this install can Upgrade, and the newest Release found.
+ * whether this install can Upgrade, and the supported Upgrade path.
  */
 export interface Upgrade {
   /**
@@ -1313,12 +1313,16 @@ export interface Upgrade {
    */
   cant_upgrade_reason: domain.CantUpgrade;
   /**
-   * Latest is the newest Release a check found, "" before one has;
-   * Newer is whether it is newer than Running, a Release; an install
-   * that can't Upgrade from the Dashboard is told too.
+   * Latest is the next supported Release when Newer is true, otherwise
+   * the newest published Release, or "" before a successful check.
    */
   latest: string;
   newer: boolean;
+  /**
+   * UpgradePath lists the supported hops in order, not including Running.
+   */
+  upgrade_path?: string[];
+  path_error?: string;
   /**
    * CheckedAt is when Pantalan last checked for a newer Release,
    * missing before its first check; CheckError why that check failed,
@@ -1337,8 +1341,7 @@ export interface Upgrade {
    */
   last_upgrade?: UpgradeResult;
   /**
-   * Automatic is whether the daily check Upgrades to the newest
-   * Release; off by default.
+   * Automatic is whether the daily check takes the next supported hop.
    */
   automatic: boolean;
 }

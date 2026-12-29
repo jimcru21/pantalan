@@ -913,8 +913,15 @@ type CloudflareRecord struct {
 
 // Releases tells Pantalan's own Releases.
 type Releases interface {
-	// LatestRelease is the newest Release's tag, like v1.2.3.
-	LatestRelease(ctx context.Context) (string, error)
+	// PublishedReleases lists stable Releases and their declared sources for
+	// targets newer than running. A Release without policy accepts no sources.
+	PublishedReleases(ctx context.Context, running string) ([]Release, error)
+}
+
+// Release is a published Pantalan Release and its supported starting Releases.
+type Release struct {
+	Tag  string
+	From []string
 }
 
 // UpgradeRunner is the handoff to the root runner (ADR 0013).

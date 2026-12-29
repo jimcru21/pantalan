@@ -522,8 +522,10 @@ Release is available, **Update available** in the sidebar links to that
 panel. The API reports the running Release at `GET /api/v1/upgrade`.
 A development build shows `(devel)` and can't be Upgraded.
 
-When a newer Release exists, the Upgrades panel offers **Upgrade to
-vX.Y.Z**. It asks you to confirm first and links that Release's changelog:
+When a supported next Release exists, the Upgrades panel offers **Upgrade to
+vX.Y.Z** and lists any later steps in order. It explains when newer
+Releases exist but none can be reached. The panel asks you to confirm the
+next step and links that Release's changelog:
 read it, and any "Upgrading from" steps, before you go on. The Upgrade
 runs that Release's installer as root, exactly as a manual upgrade does
 (see [Upgrade without SSH](installation.md#upgrade-without-ssh)). It first
@@ -542,8 +544,8 @@ again**: the installer resumes where it stopped. Nothing is rolled back for
 you; to go back, see [Rolling back](installation.md#rolling-back).
 
 An install made before the Upgrade units existed still checks for and
-shows a newer Release, but shows the one-time install command instead
-of the button: run it once over SSH, and later Upgrades need none.
+shows the supported path, but offers the next Release's install command
+instead of the button: run it once over SSH, and later Upgrades need none.
 
 While an Upgrade runs, a new Backup or restore is refused, since the
 restart would cut it short; a scheduled Backup due then is skipped, said
@@ -553,24 +555,19 @@ stopped the runner at its 30-minute timeout), Pantalan drops the request
 after 30 minutes and records the Upgrade as failed, so Deployments,
 Backups and Upgrades go on.
 
-Once a day Pantalan asks GitHub, without a credential, for its newest
-Release (`https://api.github.com/repos/jimcru21/pantalan/releases/latest`);
-Check now on the Upgrades panel, or `POST /api/v1/upgrade/check`, asks at
-once. When a newer Release exists the sidebar shows "vX.Y.Z available",
-and a dot when collapsed. The panel shows the newest Release and when
-Pantalan last checked. A failed check (no internet, GitHub's rate limit
-of 60 unauthenticated requests an hour) shows "Couldn't check" with the
-reason and when it tried; it makes no Notification and no sidebar mark,
-and keeps the newest Release found before. The answer is kept in memory:
-after a restart Pantalan knows no newer Release until its next check.
+Once a day Pantalan checks GitHub's published Releases for supported
+Upgrade steps. **Check now** (or `POST /api/v1/upgrade/check`) checks
+immediately. A supported next Release adds **Update available** to the
+sidebar. A failed check shows the reason and when it tried, preserves the
+previous result, and makes no Notification. The result is kept in memory
+until Pantalan restarts.
 
 ### Automatic Upgrades
 
 The **Automatic Upgrades** switch on the Upgrades panel (off by default;
 `PUT /api/v1/upgrade/automatic` with `{"automatic": true}`, read as
 `automatic` in `GET /api/v1/upgrade`) has the daily check Upgrade
-Pantalan to the newest Release it finds, skipping Releases in between
-when need be. It is the same Upgrade as the button's: it waits for
+Pantalan one step along the same supported path as the button. It waits for
 running builds, Backups and restores, and runs that Release's installer
 as root. Read each Release's changelog for "Upgrading from" steps anyway:
 an automatic Upgrade doesn't stop for them.

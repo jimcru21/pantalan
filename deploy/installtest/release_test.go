@@ -5,6 +5,7 @@ package installtest
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -20,8 +21,8 @@ import (
 
 // A fake release is laid out like a GitHub release download URL:
 // <origin>/<tag>/<asset>, with the assets release.yml publishes
-// (pantalan_<tag>_linux_<arch> for both arches, the baked install.sh and
-// SHA256SUMS over all three). The installer is pointed at an origin with
+// (both binaries, the baked install.sh, upgrade-path and SHA256SUMS).
+// The installer is pointed at an origin with
 // PANTALAN_RELEASE_BASE_URL and runs its real download and checksum path.
 //
 // Origins served by the release server, one directory each under its root:
@@ -45,8 +46,7 @@ type releaseServer struct {
 	srv  *http.Server
 }
 
-// apiURL is what PANTALAN_RELEASES_API_URL is set to: a GitHub API whose
-// latest Release of Pantalan is the newest fake release.
+// apiURL points upgrade discovery at the fixture catalog.
 func (s *releaseServer) apiURL() string {
 	return "http://" + s.addr + "/api"
 }
@@ -62,7 +62,7 @@ func (s *releaseServer) baseURL(origin string) string {
 //
 // Shared fixtures are served as downloaded. Otherwise build the working
 // tree locally, or serve only the exact candidate from the Release gate.
-func startReleaseServer(root, listenIP, fixtureOrigin string, tags []string) (*releaseServer, []string, error) {
+func startReleaseServer(root, listenIP, fixtureOrigin string, tags []string, previous string) (*releaseServer, []string, error) {
 	goodDir := fixtureOrigin
 	if goodDir == "" {
 		goodDir = filepath.Join(root, goodOrigin)
@@ -74,16 +74,9 @@ func startReleaseServer(root, listenIP, fixtureOrigin string, tags []string) (*r
 			if err := copyDir(dir, filepath.Join(goodDir, tags[0])); err != nil {
 				return nil, nil, err
 			}
-		} else if err := buildReleases(filepath.Join(root, "src"), goodDir, tags); err != nil {
+		} else if err := buildReleases(filepath.Join(root, "src"), goodDir, tags, previous); err != nil {
 			return nil, nil, err
 		}
-	}
-	latest := filepath.Join(root, "api", "repos", "jimcru21", "pantalan", "releases", "latest")
-	if err := os.MkdirAll(filepath.Dir(latest), 0o755); err != nil {
-		return nil, nil, err
-	}
-	if err := os.WriteFile(latest, []byte(`{"tag_name":"`+tags[len(tags)-1]+`"}`), 0o644); err != nil {
-		return nil, nil, err
 	}
 	if err := corruptRelease(filepath.Join(goodDir, tags[0]), filepath.Join(root, corruptOrigin, tags[0]), tags[0]); err != nil {
 		return nil, nil, err
@@ -95,6 +88,23 @@ func startReleaseServer(root, listenIP, fixtureOrigin string, tags []string) (*r
 	}
 	mux := http.NewServeMux()
 	mux.Handle("/", http.FileServer(http.Dir(root)))
+	mux.HandleFunc("GET /api/repos/jimcru21/pantalan/releases", func(w http.ResponseWriter, r *http.Request) {
+		type asset struct {
+			Name string `json:"name"`
+			URL  string `json:"browser_download_url"`
+		}
+		type published struct {
+			Tag    string  `json:"tag_name"`
+			Assets []asset `json:"assets"`
+		}
+		out := make([]published, 0, len(tags))
+		for _, tag := range tags {
+			out = append(out, published{Tag: tag, Assets: []asset{
+				{Name: "upgrade-path", URL: "http://" + r.Host + "/" + goodOrigin + "/" + tag + "/upgrade-path"},
+			}})
+		}
+		_ = json.NewEncoder(w).Encode(out)
+	})
 	if fixtureOrigin != "" {
 		prefix := "/" + goodOrigin + "/"
 		mux.Handle(prefix, http.StripPrefix(prefix, http.FileServer(http.Dir(goodDir))))
@@ -109,7 +119,7 @@ func startReleaseServer(root, listenIP, fixtureOrigin string, tags []string) (*r
 
 func (s *releaseServer) Close() { s.srv.Close() }
 
-func prepareFixtures(dir string, tags []string) error {
+func prepareFixtures(dir string, tags []string, previous string) error {
 	if err := os.Mkdir(dir, 0o755); err != nil {
 		return err
 	}
@@ -122,7 +132,7 @@ func prepareFixtures(dir string, tags []string) error {
 		return err
 	}
 	defer os.RemoveAll(scratch)
-	if err := buildReleases(filepath.Join(scratch, "src"), filepath.Join(dir, goodOrigin), tags); err != nil {
+	if err := buildReleases(filepath.Join(scratch, "src"), filepath.Join(dir, goodOrigin), tags, previous); err != nil {
 		return err
 	}
 	return os.WriteFile(filepath.Join(dir, "versions"), []byte(strings.Join(tags, "\n")+"\n"), 0o644)
@@ -141,7 +151,7 @@ func validateFixtures(dir string, tags []string) error {
 	}
 	for _, tag := range tags {
 		releaseDir := filepath.Join(dir, goodOrigin, tag)
-		names := []string{"install.sh"}
+		names := []string{"install.sh", "upgrade-path"}
 		for _, arch := range arches {
 			names = append(names, "pantalan_"+tag+"_linux_"+arch)
 		}
@@ -173,9 +183,8 @@ func validateFixtures(dir string, tags []string) error {
 
 // buildReleases builds the release assets for each of tags into dir/<tag>
 // from a copy of the working tree committed in a scratch repo under src,
-// with deploy/release.sh. Each tag goes on an empty commit after the
-// previous one's, so the releases differ only in their version.
-func buildReleases(src, dir string, tags []string) error {
+// with deploy/release.sh. Each tag declares its fixture predecessor.
+func buildReleases(src, dir string, tags []string, previous string) error {
 	repo, err := repoRoot()
 	if err != nil {
 		return err
@@ -203,12 +212,20 @@ func buildReleases(src, dir string, tags []string) error {
 	if err := git("init", "--quiet"); err != nil {
 		return err
 	}
-	if err := git("add", "--all"); err != nil {
-		return err
-	}
 	for _, tag := range tags {
+		args := []string{"deploy/release.sh", "prepare-policy", tag, "v0.0.0"}
+		if previous != "" {
+			args = append(args, previous)
+		}
+		policy, err := run(ctx, src, nil, "sh", args...)
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(src, "deploy", "upgrade-path"), []byte(policy), 0o644); err != nil {
+			return err
+		}
 		for _, args := range [][]string{
-			{"commit", "--quiet", "--allow-empty", "--message", "release " + tag}, {"tag", tag},
+			{"add", "--all"}, {"commit", "--quiet", "--message", "release " + tag}, {"tag", tag},
 		} {
 			if err := git(args...); err != nil {
 				return err
@@ -218,6 +235,7 @@ func buildReleases(src, dir string, tags []string) error {
 		if _, err := run(ctx, src, buildEnv, "sh", "deploy/release.sh", "build", tag, filepath.Join(dir, tag)); err != nil {
 			return err
 		}
+		previous = tag
 	}
 	return nil
 }
