@@ -23,6 +23,7 @@ packages:
       - http_access_log.go
       - installation_backup.go
       - installation_backup_keys.go
+      - installation_backup_receipt.go
       - local_image.go
       - node.go
       - notification.go
@@ -59,6 +60,7 @@ packages:
       - http_access_log.go
       - installation_backup.go
       - installation_backup_keys.go
+      - installation_backup_receipt.go
       - node_types.go
       - notifications.go
       - projects.go

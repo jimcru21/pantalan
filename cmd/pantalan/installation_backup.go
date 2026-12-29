@@ -73,17 +73,29 @@ func installationBackupCmd(ctx context.Context, inv invocation) int {
 				err = out.Encode(metadata)
 			}
 		}
-	case (len(args) == 3 || len(args) == 4) && args[0] == "verify":
+	case (len(args) == 5 || len(args) == 6) && args[0] == "verify" && args[1] == "--verifier-key":
+		inv.args = args[2:]
+		var receipt domain.VerificationReceipt
+		receipt, err = issueInstallationBackupReceipt(ctx, inv, state, args[2])
+		if err == nil {
+			err = out.Encode(receipt)
+		}
+	case (len(args) == 3 || len(args) == 4) && args[0] == "verify" && args[1] != "--verifier-key":
 		var result installationbackup.Verified
-		result, err = verifyInstallationBackup(ctx, inv, state, nil)
+		result, err = verifyInstallationBackup(ctx, inv, state, nil, "")
 		if err == nil {
 			err = out.Encode(result)
 		}
+	case len(args) == 2 && (args[0] == "import-receipt" || args[0] == "set-verifier"),
+		len(args) == 1 && (args[0] == "receipt-status" || args[0] == "require-receipt" || args[0] == "revoke-verifier"):
+		err = installationBackupVerificationCLI(ctx, inv, out)
 	case (len(args) == 4 || len(args) == 5) && args[0] == "restore-stage":
 		err = stageInstallationRestore(ctx, inv)
 	default:
 		fmt.Fprintln(inv.stdio.Err, `Usage: pantalan installation-backup create [--from-env] <destination|--s3>
-       pantalan installation-backup verify <artifact> <recovery-kit> [recovery-key-file]`)
+       pantalan installation-backup verify [--verifier-key <private-key-file>] <artifact> <recovery-kit> [recovery-key-file]
+       pantalan installation-backup set-verifier <public-key-file> | revoke-verifier
+       pantalan installation-backup import-receipt <receipt.json> | receipt-status | require-receipt`)
 		return 2
 	}
 	if err != nil {
@@ -115,7 +127,7 @@ func uploadInstallationBackup(ctx context.Context, capture installationbackup.Ca
 	return backups.Create(ctx, domain.InstallationBackupS3)
 }
 
-func verifyInstallationBackup(ctx context.Context, inv invocation, state installationbackup.State, digest io.Writer) (installationbackup.Verified, error) {
+func verifyInstallationBackup(ctx context.Context, inv invocation, state installationbackup.State, digest io.Writer, verifierFingerprint string) (installationbackup.Verified, error) {
 	artifact, err := openRecoveryInput(inv.args[1], "Installation Backup")
 	if err != nil {
 		return installationbackup.Verified{}, err
@@ -128,6 +140,9 @@ func verifyInstallationBackup(ctx context.Context, inv invocation, state install
 	trust, err := parseRecoveryKit(kit)
 	if err != nil {
 		return installationbackup.Verified{}, err
+	}
+	if verifierFingerprint == trust.SigningFingerprint {
+		return installationbackup.Verified{}, errors.New("use an independent verifier key, not the installation signing key")
 	}
 	if len(inv.args) == 4 {
 		key, err := readRecoveryInput(inv.args[3], "Recovery Key")
@@ -143,7 +158,15 @@ func verifyInstallationBackup(ctx context.Context, inv invocation, state install
 	if digest != nil {
 		input = io.TeeReader(input, digest)
 	}
-	return state.Verify(ctx, input, trust, buildInfo().Version, inv.world.now())
+	verified, err := state.Verify(ctx, input, trust, buildInfo().Version, inv.world.now())
+	if err == nil && digest != nil {
+		// The verifier limits encrypted input; a receipt must digest the entire file.
+		var extra [1]byte
+		if _, err := io.ReadFull(artifact, extra[:]); err != io.EOF {
+			return installationbackup.Verified{}, errors.New("Installation Backup has unread or trailing bytes")
+		}
+	}
+	return verified, err
 }
 
 func openRecoveryInput(path, name string) (*os.File, error) {

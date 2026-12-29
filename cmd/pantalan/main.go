@@ -167,7 +167,7 @@ Commands:
   serve     run the Pantalan service (what the systemd unit runs)
   tls       show or replace the Dashboard's TLS certificate
   installation-backup-keys  manage the public recipient for Installation Backups
-  installation-backup       create or verify an encrypted Installation Backup
+  installation-backup       create or verify an Installation Backup; manage Verification receipts
   upgrade   run the requested Upgrade (what pantalan-upgrade.service runs)
   version   print the version
 `

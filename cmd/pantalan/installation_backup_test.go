@@ -2,7 +2,11 @@ package main
 
 import (
 	"bytes"
+	"crypto/ed25519"
+	"crypto/sha256"
+	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
 	"io"
 	"net/http"
@@ -96,6 +100,20 @@ func TestInstallationBackupCLIRoundTripAndRotation(t *testing.T) {
 	db := filepath.Join(state, "pantalan.db")
 	before := read(db)
 	offlineDir := filepath.Join(dir, "no-installation")
+	verifierPublic, verifierPrivate, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	privateDER, err := x509.MarshalPKCS8PrivateKey(verifierPrivate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	publicDER, err := x509.MarshalPKIXPublicKey(verifierPublic)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verifierKeyPath := write("verifier.key", pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: privateDER}))
+	verifierPublicPath := write("verifier.pub", pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: publicDER}))
 	verify := func(args ...string) cli {
 		return runCLI(t, t.Context(), []string{"PANTALAN_DATA_DIR=" + offlineDir}, append([]string{"installation-backup", "verify"}, args...)...)
 	}
@@ -114,6 +132,19 @@ func TestInstallationBackupCLIRoundTripAndRotation(t *testing.T) {
 		if strings.Contains(got.stdout, "test-private-") || strings.Contains(got.stdout, "AGE-SECRET-KEY") {
 			t.Fatal("verification leaked secrets")
 		}
+	}
+	receiptFor := func(path string, kitAndKey ...string) cli {
+		return verify(append([]string{"--verifier-key", verifierKeyPath, path}, kitAndKey...)...)
+	}
+	manualReceipt := receiptFor(first, kitPath)
+	if digest := fmt.Sprintf("sha256:%x", sha256.Sum256(original)); manualReceipt.code != 0 || !strings.Contains(manualReceipt.stdout, digest) {
+		t.Fatalf("issue manual receipt: %+v", manualReceipt)
+	}
+	if got := receiptFor(second, kitPath); got.code != 1 || got.stdout != "" || !strings.Contains(got.stderr, "wrong Recovery Key") {
+		t.Fatalf("failed verification issued a receipt: %+v", got)
+	}
+	if got := receiptFor(write("tampered.backup", append(bytes.Clone(original), 0)), kitPath); got.code != 1 || got.stdout != "" {
+		t.Fatalf("artifact with trailing bytes issued a receipt: %+v", got)
 	}
 	if got := verify(second, kitPath); got.code != 1 || got.stdout != "" || !strings.Contains(got.stderr, "wrong Recovery Key") || strings.Contains(got.stderr, key1.String()) {
 		t.Fatal("rotated copy did not safely reject the old key")
@@ -175,8 +206,28 @@ func TestInstallationBackupCLIRoundTripAndRotation(t *testing.T) {
 		if obj.path != "/"+remote.Bucket+"/"+remote.ObjectKey || bytes.Contains(obj.data, []byte("test-private-")) {
 			t.Fatalf("unexpected uploaded artifact at %s", obj.path)
 		}
-		if result := verify(write("s3.backup", obj.data), externalPath, keyPath); result.code != 0 {
-			t.Fatalf("verify uploaded artifact: %s", result.stderr)
+		receipt := receiptFor(write("s3.backup", obj.data), externalPath, keyPath)
+		if digest := fmt.Sprintf("sha256:%x", sha256.Sum256(obj.data)); receipt.code != 0 || !strings.Contains(receipt.stdout, digest) {
+			t.Fatalf("issue S3 receipt: %+v", receipt)
+		}
+		receiptCLI := func(args ...string) cli {
+			return runCLI(t, t.Context(), env, append([]string{"installation-backup"}, args...)...)
+		}
+		if result := receiptCLI("set-verifier", verifierPublicPath); result.code != 0 {
+			t.Fatalf("register verifier: %+v", result)
+		}
+		if result := receiptCLI("import-receipt", write("manual.json", []byte(manualReceipt.stdout))); result.code != 1 || !strings.Contains(result.stderr, "Recovery Kit recipient") {
+			t.Fatalf("import receipt after recipient rotation: %+v", result)
+		}
+		receiptPath := write("s3.json", []byte(receipt.stdout))
+		if result := receiptCLI("import-receipt", receiptPath); result.code != 0 {
+			t.Fatalf("import S3 receipt: %+v", result)
+		}
+		if result := receiptCLI("require-receipt"); result.code != 0 {
+			t.Fatalf("current S3 receipt not accepted: %+v", result)
+		}
+		if result := receiptCLI("receipt-status"); result.code != 0 || !strings.Contains(result.stdout, `"valid": true`) {
+			t.Fatalf("current receipt status: %+v", result)
 		}
 	default:
 		t.Fatal("CLI claimed success without sending an object")

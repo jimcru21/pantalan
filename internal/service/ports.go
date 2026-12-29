@@ -952,6 +952,14 @@ type InstallationBackupKeyStore interface {
 	ConfirmInstallationBackupRecipient(ctx context.Context, revision string) error
 }
 
+// InstallationBackupVerificationStore reads trust and the Recovery Kit identity together.
+// Updates compare both revisions so a concurrent rotation cannot accept evidence.
+type InstallationBackupVerificationStore interface {
+	InstallationBackupVerification(context.Context) (InstallationBackupVerificationRecord, error)
+	ReplaceInstallationBackupVerifier(ctx context.Context, previous int, keyRevision string, public []byte) error
+	SaveInstallationBackupReceipt(ctx context.Context, verifierRevision int, keyRevision string, receipt domain.VerificationReceipt) error
+}
+
 // InstallationBackupCapture creates only encrypted, signed artifacts.
 type InstallationBackupCapture interface {
 	Create(ctx context.Context, destination string, now time.Time, beforePublish func(domain.InstallationBackupArtifact) error) (domain.InstallationBackupArtifact, error)

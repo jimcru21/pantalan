@@ -472,6 +472,17 @@ export interface GeneratedRecoveryKit {
 }
 
 //////////
+// source: installation_backup_receipt.go
+
+/**
+ * SetInstallationBackupVerifierRequest replaces trust; an explicitly empty key revokes it.
+ */
+export interface SetInstallationBackupVerifierRequest {
+  previous_revision: number /* int */;
+  public_key?: string;
+}
+
+//////////
 // source: node_types.go
 
 /**
