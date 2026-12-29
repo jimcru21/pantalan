@@ -1413,6 +1413,46 @@ func TestInstallerUsesLegacyCompletionAndClassifiesAgainUnderTheFirewallLock(t *
 	}
 }
 
+func TestInstallerPersistsSSHPortDiagnosticsAfterPreflight(t *testing.T) {
+	for _, c := range []struct{ name, session, want string }{
+		{"SSH session", "22", "ports 22 (listening: none; sshd -T: none; this session: 22)."},
+		{"invalid session port", "not-a-port", "ports none found (listening: none; sshd -T: none; this session: not over SSH)."},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := runSourced(t, nil, `
+DEFAULT_VERSION=v1.0.0
+LOG_FILE="$HOST_ROOT/pantalan-install.log"
+require_root() { :; }
+lock_installer() { :; }
+refuse_ordinary_restore() { :; }
+mktemp() { mkdir "$HOST_ROOT/tmp"; echo "$HOST_ROOT/tmp"; }
+check_os() { :; }
+check_arch() { :; }
+check_systemd() { :; }
+classify_docker() { :; }
+session_ssh_port() { echo '`+c.session+`'; }
+download_release() { :; }
+download_railpack() { :; }
+collect_inputs() { :; }
+restore_clean_work() { [ ! -e "$LOG_FILE" ] || die "the install log was opened before preparation completed"; }
+chown() { :; }
+install_packages() { :; }
+setup_files() { :; }
+ensure_admin() { ADMIN_PASSWORD=; }
+start_service() { :; }
+configure_firewall() { :; }
+print_summary() { :; }
+main --no-firewall
+sed -n 's/^SSH: /persisted SSH: /p' "$LOG_FILE"
+`)
+			assertDecision(t, r, 0, "persisted SSH: "+c.want)
+			if strings.Contains(r.Output(), "not-a-port") {
+				t.Fatalf("the installer exposed a non-port session value:\n%s", r.Output())
+			}
+		})
+	}
+}
+
 func TestDetectSSHPortsUnitesEverySource(t *testing.T) {
 	r := runSourced(t, nil, `
 		listening_tcp() {
@@ -1428,14 +1468,10 @@ EOF
 		session_ssh_port() { echo 2201; }
 		detect_ssh_ports
 		echo "SSH_PORTS=$SSH_PORTS"`)
-	assertDecision(t, r, 0,
-		"SSH: ports 22 2022 2200 2201 (listening: 22 2022; sshd -T: 22 2200; this session: 2201).\n",
-		"SSH_PORTS=22 2022 2200 2201\n")
+	assertDecision(t, r, 0, "SSH_PORTS=22 2022 2200 2201\n")
 
 	r = runSourced(t, nil, `detect_ssh_ports; echo "SSH_PORTS=$SSH_PORTS"`)
-	assertDecision(t, r, 0,
-		"SSH: ports none found (listening: none; sshd -T: none; this session: not over SSH).\n",
-		"SSH_PORTS=\n")
+	assertDecision(t, r, 0, "SSH_PORTS=\n")
 }
 
 func TestRailpackIsUsedOnlyWhenItMatchesItsPinnedChecksum(t *testing.T) {

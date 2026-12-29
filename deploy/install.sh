@@ -1820,9 +1820,9 @@ resolve_firewall_mode() {
 detect_ssh_ports() {
 	ds_listening=$(port_set "$(sshd_listening_ports)")
 	ds_config=$(port_set "$(sshd_config_ports)")
-	ds_session=$(session_ssh_port)
+	ds_session=$(port_set "$(session_ssh_port)")
 	SSH_PORTS=$(port_set "$ds_listening $ds_config $ds_session")
-	say "SSH: ports ${SSH_PORTS:-none found} (listening: ${ds_listening:-none}; sshd -T: ${ds_config:-none}; this session: ${ds_session:-not over SSH})."
+	SSH_PORT_DIAGNOSTIC="SSH: ports ${SSH_PORTS:-none found} (listening: ${ds_listening:-none}; sshd -T: ${ds_config:-none}; this session: ${ds_session:-not over SSH})."
 }
 
 # port_of ADDR: the port of ss's or systemd's ADDR:PORT (or a bare PORT).
@@ -2830,6 +2830,7 @@ main() {
 	fi
 	restore_clean_work
 	start_log "$@"
+	say "$SSH_PORT_DIAGNOSTIC"
 	if [ -z "$UPGRADED_FROM" ]; then
 		step "Installing packages"
 		install_packages
