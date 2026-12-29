@@ -18,6 +18,7 @@ import (
 	"github.com/pantalan/pantalan/internal/config"
 	"github.com/pantalan/pantalan/internal/domain"
 	"github.com/pantalan/pantalan/internal/installationstate"
+	"github.com/pantalan/pantalan/internal/service"
 	"github.com/pantalan/pantalan/internal/store/sqlite"
 )
 
@@ -113,7 +114,8 @@ func stageInstallationRestore(ctx context.Context, inv invocation) error {
 // recoveryBootCmd validates the installer's handoff before opening SQLite
 // and starts only the restored installation's gated runtime.
 func recoveryBootCmd(ctx context.Context, inv invocation) int {
-	check := len(inv.args) == 1 && inv.args[0] == "--check"
+	checkMFA := len(inv.args) == 1 && inv.args[0] == "--check-mfa"
+	check := checkMFA || len(inv.args) == 1 && inv.args[0] == "--check"
 	if len(inv.args) != 0 && !check {
 		return 2
 	}
@@ -133,7 +135,11 @@ func recoveryBootCmd(ctx context.Context, inv invocation) int {
 	}
 	if check {
 		release()
-		fmt.Fprintln(inv.stdio.Out, "pantalan-recovery-v1")
+		if checkMFA {
+			fmt.Fprintln(inv.stdio.Out, installationstate.RecoveryMFAProtocol)
+		} else {
+			fmt.Fprintln(inv.stdio.Out, "pantalan-recovery-v1")
+		}
 		return 0
 	}
 	if generation == "" {
@@ -161,7 +167,17 @@ func recoveryBootCmd(ctx context.Context, inv invocation) int {
 		// Check the generation as part of entry even if the backup's former
 		// installation had completed an earlier recovery.
 		if recovering {
-			err = store.BeginRecovery(ctx, generation)
+			var started bool
+			started, err = store.RecoveryStarted(ctx, generation)
+			if err == nil && !started {
+				// Under the installation lock, discard credentials before marking
+				// this generation ready. A retry after interruption is safe.
+				admins := service.NewAdminService(service.AdminDeps{Credentials: store})
+				err = admins.DiscardMFA(ctx)
+			}
+			if err == nil {
+				err = store.BeginRecovery(ctx, generation)
+			}
 		}
 		if err == nil {
 			var s domain.RecoveryState

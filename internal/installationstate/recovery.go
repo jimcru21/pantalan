@@ -32,6 +32,9 @@ func LockInstaller() (func(), error) {
 	return func() { unix.Close(fd) }, nil
 }
 
+// RecoveryMFAProtocol identifies a Release that requires fresh enrollment after restore.
+const RecoveryMFAProtocol = "pantalan-recovery-mfa-v1"
+
 const (
 	recoveryMarker  = "recovery-mode"
 	recoveryPending = "pantalan-recovery-v1\n"

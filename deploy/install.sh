@@ -628,8 +628,6 @@ compare_installed_version() {
 		if [ "$UPGRADE_RECEIPT_EXEMPT" -eq 1 ]; then
 			say "This is a supported Upgrade into the bootstrap Release."
 		else
-			[ -z "$BOOTSTRAP_RETRY" ] ||
-				defer_upgrade 42 "A fenced legacy recovery can only retry its designated bootstrap Release."
 			check_upgrade_receipt
 		fi
 		UPGRADED_FROM=$cv_installed
@@ -2101,7 +2099,15 @@ print_summary() {
 		say "  Admin password$1"
 	fi
 	say "  Admin Token     in $ENV_FILE (PANTALAN_ADMIN_TOKEN)"
+	say "  Dashboard setup If prompted, run sudo pantalan admin enrollment-code on this Node."
+	if [ "$DATA_DIR" != "$DEFAULT_DATA_DIR" ]; then
+		say "                  Set PANTALAN_DATA_DIR to $DATA_DIR when running Admin commands with sudo."
+	fi
+	if [ -n "$UPGRADED_FROM" ]; then
+		say "                  The first two-factor Upgrade signs out password-only sessions. Later Upgrades keep enrollment."
+	fi
 	say "  Lost password   sudo pantalan admin reset-password"
+	say "  Lost authenticator  sudo pantalan admin reset-mfa"
 	say "  Firewall        $FW_LINE"
 	case $FW_ACTION in
 	enable | add | stage) say "                  Docker-published container ports bypass ufw; Pantalan's apps publish on 127.0.0.1 only." ;;
@@ -2607,7 +2613,7 @@ refuse_ordinary_restore() {
 		if [ -z "$BOOTSTRAP_RETRY" ] && path_present "$BOOTSTRAP_RETRY_FILE"; then
 			[ -n "$VERSION" ] || resolve_version
 			"$RECOVERY_BIN" check-bootstrap-retry "$VERSION" ||
-				die "the legacy controller is fenced. Retry the designated bootstrap installer, or restore the same Local recovery point and retry."
+				die "the older controller is fenced. Retry the designated Release installer, or restore the same Local recovery point and retry."
 			BOOTSTRAP_RETRY=1
 		fi
 		[ "${1:-}" = pending ] || refuse_recovery_install
@@ -2646,9 +2652,9 @@ restore_installation() {
 	set -- installation-backup restore-stage "$ri_stage" "$OPT_RESTORE" "$OPT_RECOVERY_KIT"
 	[ -z "$OPT_RECOVERY_KEY" ] || set -- "$@" "$OPT_RECOVERY_KEY"
 	"$NEW_BIN" "$@" || die "could not verify and stage the Installation Backup; use a compatible Release and the matching Recovery Kit"
-	ri_protocol=$(PANTALAN_DATA_DIR="$ri_stage/data" "$NEW_BIN" recovery-boot --check) ||
-		die "the selected Release cannot start in Recovery Mode"
-	[ "$ri_protocol" = pantalan-recovery-v1 ] || die "the selected Release does not support this Recovery Mode handoff"
+	ri_protocol=$(PANTALAN_DATA_DIR="$ri_stage/data" "$NEW_BIN" recovery-boot --check-mfa) ||
+		die "select a Release that supports two-factor sign-in in Recovery Mode"
+	[ "$ri_protocol" = pantalan-recovery-mfa-v1 ] || die "the selected Release does not support this Recovery Mode handoff"
 
 	if ! path_present "$RAILPACK_BIN"; then
 		download_railpack
@@ -2733,7 +2739,7 @@ restore_installation() {
 	# retry; afterwards all installed files and service readiness are durable.
 	restore_publish_dir "$RESTORE_DIR" "$TMP_DIR/complete"
 	say "Pantalan is in Recovery Mode. No workloads or ordinary startup recovery were started."
-	say "Sign in at the replacement Node's Dashboard with the restored Admin credentials and open the Recovery checklist."
+	say "Run sudo pantalan admin enrollment-code on this Node. Set up a new authenticator with the restored Admin password before signing in and opening the Recovery checklist."
 }
 
 main() {

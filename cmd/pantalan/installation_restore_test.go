@@ -112,6 +112,9 @@ func TestInstallationRestoreStagesVerifiedState(t *testing.T) {
 		t.Fatalf("staged schema version = %d, want original version %d", got, backupSchema)
 	}
 	before := read(dbPath)
+	if got := runCLI(t, t.Context(), bootEnv, "admin", "enrollment-code"); got.code == 0 || got.stdout != "" {
+		t.Fatal("an Enrollment code was issued before the restored database entered Recovery Mode")
+	}
 	if got := runCLI(t, t.Context(), bootEnv, "serve"); got.code != 1 || !strings.Contains(got.stdout, "Recovery Mode") {
 		t.Fatalf("ordinary startup not blocked: %+v", got)
 	}
@@ -142,9 +145,14 @@ func TestInstallationRestoreStagesVerifiedState(t *testing.T) {
 			t.Fatalf("unexpected readiness: code=%d, error=%v, reply=%q, want %q", code, err, reply[:n], want)
 		}
 	}
-	for range 2 {
-		boot("READY=1\nSTATUS=Recovery Mode: normal startup is disabled")
+	const recoveryReady = "READY=1\nSTATUS=Recovery Mode: normal startup is disabled"
+	boot(recoveryReady)
+	if got := runCLI(t, t.Context(), bootEnv, "admin", "enrollment-code"); got.code != 0 {
+		t.Fatalf("issue Enrollment code during Recovery Mode: %s", got.stderr)
+	} else {
+		passwordLine(t, got.stdout)
 	}
+	boot(recoveryReady)
 	if got := runCLI(t, t.Context(), bootEnv, "serve"); got.code != 1 || !strings.Contains(got.stdout, "Recovery Mode") {
 		t.Fatalf("ordinary startup not blocked after recovery boots: %+v", got)
 	}
@@ -209,7 +217,8 @@ func prepareInstallationBackupSchema(t *testing.T, dataDir string, version int) 
 	if _, err := tx.ExecContext(t.Context(), "ATTACH DATABASE ? AS current_installation", current); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := tx.ExecContext(t.Context(), `INSERT INTO admin SELECT * FROM current_installation.admin;
+	if _, err := tx.ExecContext(t.Context(), `INSERT INTO admin
+		SELECT id, username, password_hash, failed_logins, last_failed_at, created_at, password_changed_at FROM current_installation.admin;
 		INSERT INTO installation_backup_keys SELECT * FROM current_installation.installation_backup_keys;
 		PRAGMA user_version = `+strconv.Itoa(version)); err != nil {
 		t.Fatal(err)

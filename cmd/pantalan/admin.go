@@ -6,9 +6,11 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
 
 	"github.com/pantalan/pantalan/internal/config"
 	"github.com/pantalan/pantalan/internal/domain"
+	"github.com/pantalan/pantalan/internal/installationstate"
 	"github.com/pantalan/pantalan/internal/password"
 	"github.com/pantalan/pantalan/internal/service"
 	"github.com/pantalan/pantalan/internal/store/sqlite"
@@ -40,22 +42,47 @@ func adminCmd(ctx context.Context, inv invocation) int {
 			return adminUsage(inv.stdio.Err)
 		}
 		return rotateAdminToken(inv)
-	case "reset-password":
+	case "enrollment-code", "reset-mfa", "reset-password":
 		if len(args) != 0 {
 			return adminUsage(inv.stdio.Err)
 		}
-		return withAdmins(ctx, inv, func(admins *service.AdminService) int {
-			pw, err := admins.ResetPassword(ctx)
-			if err != nil {
-				return failAdmin(inv, err)
-			}
-			fmt.Fprintln(inv.stdio.Out, pw)
-			fmt.Fprintln(inv.stdio.Err, "Password reset; every Dashboard session is signed out and sign-in throttling is cleared.")
-			return 0
-		})
+		return adminCredential(ctx, inv, sub)
 	default:
 		return adminUsage(inv.stdio.Err)
 	}
+}
+
+func adminCredential(ctx context.Context, inv invocation, sub string) int {
+	dataDir := config.DataDir(inv.getenv)
+	if uid := os.Geteuid(); uid != 0 {
+		owner, err := statOwner(dataDir)
+		if err != nil || uid != owner.UID {
+			return fail(inv, fmt.Errorf("run sudo pantalan admin %s on the installation Node", sub))
+		}
+	}
+	return withAdmins(ctx, inv, true, func(admins *service.AdminService) int {
+		var secret, message string
+		var err error
+		switch sub {
+		case "enrollment-code":
+			secret, err = admins.IssueEnrollmentCode(ctx)
+			message = "Use this Enrollment code with the Admin password within 15 minutes."
+		case "reset-mfa":
+			secret, err = admins.ResetMFA(ctx)
+			message = "Authenticator reset; all Dashboard sessions and Sign-in recovery codes were revoked. Use the Enrollment code within 15 minutes."
+		case "reset-password":
+			secret, err = admins.ResetPassword(ctx)
+			message = "Password reset; every Dashboard session is signed out and sign-in throttling is cleared. The authenticator is unchanged."
+		}
+		if err != nil {
+			return failAdmin(inv, err)
+		}
+		if _, err := fmt.Fprintln(inv.stdio.Out, secret); err != nil {
+			return fail(inv, errors.New("could not print the credential; rerun the command from a private terminal"))
+		}
+		fmt.Fprintln(inv.stdio.Err, message)
+		return 0
+	})
 }
 
 func adminCreate(ctx context.Context, inv invocation, args []string) int {
@@ -74,7 +101,7 @@ func adminCreate(ctx context.Context, inv invocation, args []string) int {
 		}
 		return 0
 	}
-	return withAdmins(ctx, inv, func(admins *service.AdminService) int {
+	return withAdmins(ctx, inv, false, func(admins *service.AdminService) int {
 		admin, pw, err := admins.Create(ctx, *username)
 		if errors.Is(err, domain.ErrConflict) {
 			fmt.Fprintln(inv.stdio.Err, "pantalan: an Admin already exists; recover it with `sudo pantalan admin show` and `sudo pantalan admin reset-password`")
@@ -91,17 +118,51 @@ func adminCreate(ctx context.Context, inv invocation, args []string) int {
 
 // withAdmins opens the database as the data directory's owner (ADR 0001)
 // and hands f the Admin service on it.
-func withAdmins(ctx context.Context, inv invocation, f func(*service.AdminService) int) int {
+func withAdmins(ctx context.Context, inv invocation, allowRecovery bool, f func(*service.AdminService) int) int {
 	dataDir := config.DataDir(inv.getenv)
 	if err := becomeDataDirOwner(dataDir); err != nil {
 		return fail(inv, err)
 	}
-	store, err := openNormalStore(ctx, dataDir)
+	if err := os.MkdirAll(dataDir, 0o750); err != nil {
+		return fail(inv, err)
+	}
+	release, err := installationstate.Lock(ctx, dataDir)
+	if err != nil {
+		return fail(inv, err)
+	}
+	defer release()
+	generation, err := installationstate.RequireRecovery(dataDir)
+	if errors.Is(err, installationstate.ErrNoRecoveryHandoff) {
+		err = nil
+	} else if err == nil && !allowRecovery {
+		err = errors.New("installation is in Recovery Mode; refusing to create an Admin")
+	}
+	if err != nil {
+		return fail(inv, err)
+	}
+	if generation != "" {
+		// Never migrate a copy or grant access before recovery boot vets it.
+		readonly, err := sqlite.OpenReadOnly(ctx, dataDir)
+		if err != nil {
+			return fail(inv, err)
+		}
+		ready, err := readonly.RecoveryStarted(ctx, generation)
+		readonly.Close()
+		if err != nil || !ready {
+			return fail(inv, errors.New("wait for Recovery Mode to start before managing Admin credentials"))
+		}
+	}
+	store, err := sqlite.Open(ctx, dataDir)
 	if err != nil {
 		return fail(inv, err)
 	}
 	defer store.Close()
-	return f(service.NewAdminService(service.AdminDeps{Credentials: store, Hasher: password.Hasher{}}))
+	if generation == "" {
+		if err := checkNormalStore(ctx, store); err != nil {
+			return fail(inv, err)
+		}
+	}
+	return f(service.NewAdminService(service.AdminDeps{Credentials: store, Hasher: password.Hasher{}, Now: inv.world.now}))
 }
 
 // adminShow prints the Admin's username from a database opened only to
@@ -155,6 +216,9 @@ Commands:
                    create the Admin and print its generated password once;
                    with --check, only validate NAME
   show             print the Admin's username
+  enrollment-code  print a short-lived Enrollment code for an unenrolled Admin
+  reset-mfa        revoke the authenticator, recovery codes and sessions;
+                   print a fresh Enrollment code
   reset-password   print a new generated password and sign out every session
   rotate-token     replace the installed Admin Token and print it once (root only)
 `)

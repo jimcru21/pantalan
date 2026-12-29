@@ -270,6 +270,76 @@ func TestTheAPIAcceptsTheSessionCookieAndTheAdminTokenAndTheDashboardRefusesTheT
 	}
 }
 
+func TestCLIEnrollmentAndAuthenticatorResetWhileServing(t *testing.T) {
+	clock := newFakeClock()
+	s := startServeAt(t, serveEnv(t), clock)
+	b := newBrowser(t, s)
+	password := createServedAdmin(t, s, "alice")
+
+	adminCode := func(command string) string {
+		t.Helper()
+		world := testWorld(t)
+		world.Clock = clock.Now
+		var stdout, stderr strings.Builder
+		if run(t.Context(), []string{"admin", command}, s.env, Stdio{In: stdinTrap{t}, Out: &stdout, Err: &stderr}, world) != 0 {
+			t.Fatalf("admin %s failed: %s", command, &stderr)
+		}
+		code := passwordLine(t, stdout.String())
+		if strings.Contains(stderr.String(), code) {
+			t.Fatalf("admin %s printed its secret to stderr", command)
+		}
+		return code
+	}
+	attempt := func(code string, status int) page {
+		t.Helper()
+		challenge := decodePage[httpapi.SignInResponse](t,
+			b.post("/api/v1/sessions", httpapi.SignInRequest{Username: "alice", Password: password}), http.StatusAccepted)
+		if challenge.Next != "enrollment" {
+			t.Fatalf("next sign-in step = %q, want enrollment", challenge.Next)
+		}
+		p := b.post("/api/v1/sessions/authorize", httpapi.SetupAuthorizationRequest{
+			Challenge: challenge.Challenge, Method: "enrollment", Code: code,
+		})
+		if p.StatusCode != status {
+			t.Fatalf("authorize enrollment = %d, want %d", p.StatusCode, status)
+		}
+		return p
+	}
+	enroll := func(code string) {
+		t.Helper()
+		setup := decodePage[httpapi.AuthenticatorSetupResponse](t, attempt(code, http.StatusOK), http.StatusOK)
+		codes := decodePage[httpapi.RecoveryCodesResponse](t,
+			b.post("/api/v1/sessions/verify", httpapi.AuthenticatorVerificationRequest{
+				Challenge: setup.Challenge, Code: testtotp.Code(t, setup.Secret, b.now().Add(-30*time.Second)),
+			}), http.StatusOK)
+		if got := b.post("/api/v1/sessions/confirm", httpapi.RecoveryCodesConfirmationRequest{Challenge: codes.Challenge, Saved: true}); got.StatusCode != http.StatusNoContent || b.signedInStill() {
+			t.Fatalf("confirm setup = %d, want 204 without a session", got.StatusCode)
+		}
+		b.secret = setup.Secret
+		if got := b.login("alice", password); got.StatusCode != http.StatusNoContent {
+			t.Fatalf("two-factor sign-in = %d, want 204", got.StatusCode)
+		}
+	}
+	stale := adminCode("enrollment-code")
+	code := adminCode("enrollment-code")
+	attempt(stale, http.StatusBadRequest)
+	enroll(code)
+
+	if got := runCLI(t, t.Context(), s.env, "admin", "enrollment-code"); got.code == 0 || got.stdout != "" {
+		t.Fatal("an enrolled Admin could request an Enrollment code")
+	}
+	code = adminCode("reset-mfa")
+	if b.signedInStill() {
+		t.Fatal("a Dashboard session survived Authenticator reset")
+	}
+	enroll(code) // The original password still works.
+
+	stale = adminCode("reset-mfa")
+	password = adminCode("reset-password")
+	attempt(stale, http.StatusBadRequest)
+	enroll(adminCode("enrollment-code")) // Both factors recovered through CLI.
+}
+
 func TestResetPasswordWhileServingSignsOutOnTheNextRequest(t *testing.T) {
 	clock := newFakeClock()
 	s := startServeAt(t, serveEnv(t), clock)
