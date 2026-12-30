@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/pantalan/pantalan/internal/httpapi"
 )
 
 // The VM-only rows of the path × gate table: what containers can't show.
@@ -53,7 +55,7 @@ func TestVMInstallRebootUpgradeUninstallPurge(t *testing.T) {
 					t.Errorf("the install log doesn't name this session's SSH port 22:\n%s", grepLines(log, "SSH: "))
 				}
 				app = plantAppState(t, n)
-				session = signIn(t, dashboard, want.Fingerprint, "alice", want.AdminPassword)
+				session = signIn(t, n, dashboard, want.Fingerprint, "alice", want.AdminPassword)
 			}},
 			{"reboot", func(t *testing.T) {
 				n.(Rebooter).Reboot(t)
@@ -223,13 +225,17 @@ func upgradeFromPublished(t *testing.T, d Distro, previousTag string) {
 		t.Fatalf("installing the published %s exited %d", previousTag, r.Code)
 	}
 	first := parseSummary(t, r.Output())
+	addr := net.JoinHostPort(n.Addr(), "8443")
+	client := pinned(first.Fingerprint)
+	beforeSession, codes := installerSignIn(t, n, client, addr, "alice", first.AdminPassword)
+	passwordOnly := len(codes) == 0
 	if newerTag != "" {
 		r := (installer{release: newerTag}).run(t, n)
 		assertFailedNaming(t, r, "Cannot Upgrade directly", previousTag, newerTag, tag, "Nothing was changed")
 		sh(t, n, "test \"$(pantalan version)\" = "+shellQuote(previousTag))
 		assertServiceRunning(t, n)
 		sh(t, n, "test \"$(pantalan admin show)\" = alice")
-		assertAdminSignsIn(t, net.JoinHostPort(n.Addr(), "8443"), installed{
+		assertAdminSignsIn(t, n, net.JoinHostPort(n.Addr(), "8443"), installed{
 			AdminUser: "alice", AdminPassword: first.AdminPassword,
 			Fingerprint: first.Fingerprint,
 		})
@@ -276,6 +282,15 @@ func upgradeFromPublished(t *testing.T, d Distro, previousTag string) {
 	point := assertLocalRecoveryPoint(t, n, previousTag, previous)
 	t.Logf("SQLite migration snapshots after the Upgrade: %s", sh(t, n,
 		`find /var/lib/pantalan -maxdepth 1 -name 'pantalan.db.bak-*' -printf '%f\n'`))
+	if passwordOnly {
+		a := drillAPI{addr: addr, client: client}
+		a.request(t, "GET", "/api/v1/sessions/current", nil, beforeSession, http.StatusUnauthorized)
+		pending := authResponse[httpapi.SignInResponse](t,
+			adminPending(t, client, addr, "alice", first.AdminPassword), http.StatusAccepted)
+		if pending.Next != "enrollment" || !strings.Contains(r.Output(), "sudo pantalan admin enrollment-code") {
+			t.Fatal("first two-factor Upgrade did not require and explain enrollment")
+		}
+	}
 	assertInstalled(t, n, installed{
 		Version:       tag,
 		DashboardPort: 8443,
@@ -284,25 +299,28 @@ func upgradeFromPublished(t *testing.T, d Distro, previousTag string) {
 		AdminPassword: first.AdminPassword,
 		Firewall:      firewall{State: ufwStaged, SSH: []int{}},
 	})
-	if legacy {
+	if legacy || passwordOnly {
 		shEnv(t, n, `set -eu
+ rm /usr/local/bin/pantalan
  printf '%s\n' "$POINT" | unshare -n /usr/local/sbin/pantalan-recover restore "$POINT"
- ! systemctl is-active --quiet pantalan.service
- test "$(pantalan version)" = "$SOURCE"`, "POINT="+point.ID, "SOURCE="+previousTag)
-		if got := localRecoverySource(t, n); got != previous {
-			t.Fatal("offline legacy recovery did not restore the exact source")
-		}
+ systemctl is-active --quiet pantalan.service
+ test "$(pantalan version)" = "$TARGET"
+ test ! -e /var/lib/pantalan-recovery/bootstrap-retry`, "POINT="+point.ID, "TARGET="+tag)
+		assertRestoredLocalRecoverySource(t, n, previous, true)
+		assertLocalRecoveryPoint(t, n, previousTag, previous)
 		if vm, ok := n.(*vm); ok {
 			vm.Reboot(t)
-			sh(t, n, "! systemctl is-active --quiet pantalan.service")
-		}
-		r := installer{}.run(t, n)
-		if r.Code != 0 || !strings.Contains(r.Output(), "Pantalan is in Recovery Mode") {
-			t.Fatalf("retrying the designated bootstrap did not start Recovery Mode: %s", r.Output())
+			sh(t, n, "systemctl is-active --quiet pantalan.service")
 		}
 		status, body := api(t, n, "GET", "/api/v1/recovery")
 		if status != 200 || !strings.Contains(body, `"recovery_mode":true`) {
-			t.Fatal("the bootstrap retry entered ordinary startup")
+			t.Fatal("offline Local recovery entered ordinary startup")
+		}
+		a := drillAPI{addr: addr, client: client}
+		a.request(t, "GET", "/api/v1/sessions/current", nil, beforeSession, http.StatusUnauthorized)
+		_, fresh := installerSignIn(t, n, client, addr, "alice", first.AdminPassword)
+		if len(fresh) != 10 {
+			t.Fatal("restored pre-MFA Local recovery point did not require fresh enrollment")
 		}
 	}
 }

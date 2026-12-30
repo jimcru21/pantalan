@@ -44,7 +44,7 @@ func runOfflineRecoveryDrill(t *testing.T, d Distro, variant Variant, from, to s
 		addr: net.JoinHostPort(n.Addr(), "8443"), client: pinned(first.Fingerprint),
 		token: sh(t, n, `sed -n 's/^PANTALAN_ADMIN_TOKEN=//p' /etc/pantalan/pantalan.env`),
 	}
-	oldSession := signIn(t, api.addr, first.Fingerprint, "alice", first.AdminPassword)
+	oldSession, recoveryCodes := installerSignIn(t, n, api.client, api.addr, "alice", first.AdminPassword)
 	api.request(t, "GET", "/api/v1/sessions/current", nil, oldSession, http.StatusOK)
 	var project struct{ ID string }
 	mustJSON(t, api.request(t, "POST", "/api/v1/projects", map[string]string{"name": "Before Upgrade"}, nil, http.StatusCreated), &project)
@@ -109,21 +109,31 @@ func runOfflineRecoveryDrill(t *testing.T, d Distro, variant Variant, from, to s
 		t.Fatalf("direct SSH Upgrade did not suspend automatic Upgrades: %+v", failed)
 	}
 	t.Log("qualification-pass: checksum-failure")
+	unavailableRelease := to
+	if len(recoveryCodes) == 0 {
+		// For a password-only point the retained controller stays newer.
+		// Keep one agent on the source Release to exercise reconciliation.
+		unavailableRelease = from
+		sh(t, unavailable, "systemctl stop pantalan-agent.service")
+	}
 	if r := (installer{release: to}).run(t, n); r.Code != 0 {
 		t.Fatalf("Upgrade exited %d", r.Code)
 	}
 	point := assertLocalRecoveryPoint(t, n, from, source)
-	for _, remote := range []Node{build, unavailable} {
-		awaitRecovery(t, "Node agent upgraded", func() bool {
-			return sh(t, remote, "pantalan version") == to
-		})
+	if len(recoveryCodes) != 0 {
+		installerRecoveryCode(t, api.client, api.addr, first.AdminPassword, recoveryCodes[0], http.StatusOK)
+		installerRecoveryCode(t, api.client, api.addr, first.AdminPassword, recoveryCodes[0], http.StatusBadRequest)
 	}
+	awaitRecovery(t, "Build Node agent upgraded", func() bool { return sh(t, build, "pantalan version") == to })
+	awaitRecovery(t, "App Node agent reaches its fixture Release", func() bool {
+		return sh(t, unavailable, "pantalan version") == unavailableRelease
+	})
 	sh(t, unavailable, "systemctl stop pantalan-agent.service")
 	if ledgerRedis("SET revision newer") != "OK" {
 		t.Fatal("could not advance the managed ledger after Upgrade")
 	}
 	postUpgradePassword := sh(t, n, "pantalan admin reset-password")
-	postUpgradeSession := signIn(t, api.addr, first.Fingerprint, "alice", postUpgradePassword)
+	postUpgradeSession := signIn(t, n, api.addr, first.Fingerprint, "alice", postUpgradePassword)
 	api.request(t, "POST", "/api/v1/projects", map[string]string{"name": "After Upgrade"}, nil, http.StatusCreated)
 	writes := sh(t, n, `set -eu
 			docker exec offline-ledger redis-cli SET revision after >/dev/null
@@ -235,7 +245,11 @@ func runOfflineRecoveryDrill(t *testing.T, d Distro, variant Variant, from, to s
 			test "$(systemctl show -p ConditionResult --value pantalan.service)" = no
 			# These are from the failed installation and cannot be reused.
 			for suffix in -wal -shm -journal; do echo stale >"$db$suffix"; done`, "ID="+point.ID)
-	restorePointOverSSH(t, n, point.ID)
+	usedHelper := restorePointOverSSH(t, n, point.ID)
+	assertRestoredLocalRecoverySource(t, n, source, usedHelper)
+	if usedHelper {
+		from = to
+	}
 	awaitDrillDashboard(t, api)
 	t.Log("qualification-pass: interrupted-recovery")
 	shEnv(t, n, `set -eu
@@ -244,15 +258,16 @@ func runOfflineRecoveryDrill(t *testing.T, d Distro, variant Variant, from, to s
 			grep -Fx "local-recovery: $ID" /etc/pantalan/automatic-upgrades-suspended
 			grep -Fx 'Environment=PANTALAN_WORKERS=2' /etc/systemd/system/pantalan.service.d/workers.conf
 			test ! -e /etc/systemd/system/pantalan.service.d/newer.conf`, "ID="+point.ID)
-	if got := localRecoverySource(t, n); got != source {
-		t.Fatal("recovery did not restore the matching binary, environment, service and TLS identity")
-	}
 	if id, fp := identity(); id != installationID || fp != signingFP {
 		t.Fatal("recovery did not restore the installation's signing identity")
 	}
 	api.request(t, "GET", "/api/v1/sessions/current", nil, oldSession, http.StatusUnauthorized)
 	api.request(t, "GET", "/api/v1/sessions/current", nil, postUpgradeSession, http.StatusUnauthorized)
-	fresh := signIn(t, api.addr, first.Fingerprint, "alice", first.AdminPassword)
+	sh(t, n, `set -eu
+		install -m 0600 -o pantalan -g pantalan /dev/null /var/lib/pantalan/admin-mfa.key
+		pantalan admin reset-mfa >/dev/null
+		test ! -e /var/lib/pantalan/admin-mfa.key`)
+	fresh := assertRestoredAdminReenrolls(t, n, n, api.client, api.addr, first.AdminPassword, recoveryCodes)
 	api.request(t, "GET", "/api/v1/sessions/current", nil, fresh, http.StatusOK)
 	projects := api.request(t, "GET", "/api/v1/projects", nil, nil, http.StatusOK)
 	if !strings.Contains(projects, "Before Upgrade") || strings.Contains(projects, "After Upgrade") {
@@ -306,8 +321,10 @@ func runOfflineRecoveryDrill(t *testing.T, d Distro, variant Variant, from, to s
 	resume := httpapi.ResumeAutomaticUpgrades{Reason: reason}
 	api.request(t, "POST", "/api/v1/upgrade/automatic/resume", resume, fresh, http.StatusConflict)
 	sh(t, unavailable, "systemctl start pantalan-agent.service")
-	awaitRecovery(t, "acknowledged Node reconnects", func() bool { return node(unavailableID).AgentRelease == to })
-	decision(service.RecoveryReconcileNodeAgent, unavailableID, to, http.StatusNoContent)
+	awaitRecovery(t, "acknowledged Node reconnects", func() bool {
+		return node(unavailableID).AgentRelease == unavailableRelease
+	})
+	decision(service.RecoveryReconcileNodeAgent, unavailableID, unavailableRelease, http.StatusNoContent)
 	awaitRecovery(t, "App Node back on restored Release", func() bool {
 		state := node(unavailableID)
 		return state.AgentRelease == from && state.Status == service.RecoveryAvailable
@@ -373,15 +390,22 @@ func runOfflineRecoveryDrill(t *testing.T, d Distro, variant Variant, from, to s
 	t.Log("qualification-pass: retry-suspension")
 }
 
-func restorePointOverSSH(t *testing.T, n Node, id string) {
+func restorePointOverSSH(t *testing.T, n Node, id string) bool {
 	t.Helper()
 	const command = "unshare -n /usr/local/sbin/pantalan-recover restore "
+	usedHelper := func(out string) bool {
+		t.Helper()
+		if !strings.Contains(out, "Pantalan is in Recovery Mode") {
+			t.Fatalf("offline recovery did not enter Recovery Mode: %s", out)
+		}
+		return strings.Contains(out, "Using locally retained Release ")
+	}
 	if _, ok := n.(*vm); ok {
 		r := n.Run(t, Cmd{Script: command + shellQuote(id), Stdin: id + "\n"})
-		if r.Code != 0 || !strings.Contains(r.Output(), "Pantalan is in Recovery Mode") {
+		if r.Code != 0 {
 			t.Fatalf("offline recovery over SSH: exit %d: %s", r.Code, r.Output())
 		}
-		return
+		return usedHelper(r.Output())
 	}
 	private, public := adminKey(t, "")
 	trustPantalan(t, n, "root", public, false)
@@ -406,7 +430,8 @@ func restorePointOverSSH(t *testing.T, n Node, id string) {
 	defer s.Close()
 	s.Stdin = strings.NewReader(id + "\n")
 	out, err := s.CombinedOutput(command + shellQuote(id))
-	if err != nil || !strings.Contains(string(out), "Pantalan is in Recovery Mode") {
+	if err != nil {
 		t.Fatalf("offline recovery over SSH: %v: %s", err, out)
 	}
+	return usedHelper(string(out))
 }

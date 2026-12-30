@@ -38,9 +38,7 @@ test("explains why an Upgrade is blocked and opens receipt verification", async 
   });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/settings#upgrades");
-  await page.getByLabel("Username").fill(admin.username);
-  await page.getByLabel("Password").fill(admin.password);
-  await page.getByRole("button", { name: "Sign in" }).press("Enter");
+  await admin.signIn(page, true);
   const panel = page.getByRole("region", { name: "Upgrades" });
   await expect(panel.getByText("Verification receipt required")).toBeVisible();
   await expect(panel.getByText(/more than 24 hours old/)).toBeVisible();
@@ -114,9 +112,7 @@ test("imports a fully verified off-Node copy and revokes its verifier", async ({
 
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/settings#installation-backup-verification");
-    await page.getByLabel("Username").fill(admin.username);
-    await page.getByLabel("Password").fill(admin.password);
-    await page.getByRole("button", { name: "Sign in" }).press("Enter");
+    await admin.signIn(page, true);
     const panel = page.getByRole("region", { name: "Installation Backup verification" });
     await panel.getByLabel("Verifier public key file").setInputFiles(publicFile);
     await panel.getByRole("button", { name: "Register verifier" }).press("Enter");

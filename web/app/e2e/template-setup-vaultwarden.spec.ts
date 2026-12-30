@@ -29,9 +29,7 @@ test("reload recovers an accepted Vaultwarden Setup without recovering its secre
   let accepted: { path: string; value: string } | undefined;
   try {
     await page.goto(path);
-    await page.getByLabel("Username").fill(admin.username);
-    await page.getByLabel("Password").fill(admin.password);
-    await page.getByRole("button", { name: "Sign in" }).press("Enter");
+    await admin.signIn(page, true);
     await page.getByRole("button", { name: "Add" }).press("Enter");
     await page.getByRole("button", { name: "Templates", exact: true }).press("Enter");
     const dialog = page.getByRole("dialog", { name: "Templates" });
@@ -172,9 +170,7 @@ test("deploys the offline Vaultwarden declaration and shows recovery only once",
     if (!node) throw new Error("The smoke server's App Node is missing");
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(path);
-    await page.getByLabel("Username").fill(admin.username);
-    await page.getByLabel("Password").fill(admin.password);
-    await page.getByRole("button", { name: "Sign in" }).press("Enter");
+    await admin.signIn(page, true);
     await page.getByRole("button", { name: "Add" }).press("Enter");
     await page.getByRole("button", { name: "Templates", exact: true }).press("Enter");
     const dialog = page.getByRole("dialog", { name: "Templates" });

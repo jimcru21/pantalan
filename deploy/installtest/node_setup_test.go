@@ -25,7 +25,7 @@ import (
 // appNode is a Node with Pantalan installed, and its Admin Token.
 type appNode struct {
 	Node
-	token, adminPassword string
+	token, adminPassword, fingerprint string
 }
 
 func installAppNode(t *testing.T, d Distro) appNode {
@@ -39,7 +39,11 @@ func installAppNode(t *testing.T, d Distro) appNode {
 	if m == nil {
 		t.Fatal("the App Node has no Admin Token")
 	}
-	return appNode{Node: n, token: m[1], adminPassword: summaryField(t, r.Output(), "admin password")}
+	return appNode{
+		Node: n, token: m[1],
+		adminPassword: summaryField(t, r.Output(), "admin password"),
+		fingerprint:   summaryField(t, r.Output(), "fingerprint"),
+	}
 }
 
 // api calls the App Node's API with the Admin Token, from the App Node,

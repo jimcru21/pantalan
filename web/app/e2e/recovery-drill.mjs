@@ -7,12 +7,18 @@ const browser = await chromium.launch();
 try {
   // The Go driver pins and compares the original and restored certificates.
   const page = await browser.newPage({ ignoreHTTPSErrors: true });
+  await page.context().addCookies([
+    {
+      name: input.sessionName,
+      value: input.sessionValue,
+      url: `${input.origin}/`,
+      secure: true,
+      httpOnly: true,
+    },
+  ]);
   page.setDefaultTimeout(10_000);
   await page.goto(input.origin);
-  await page.getByLabel("Username").fill("alice");
-  await page.getByLabel("Password").fill(input.password);
   const button = (name, scope = page) => scope.getByRole("button", { name, exact: true });
-  await button("Sign in").click();
   const upgrading = input.phase === "upgrade";
   const appVolumePhase = input.phase.startsWith("volume-");
   if (upgrading || appVolumePhase) {

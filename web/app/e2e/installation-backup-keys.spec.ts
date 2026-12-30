@@ -8,9 +8,7 @@ test("manages Recovery Kits, encrypted local copies and scheduled S3 protection"
   api,
 }) => {
   await page.goto("/settings");
-  await page.getByLabel("Username").fill(admin.username);
-  await page.getByLabel("Password").fill(admin.password);
-  await page.getByRole("button", { name: "Sign in" }).click();
+  await admin.signIn(page);
   await page.setViewportSize({ width: 390, height: 844 });
   const panel = page.getByRole("region", { name: "Installation Backup keys" });
   const backups = page.getByRole("region", { name: "Installation Backups", exact: true });

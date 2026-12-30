@@ -14,7 +14,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pantalan/pantalan/internal/httpapi"
 	"github.com/pantalan/pantalan/internal/sessioncookie"
+	"github.com/pantalan/pantalan/internal/testtotp"
 )
 
 // The admin tools: a Project's pgAdmin, served on the Dashboard's second
@@ -251,9 +253,11 @@ func echo(w http.ResponseWriter) {
 	}
 }
 
-func TestAnAdminToolsWebSocketClosesWithinAMinuteOfItsSessionEnding(t *testing.T) {
+func TestAuthenticatorRecoveryClosesAnOpenAdminToolsWebSocket(t *testing.T) {
 	s := newSeam(t)
-	token := s.signedIn()
+	password := s.adminPassword()
+	codes := s.enroll("alice", password)
+	token := s.signInAs(password)
 	s.pgAdminAnswers()
 	s.runningDatabase("main")
 	s.openedPgAdmin(s.project(), withSession(token))
@@ -274,12 +278,17 @@ func TestAnAdminToolsWebSocketClosesWithinAMinuteOfItsSessionEnding(t *testing.T
 		t.Fatal("the WebSocket didn't echo")
 	}
 
-	if err := s.admins.SignOut(t.Context(), token); err != nil { // as another tab, or reset-password, would
-		t.Fatal(err)
-	}
+	pending := s.pending("alice", password, "totp")
+	authorized := s.authorize(pending, "recovery", codes[0])
+	wantStatus(t, authorized, http.StatusOK)
+	setup := decode[httpapi.AuthenticatorSetupResponse](t, authorized)
+	verified := s.verify(setup.Challenge, testtotp.Code(t, setup.Secret, s.clock.Now()))
+	wantStatus(t, verified, http.StatusOK)
+	replacement := decode[httpapi.RecoveryCodesResponse](t, verified)
+	wantStatus(t, s.confirm(replacement.Challenge, true), http.StatusNoContent)
 	s.clock.advance(time.Minute)
 	if _, err := in.ReadString('\n'); err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
-		t.Errorf("read a minute after sign-out = %v, want the WebSocket closed", err)
+		t.Errorf("read a minute after replacement = %v, want the WebSocket closed", err)
 	}
 }
 

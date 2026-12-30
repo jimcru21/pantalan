@@ -21,9 +21,7 @@ test("reviews both App placements and opens each ordinary first Deployment", asy
   try {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(path);
-    await page.getByLabel("Username").fill(admin.username);
-    await page.getByLabel("Password").fill(admin.password);
-    await page.getByRole("button", { name: "Sign in" }).click();
+    await admin.signIn(page);
     await page.getByRole("button", { name: "Add" }).press("Enter");
     await page.getByRole("button", { name: "Templates", exact: true }).press("Enter");
     const dialog = page.getByRole("dialog", { name: "Templates" });

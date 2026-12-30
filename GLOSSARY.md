@@ -234,8 +234,24 @@ _Avoid_: App Log (for proxy requests), Traffic (for individual requests)
 ### Access
 
 **Admin**:
-The single person account that signs in to the Dashboard with a username and password, created during installation.
+The single account created during installation for the person who signs in to the **Dashboard** using **Two-factor sign-in**.
 _Avoid_: User, root, owner
+
+**Two-factor sign-in**:
+The **Admin** proving their identity with a username and password and a code from their authenticator app for each new **Dashboard** session.
+_Avoid_: Two-step login, Admin Token authentication
+
+**Enrollment code**:
+A short-lived, single-use code the **Admin** obtains on the **Node** Pantalan is installed on to set up an authenticator with their password. It grants no **Dashboard** session.
+_Avoid_: Sign-in recovery code, Admin Token
+
+**Sign-in recovery code**:
+A single-use code the **Admin** keeps separately to replace a lost authenticator using their password, without needing access to the **Node**. It grants no **Dashboard** session.
+_Avoid_: Recovery Key, Enrollment code, Admin Token
+
+**Authenticator reset**:
+The **Admin** revoking their authenticator, **Sign-in recovery codes** and all **Dashboard** sessions from the command line on the **Node** Pantalan is installed on. It gives the Admin an **Enrollment code** and leaves the password unchanged.
+_Avoid_: Password reset
 
 **Database Log**:
 What a **Database**'s container writes to stdout and stderr.
@@ -246,11 +262,11 @@ The **Admin** replacing their own password with one they choose, from the **Dash
 _Avoid_: Password reset (for this)
 
 **Password reset**:
-Giving the **Admin** a new generated password from the command line on the **Node** Pantalan is installed on, without the current one. It signs out every Dashboard session.
+Giving the **Admin** a new generated password from the command line on the **Node** Pantalan is installed on, without the current one. It signs out every **Dashboard** session without resetting the authenticator.
 _Avoid_: Password change (for this), password recovery
 
 **Admin Token**:
-The shared secret that authenticates automation against the API, separate from the Admin's password.
+The shared secret that authenticates automation against the API, separate from the **Admin**'s password and authenticator. Replacing it ends the old token's access without signing the Admin out of the **Dashboard**.
 _Avoid_: API key, password
 
 **GitHub Connection**:
@@ -281,6 +297,7 @@ _Avoid_: Certificate (for the Dashboard), TLS cert
 
 **Notification**:
 A short message Pantalan keeps for the **Admin**, and sends to the **Notification Webhook** when one is set, when a **Deployment** fails, a scheduled **Backup** fails or can't start, a **Certificate** or the **Dashboard certificate** can't be obtained or renewed, a **Domain**'s DNS record can't be kept pointing at its **Public IP** through the **Cloudflare Connection**, a **Database** or an **App** is killed for running out of memory, a **Node**'s status gets worse, an added Node that can't be reached included, a **Build Node**'s setup fails, or a failed **Upgrade** suspends automatic Upgrades, even if the Admin started it over SSH or in the **Dashboard**. A restore, or a **Backup** the Admin asks for, makes none when it fails: the Admin is watching it. The same failure of the same thing makes at most one Notification an hour. The Admin reads them in the Dashboard, which shows each one as it happens and counts the ones not yet seen; Pantalan keeps only the newest hundred.
+A successful change to the **Admin**'s credentials or use of a **Sign-in recovery code** also creates a Notification, without revealing secrets.
 _Avoid_: Alert, alarm, ping
 
 **Cleared Notification**:

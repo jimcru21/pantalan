@@ -13,6 +13,7 @@ import { promisify } from "node:util";
 import type { APIRequestContext, Locator, Page } from "@playwright/test";
 import type { Deployment, Node, Project } from "../src/api/generated/domain";
 import type { App } from "../src/api/generated/httpapi";
+import type { SmokeAdmin } from "./authenticator";
 import { expect, gotoAfterDockerChange, test } from "./fixtures";
 
 const run = promisify(execFile);
@@ -52,7 +53,7 @@ async function smokeRepo(): Promise<string> {
  * when it does (ERR_NETWORK_CHANGED): a sign-in dropped that way never
  * reached the server, so it is sent once more.
  */
-async function signIn(page: Page, admin: { username: string; password: string }) {
+async function signIn(page: Page, admin: SmokeAdmin) {
   const sessions = (url: string) => new URL(url).pathname === "/api/v1/sessions";
   for (let attempt = 1; ; attempt++) {
     const dropped = Promise.race([
@@ -62,7 +63,11 @@ async function signIn(page: Page, admin: { username: string; password: string })
     await page.getByLabel("Username").fill(admin.username);
     await page.getByLabel("Password").fill(admin.password);
     await page.getByRole("button", { name: "Sign in" }).click();
-    if (!(await dropped) || attempt === 2) return;
+    if (!(await dropped)) {
+      await admin.verifySignIn(page);
+      return;
+    }
+    if (attempt === 2) return;
   }
 }
 

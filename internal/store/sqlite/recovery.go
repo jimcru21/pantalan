@@ -69,6 +69,21 @@ func (s *Store) BeginRecovery(ctx context.Context, generation string) error {
 	})
 }
 
+// RecoveryStarted reports whether this handoff's first boot has initialized recovery.
+func (s *Store) RecoveryStarted(ctx context.Context, generation string) (bool, error) {
+	return recoveryStarted(ctx, s.db, generation)
+}
+
+func (s *ReadOnlyStore) RecoveryStarted(ctx context.Context, generation string) (bool, error) {
+	return recoveryStarted(ctx, s.db, generation)
+}
+
+func recoveryStarted(ctx context.Context, db queryer, generation string) (bool, error) {
+	var started bool
+	err := db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM installation_recovery WHERE id = 1 AND generation = ?)`, generation).Scan(&started)
+	return started, err
+}
+
 // RecoveryState returns the current restore checklist and grants.
 func (s *Store) RecoveryState(ctx context.Context) (domain.RecoveryState, error) {
 	var state domain.RecoveryState

@@ -43,17 +43,24 @@ describe("the Password panel", () => {
       within(panel).getByLabelText("New password again"),
       "correct horse battery staple",
     );
+    await user.type(within(panel).getByLabelText("Current authenticator code"), "012345");
     await user.click(within(panel).getByRole("button", { name: "Change password" }));
 
     expect(await within(panel).findByRole("status")).toHaveTextContent(
       "Password changed. Every other session was signed out.",
     );
-    for (const label of ["Current password", "New password", "New password again"]) {
+    for (const label of [
+      "Current password",
+      "Current authenticator code",
+      "New password",
+      "New password again",
+    ]) {
       expect(within(panel).getByLabelText(label)).toHaveValue("");
     }
     expect(await changes(calls)[0]?.request.clone().json()).toEqual<PasswordChangeRequest>({
       currentPassword: "old password here",
       newPassword: "correct horse battery staple",
+      currentCode: "012345",
     });
   });
 
@@ -75,6 +82,7 @@ describe("the Password panel", () => {
       within(panel).getByLabelText("New password again"),
       "correct horse battery stapel",
     );
+    await user.type(within(panel).getByLabelText("Current authenticator code"), "012345");
     await user.click(within(panel).getByRole("button", { name: "Change password" }));
 
     expect(within(panel).getByLabelText("New password again")).toHaveAccessibleDescription(
@@ -106,6 +114,7 @@ describe("the Password panel", () => {
     await user.type(within(panel).getByLabelText("Current password"), "old password here");
     await user.type(within(panel).getByLabelText("New password"), "short");
     await user.type(within(panel).getByLabelText("New password again"), "short");
+    await user.type(within(panel).getByLabelText("Current authenticator code"), "012345");
     await user.click(within(panel).getByRole("button", { name: "Change password" }));
 
     expect(
@@ -130,6 +139,7 @@ describe("the Password panel", () => {
       within(panel).getByLabelText("New password again"),
       "correct horse battery staple",
     );
+    await user.type(within(panel).getByLabelText("Current authenticator code"), "012345");
     await user.click(within(panel).getByRole("button", { name: "Change password" }));
 
     expect(await within(panel).findByText("current password is incorrect")).toBeInTheDocument();
@@ -166,6 +176,7 @@ describe("the Password panel's wait", () => {
       within(panel).getByLabelText("New password again"),
       "correct horse battery staple",
     );
+    await user.type(within(panel).getByLabelText("Current authenticator code"), "012345");
     await user.click(within(panel).getByRole("button", { name: "Change password" }));
     return opened;
   }

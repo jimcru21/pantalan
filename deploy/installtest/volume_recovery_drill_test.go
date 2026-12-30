@@ -107,13 +107,16 @@ func TestAppVolumeRecoveryDrill(t *testing.T) {
 		t.Fatal("older Installation Backup was not confirmed off-Node")
 	}
 
+	browserSessions := map[string]*http.Cookie{
+		original.addr: original.signIn(t, control, control.adminPassword),
+	}
 	browser := func(api drillAPI, app volumeDrillApp, phase string, args map[string]string) {
 		t.Helper()
-		opts := map[string]string{"origin": "https://" + api.addr, "password": control.adminPassword, "phase": phase, "appID": app.id, "appName": app.name, "domain": app.host}
+		opts := map[string]string{"origin": "https://" + api.addr, "phase": phase, "appID": app.id, "appName": app.name, "domain": app.host}
 		for k, v := range args {
 			opts[k] = v
 		}
-		browserRecovery(t, opts)
+		browserRecovery(t, browserSessions[api.addr], opts)
 	}
 	keys := map[string]string{"key": key.String(), "installation": kit.InstallationID, "signing": kit.SigningFingerprint}
 	status := func(api drillAPI, app volumeDrillApp) service.VolumeSetStatus {
@@ -291,7 +294,7 @@ func TestAppVolumeRecoveryDrill(t *testing.T) {
 	}
 	sh(t, dest, "rm /tmp/drill.backup /tmp/drill.kit /tmp/drill.key; printf '%s\\n' "+shellQuote("PANTALAN_PUBLIC_IP="+dest.Addr())+" >>/etc/pantalan/pantalan.env; systemctl restart pantalan.service")
 	awaitDrillDashboard(t, replacement)
-	replacement.signIn(t, control.adminPassword)
+	browserSessions[replacement.addr] = replacement.signIn(t, dest, control.adminPassword)
 	var history []domain.VolumeBackup
 	mustJSON(t, replacement.request(t, "GET", added.path()+"/volume-backups", nil, nil, 200), &history)
 	if len(history) != 0 {

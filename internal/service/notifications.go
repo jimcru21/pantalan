@@ -10,12 +10,8 @@ import (
 	"github.com/pantalan/pantalan/internal/domain"
 )
 
-// How often the same failure of the same thing may notify, and how many
-// Notifications are kept.
-const (
-	notifyEvery       = time.Hour
-	keptNotifications = 100
-)
+// How often the same failure of the same thing may notify.
+const notifyEvery = time.Hour
 
 type NotificationDeps struct {
 	Repo NotificationRepository
@@ -28,7 +24,7 @@ type NotificationDeps struct {
 }
 
 // NotificationService keeps the Notifications and sends them to the
-// Notification Webhook. Notify is the one way one is recorded.
+// Notification Webhook.
 type NotificationService struct {
 	repo          NotificationRepository
 	now           func() time.Time
@@ -68,7 +64,7 @@ func (s *NotificationService) notify(ctx context.Context, kind domain.Notificati
 	if hourly {
 		since = now.Add(-notifyEvery)
 	}
-	stored, err := s.repo.AddNotification(ctx, n, limit, since, keptNotifications)
+	stored, err := s.repo.AddNotification(ctx, n, limit, since, domain.MaxNotifications)
 	if err != nil {
 		return fmt.Errorf("record notification: %w", err)
 	}
@@ -122,14 +118,13 @@ func (s *NotificationService) Clear(ctx context.Context, ids []string) error {
 }
 
 // Changes subscribes to the Notifications changing: one is recorded, or
-// some are marked seen or cleared. The channel holds one waiting signal; more while
-// it waits are dropped, since they mean the same. stop unsubscribes.
+// some are marked seen or cleared. The channel holds one pending signal.
+// stop unsubscribes.
 func (s *NotificationService) Changes() (changed <-chan struct{}, stop func()) {
 	return s.changes.subscribe()
 }
 
-// broadcaster signals each subscriber without ever waiting on one. It is
-// in memory: only the running service records Notifications.
+// broadcaster signals each subscriber without ever waiting on one.
 type broadcaster struct {
 	mu   sync.Mutex
 	subs map[chan struct{}]struct{}

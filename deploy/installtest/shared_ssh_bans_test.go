@@ -4,7 +4,6 @@ package installtest
 
 import (
 	"encoding/json"
-	"fmt"
 	"net"
 	"slices"
 	"strings"
@@ -36,7 +35,7 @@ func TestVMSharedSSHBanEnforcement(t *testing.T) {
 			t.Fatalf("added Node ended %q: %s", done, log)
 		}
 		id := a.addedNodes(t)[0]["id"].(string)
-		sh(t, a, fmt.Sprintf(`umask 077; curl -ksSf -c /tmp/ban-session -H 'Content-Type: application/json' --data '{"username":"alice","password":"%s"}' https://127.0.0.1:8443/api/v1/sessions`, a.adminPassword))
+		signInForNodeCurl(t, origin, admin.Fingerprint, admin.Admin, admin.AdminPassword, "/tmp/ban-session")
 		session := func(method, path string) string {
 			return sh(t, a, "curl --max-time 145 -ksSf -b /tmp/ban-session -X "+method+" https://127.0.0.1:8443"+path)
 		}

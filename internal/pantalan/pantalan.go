@@ -36,6 +36,7 @@ type Store interface {
 	service.GitHubConnections
 	service.Credentials
 	service.NotificationRepository
+	service.AdminTokenRotationStore
 	service.UsageRepository
 	service.UpgradeSettings
 	service.CatalogStore
@@ -188,11 +189,12 @@ type Edges struct {
 	VolumeBackupTicks         <-chan time.Time
 	Files                     fs.FS // the built SPA
 
-	Hostname       string
-	AdminToken     string
-	WebhookSecret  string
-	AdminToolsPort string // "" when the admin tools aren't served
-	NoHTTPS        error  // why the HTTPS listener isn't up; nil when it is
+	Hostname          string
+	AdminToken        func() string
+	AdminTokenJournal service.AdminTokenRotationJournal
+	WebhookSecret     string
+	AdminToolsPort    string // "" when the admin tools aren't served
+	NoHTTPS           error  // why the HTTPS listener isn't up; nil when it is
 
 	// Each tick runs its worker: the daily maintenance (Domains'
 	// Certificate expiry check and session pruning), the daily Backups'
@@ -216,6 +218,7 @@ type Edges struct {
 	// every service's but these two: SettleAfter, the Deployer's settle
 	// period, and HashAfter, the AdminService's wait for a hash slot.
 	After, SettleAfter, HashAfter func(time.Duration) <-chan time.Time
+	AdminSeeds                    service.AdminSeedCipher
 	// BuildLimit is how long a Deployment may build; 0 is an hour.
 	BuildLimit time.Duration
 }
@@ -463,7 +466,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		After:                   e.SettleAfter,
 		BuildLimit:              e.BuildLimit,
 	})
-	admins := service.NewAdminService(service.AdminDeps{Credentials: store, Hasher: e.Hasher, Now: e.Now, After: e.HashAfter})
+	admins := service.NewAdminService(service.AdminDeps{Credentials: store, Hasher: e.Hasher, Seeds: e.AdminSeeds, Now: e.Now, After: e.HashAfter})
 	// Each time an added App Node's Node agent connects: it keeps its
 	// Domains in memory only, so it is sent them, and its Certificates and
 	// DNS records are taken up; and while it is connected, its Docker's events are heard
@@ -624,6 +627,13 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 		r.workers.Go(func() { nodes.ServeBuildNodeRegistry(ctx, buildNodeRegistry, e.BuildNodeRegistry, log) })
 	}
 	started = true
+	if e.AdminTokenJournal != nil {
+		r.spawn(func() { importAdminTokenRotations(ctx, log, store, e.AdminTokenJournal) })
+	}
+	r.spawn(func() { notifications.WatchAdminNotifications(ctx) })
+	if webhook != nil && recovery == nil {
+		r.spawn(func() { notifications.DeliverAdminNotifications(ctx) })
+	}
 	if recovery != nil {
 		r.adminTools = http.NotFoundHandler()
 		r.spawn(func() { e.Sampler.Run(ctx, e.SampleTicks) })
@@ -701,6 +711,28 @@ func daily(ctx context.Context, ticks <-chan time.Time, log *slog.Logger, certif
 			work.Wait()
 		case <-ctx.Done():
 			return
+		}
+	}
+}
+
+func importAdminTokenRotations(ctx context.Context, log *slog.Logger, store service.AdminTokenRotationStore, journal service.AdminTokenRotationJournal) {
+	ticks := time.NewTicker(time.Second)
+	defer ticks.Stop()
+	for ctx.Err() == nil {
+		events, ack, err := journal.Pending()
+		if err == nil && len(events) != 0 {
+			err = store.ImportAdminTokenRotations(ctx, events)
+		}
+		if err == nil && ack != nil {
+			err = ack()
+		}
+		if err != nil && ctx.Err() == nil {
+			log.Error("import Admin Token rotation notifications", "err", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticks.C:
 		}
 	}
 }

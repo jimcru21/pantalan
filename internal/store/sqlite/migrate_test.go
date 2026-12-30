@@ -230,7 +230,7 @@ func TestUpgradingToProjectsDeletesAppsAndDeploymentsButKeepsTheAdminAndSessions
 		t.Fatal(err)
 	}
 
-	s, err := Open(t.Context(), dir)
+	s, err := open(t.Context(), dir, releasedMigrations(t, 81)) // Before the intentional MFA session invalidation.
 	if err != nil {
 		t.Fatalf("upgrade: %v", err)
 	}
@@ -250,6 +250,37 @@ func TestUpgradingToProjectsDeletesAppsAndDeploymentsButKeepsTheAdminAndSessions
 	}
 	if projects, err := s.ListProjects(t.Context()); err != nil || len(projects) != 0 {
 		t.Errorf("Projects after the upgrade = %+v, %v; want none yet", projects, err)
+	}
+}
+
+func TestFirstMFAUpgradeKeepsTheAdminButInvalidatesPasswordOnlySessions(t *testing.T) {
+	ctx := t.Context()
+	dir := t.TempDir()
+	old, err := open(ctx, dir, releasedMigrations(t, 81))
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	if err := old.CreateAdmin(ctx, domain.Admin{Username: "alice", PasswordHash: "legacy", CreatedAt: at, PasswordChangedAt: at}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := old.db.ExecContext(ctx, `INSERT INTO sessions (token_hash, created_at, last_seen_at) VALUES (?, ?, ?)`, "password-only", formatTime(at), formatTime(at)); err != nil {
+		t.Fatal(err)
+	}
+	if err := old.Close(); err != nil {
+		t.Fatal(err)
+	}
+	store, err := Open(ctx, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if _, err := store.GetSession(ctx, "password-only"); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("legacy session lookup = %v, want not found", err)
+	}
+	admin, err := store.GetAdmin(ctx)
+	if err != nil || admin.Username != "alice" || admin.PasswordHash != "legacy" {
+		t.Fatal("the Upgrade did not preserve the Admin's password")
 	}
 }
 

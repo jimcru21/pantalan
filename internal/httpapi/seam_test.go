@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/pantalan/pantalan/deploy"
+	"github.com/pantalan/pantalan/internal/adminmfa"
 	"github.com/pantalan/pantalan/internal/dashtls"
 	"github.com/pantalan/pantalan/internal/domain"
 	"github.com/pantalan/pantalan/internal/nodeinfo"
@@ -52,9 +53,10 @@ type seam struct {
 	// every 303 and sends exactly the credentials it means to.
 	client *http.Client
 
-	clock    *fakeClock
-	hasher   *fakeHasher
-	hashWait *fakeTimer // AdminService's wait for a hash slot
+	clock     *fakeClock
+	mfaSecret string // what the test's authenticator app knows
+	hasher    *fakeHasher
+	hashWait  *fakeTimer // AdminService's wait for a hash slot
 	// The services of the Pantalan running now, for setting a scene up.
 	admins        *service.AdminService
 	apps          *service.AppService
@@ -341,6 +343,7 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 		SSHStatus:              cfg.sshStatus,
 		Webhook:                webhook.Sender{Client: s.internet.client(webhookTimeout)},
 		Hasher:                 s.hasher,
+		AdminSeeds:             adminmfa.Key{Dir: s.dataDir},
 		Containers:             s.runtime,
 		Docker:                 s.docker,
 		LocalImages:            s.docker,
@@ -358,7 +361,7 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 		BackupUpload:           cfg.backupUpload,
 		Files:                  cfg.frontend,
 		Hostname:               "node",
-		AdminToken:             adminToken,
+		AdminToken:             func() string { return adminToken },
 		WebhookSecret:          cfg.webhookSecret,
 		AdminToolsPort:         strconv.Itoa(s.tools.Listener.Addr().(*net.TCPAddr).Port),
 		NoHTTPS:                cfg.noHTTPS,
@@ -666,11 +669,7 @@ func (s *seam) adminPassword() string {
 // token a browser would hold in its cookie.
 func (s *seam) signedIn() string {
 	s.t.Helper()
-	token, err := s.admins.SignIn(s.t.Context(), "alice", s.adminPassword())
-	if err != nil {
-		s.t.Fatalf("sign in: %v", err)
-	}
-	return token
+	return s.signInAs(s.adminPassword())
 }
 
 // runQueued runs every Deployment queued so far to its end, as the

@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/pantalan/pantalan/internal/adminmfa"
 )
 
 // Deleting an App removes what it left on the Node (its container, its
@@ -238,8 +240,8 @@ func TestAnAppCanBeDeletedWithTheAdminToken(t *testing.T) {
 	}
 }
 
-// logFiles lists every file under the Deployer's data dir (Deployment
-// Logs, and any build checkout left behind), relative to it.
+// logFiles lists Deployment Logs and any build checkout left behind,
+// relative to the data dir.
 func (s *seam) logFiles() []string {
 	s.t.Helper()
 	var files []string
@@ -248,7 +250,9 @@ func (s *seam) logFiles() []string {
 			return err
 		}
 		rel, err := filepath.Rel(s.dataDir, path)
-		files = append(files, rel)
+		if rel != adminmfa.KeyFilename {
+			files = append(files, rel)
+		}
 		return err
 	})
 	if err != nil {

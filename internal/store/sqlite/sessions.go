@@ -23,8 +23,12 @@ func (s *Store) EndExpiredSessions(ctx context.Context, seenBy, createdBy time.T
 }
 
 func (s *Store) GetSession(ctx context.Context, tokenHash string) (domain.Session, error) {
+	return getSession(ctx, s.db, tokenHash)
+}
+
+func getSession(ctx context.Context, q queryer, tokenHash string) (domain.Session, error) {
 	var created, lastSeen string
-	err := s.db.QueryRowContext(ctx, `SELECT created_at, last_seen_at FROM sessions WHERE token_hash = ?`, tokenHash).
+	err := q.QueryRowContext(ctx, `SELECT created_at, last_seen_at FROM sessions WHERE token_hash = ?`, tokenHash).
 		Scan(&created, &lastSeen)
 	if errors.Is(err, sql.ErrNoRows) {
 		return domain.Session{}, fmt.Errorf("session: %w", domain.ErrNotFound)

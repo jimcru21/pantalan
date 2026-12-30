@@ -3,6 +3,8 @@
 package installtest
 
 import (
+	"net"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -14,9 +16,14 @@ func TestRestoreInstallationBackupOnCleanNode(t *testing.T) {
 	needNewerRelease(t)
 	forEachDistro(t, func(t *testing.T, d Distro) {
 		source := substrate.Boot(t, d, DockerOK)
-		if r := (installer{}).run(t, source, "--admin-user", "alice", "--dashboard-port", "9443", "--no-firewall"); r.Code != 0 {
+		r := (installer{}).run(t, source, "--admin-user", "alice", "--dashboard-port", "9443", "--no-firewall")
+		if r.Code != 0 {
 			t.Fatalf("source install = %d", r.Code)
 		}
+		first := parseSummary(t, r.Output())
+		sourceAddr := net.JoinHostPort(source.Addr(), "9443")
+		client := pinned(first.Fingerprint)
+		session, codes := installerSignIn(t, source, client, sourceAddr, "alice", first.AdminPassword)
 		key, err := age.GenerateX25519Identity()
 		if err != nil {
 			t.Fatal(err)
@@ -29,6 +36,8 @@ func TestRestoreInstallationBackupOnCleanNode(t *testing.T) {
 		sh(t, source, `printf '\nPANTALAN_PUBLIC_IP=192.0.2.1\n' >>/etc/pantalan/pantalan.env &&
 			pantalan installation-backup create /var/lib/pantalan/copy.backup >/dev/null`)
 		artifact := sh(t, source, "base64 -w0 /var/lib/pantalan/copy.backup")
+		installerRecoveryCode(t, client, sourceAddr, first.AdminPassword, codes[0], http.StatusOK)
+		installerRecoveryCode(t, client, sourceAddr, first.AdminPassword, codes[0], http.StatusBadRequest)
 		identity := sh(t, source, "pantalan tls fingerprint")
 		tokenLine := sh(t, source, "grep '^PANTALAN_ADMIN_TOKEN=' /etc/pantalan/pantalan.env")
 		token := strings.TrimPrefix(tokenLine, "PANTALAN_ADMIN_TOKEN=")
@@ -178,6 +187,14 @@ EOF
 		if sh(t, dest, "grep '^PANTALAN_ADMIN_TOKEN=' /etc/pantalan/pantalan.env") != tokenLine {
 			t.Fatal("restore replaced the Admin Token")
 		}
+		sh(t, dest, "test ! -e /var/lib/pantalan/admin-mfa.key")
+		addr := net.JoinHostPort(dest.Addr(), "9443")
+		restoredAPI := drillAPI{addr: addr, client: client, token: token}
+		restoredAPI.request(t, "GET", "/api/v1/sessions/current", nil, session, http.StatusUnauthorized)
+		fresh := assertRestoredAdminReenrolls(t, source, dest, client, addr, first.AdminPassword, codes)
+		sh(t, dest, "systemctl restart pantalan.service")
+		restoredAPI.request(t, "GET", "/api/v1/sessions/current", nil, fresh, http.StatusOK)
+
 		sh(t, dest, `grep -qx 'PANTALAN_FIREWALL=off' /etc/pantalan/pantalan.env &&
 			! grep -q PANTALAN_PUBLIC_IP= /etc/pantalan/pantalan.env &&
 			test "$(stat -c '%U:%G:%a' /etc/pantalan/pantalan.env)" = root:pantalan:640 &&

@@ -1,6 +1,6 @@
 import { screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import type { LoginInfo } from "@/api/generated/httpapi";
+import type { LoginInfo, SignInResponse } from "@/api/generated/httpapi";
 import { aLoginInfo } from "@/test/fixtures";
 import { json, status, type Api } from "@/test/network";
 import { overviewApi } from "@/test/node-fixtures";
@@ -9,7 +9,9 @@ import { renderApp } from "@/test/render";
 const dashboardApi: Api = overviewApi();
 const signInApi: Api = {
   "GET /api/v1/login-info": () => json<LoginInfo>(aLoginInfo()),
-  "POST /api/v1/sessions": () => status(204),
+  "POST /api/v1/sessions": () =>
+    json<SignInResponse>({ challenge: "pending", next: "totp" }, { status: 202 }),
+  "POST /api/v1/sessions/verify": () => status(204),
 };
 
 // The theme the page is in, as the stylesheet reads it.
@@ -106,6 +108,7 @@ describe("the theme", () => {
     await user.type(screen.getByLabelText("Username"), "alice");
     await user.type(screen.getByLabelText("Password"), "s3cret");
     await user.click(screen.getByRole("button", { name: "Sign in" }));
+    await user.type(await screen.findByLabelText("Authenticator code"), "012345{Enter}");
 
     expect(await screen.findByRole("heading", { name: "Overview" })).toBeInTheDocument();
     expect(pageTheme()).toBe("light");

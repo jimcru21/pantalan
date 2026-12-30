@@ -1,6 +1,13 @@
 import { act, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import type { AppEnv, AppListItem, LoginInfo, SignInRequest } from "@/api/generated/httpapi";
+import type {
+  AppEnv,
+  AppListItem,
+  AuthenticatorSetupResponse,
+  LoginInfo,
+  SignInRequest,
+  SignInResponse,
+} from "@/api/generated/httpapi";
 import { anAppListItem, appPageApi, appsListApi } from "@/test/app-fixtures";
 import { aLoginInfo, anApp } from "@/test/fixtures";
 import { json, status, type Api, type ApiCall } from "@/test/network";
@@ -11,10 +18,14 @@ import { setHidden } from "@/test/visibility";
 import { sessionCheckMs } from "@/api/sessions";
 
 // The sign-in API as a Node with one Admin answers it.
-function signInApi(signIn: Api[string] = () => status(204)): Api {
+function signInApi(
+  signIn: Api[string] = () =>
+    json<SignInResponse>({ challenge: "pending", next: "totp" }, { status: 202 }),
+): Api {
   return {
     "GET /api/v1/login-info": () => json<LoginInfo>(aLoginInfo()),
     "POST /api/v1/sessions": signIn,
+    "POST /api/v1/sessions/verify": () => status(204),
   };
 }
 
@@ -140,10 +151,11 @@ describe("an ended session", () => {
     const { user } = renderApp("/projects/p1?sort=name", {
       api: {
         ...projectPageApi(),
-        ...signInApi(() => {
+        ...signInApi(),
+        "POST /api/v1/sessions/verify": () => {
           signedIn = true;
           return status(204);
-        }),
+        },
         "GET /api/v1/apps": () =>
           signedIn
             ? json<AppListItem[]>([anAppListItem({ name: "hello" })])
@@ -156,6 +168,7 @@ describe("an ended session", () => {
     expect(new URLSearchParams(window.location.search).get("next")).toBe("/projects/p1?sort=name");
 
     await signInAs(user, "alice");
+    await user.type(await screen.findByLabelText("Authenticator code"), "012345{Enter}");
 
     expect(await screen.findByText("hello")).toBeInTheDocument();
     expect(window.location.pathname + window.location.search).toBe("/projects/p1?sort=name");
@@ -269,6 +282,160 @@ describe("signing out", () => {
   });
 });
 
+const setup: AuthenticatorSetupResponse = {
+  challenge: "verify-setup",
+  secret: "TESTMANUALKEY",
+  otpauth_uri: "otpauth://totp/Pantalan:alice?secret=TESTMANUALKEY&issuer=Pantalan",
+};
+const codes = Array.from({ length: 10 }, (_, index) => `TEST-RECOVERY-${index + 1}`);
+
+describe("setting up two-factor sign-in", () => {
+  it.each([
+    { next: "enrollment", method: "enrollment", label: "Enrollment code" },
+    { next: "totp", method: "recovery", label: "Sign-in recovery code" },
+  ])(
+    "authorizes $method, verifies the new authenticator and requires safekeeping before sign-in",
+    async ({ next, method, label }) => {
+      const { user, calls } = renderApp("/login?next=%2Fprojects", {
+        api: {
+          ...signInApi(() =>
+            json<SignInResponse>({ challenge: "authorize-setup", next }, { status: 202 }),
+          ),
+          "POST /api/v1/sessions/authorize": () => json(setup),
+          "POST /api/v1/sessions/verify": () => json({ challenge: "save-codes", codes }),
+          "POST /api/v1/sessions/confirm": () => status(204),
+        },
+      });
+
+      await signInAs(user, "alice");
+      if (method === "recovery") {
+        await user.click(
+          await screen.findByRole("button", { name: "Use a sign-in recovery code" }),
+        );
+      } else {
+        expect(await screen.findByText("sudo pantalan admin enrollment-code")).toBeVisible();
+      }
+      const authorization = await screen.findByLabelText(label);
+      expect(authorization).toHaveFocus();
+      expect(screen.queryByRole("img", { name: /setup QR/ })).not.toBeInTheDocument();
+      await user.keyboard("OPERATOR-CODE{Enter}");
+
+      expect(await screen.findByRole("img", { name: /setup QR/ })).toBeVisible();
+      expect(screen.getByText(setup.secret)).toBeVisible();
+      const verification = screen.getByLabelText("Authenticator code");
+      expect(verification).toHaveFocus();
+      await user.keyboard("12345{Enter}");
+      expect(calls.filter(({ path }) => path.endsWith("/verify"))).toHaveLength(0);
+      await user.keyboard("6{Enter}");
+
+      const list = await screen.findByRole("list", { name: "Sign-in recovery codes" });
+      expect(
+        within(list)
+          .getAllByRole("listitem")
+          .map((item) => item.textContent),
+      ).toEqual(codes);
+      expect(screen.queryByText(setup.secret)).not.toBeInTheDocument();
+      expect(screen.queryByRole("heading", { name: "Projects" })).not.toBeInTheDocument();
+      const confirm = screen.getByRole("button", { name: "Confirm safekeeping" });
+      expect(confirm).toBeDisabled();
+      const saved = screen.getByRole("checkbox", { name: /I saved/ });
+      saved.focus();
+      await user.keyboard(" {Tab}{Enter}");
+
+      expect(await screen.findByRole("status")).toHaveTextContent(/sign in with your password/i);
+      expect(screen.getByLabelText("Username")).toHaveFocus();
+      expect(screen.queryByText(codes[0]!)).not.toBeInTheDocument();
+      expect(window.location.search).toBe("?next=%2Fprojects");
+      const posted = async (endpoint: string) =>
+        calls.find(({ path }) => path.endsWith(endpoint))?.request.json();
+      expect(await posted("/authorize")).toEqual({
+        challenge: "authorize-setup",
+        method,
+        code: "OPERATOR-CODE",
+      });
+      expect(await posted("/verify")).toEqual({ challenge: "verify-setup", code: "123456" });
+      expect(await posted("/confirm")).toEqual({ challenge: "save-codes", saved: true });
+    },
+  );
+
+  it("discards interrupted setup on refresh, including codes not yet confirmed", async () => {
+    const { user, calls, reload } = renderApp("/login", {
+      api: {
+        ...signInApi(() =>
+          json<SignInResponse>({ challenge: "first", next: "enrollment" }, { status: 202 }),
+        ),
+        "POST /api/v1/sessions/authorize": () => json(setup),
+        "POST /api/v1/sessions/verify": () => json({ challenge: "save-codes", codes }),
+      },
+    });
+    await signInAs(user, "alice");
+    await user.type(await screen.findByLabelText("Enrollment code"), "OPERATOR-CODE{Enter}");
+    await user.type(await screen.findByLabelText("Authenticator code"), "123456{Enter}");
+    expect(await screen.findByText(codes[0]!)).toBeVisible();
+
+    reload();
+
+    expect(await screen.findByLabelText("Username")).toHaveValue("");
+    expect(screen.queryByText(codes[0]!)).not.toBeInTheDocument();
+    expect(screen.queryByRole("img", { name: /setup QR/ })).not.toBeInTheDocument();
+    expect(calls.some(({ path }) => path.endsWith("/confirm"))).toBe(false);
+  });
+
+  it("focuses a rejected authenticator code and restarts when the challenge is no longer valid", async () => {
+    let expired = false;
+    const { user } = renderApp("/login", {
+      api: {
+        ...signInApi(),
+        "POST /api/v1/sessions/verify": () =>
+          expired
+            ? json(
+                { error: "sign-in or setup expired or was superseded; start again" },
+                { status: 409 },
+              )
+            : json({ field: "code", error: "authenticator code is incorrect" }, { status: 400 }),
+      },
+    });
+
+    await signInAs(user, "alice");
+    const field = await screen.findByLabelText("Authenticator code");
+    await user.type(field, "123456");
+    await user.click(screen.getByRole("button", { name: "Verify code" }));
+    expect(await screen.findByText("authenticator code is incorrect")).toBeVisible();
+    expect(field).toHaveFocus();
+    expect(field).toHaveAccessibleDescription(/authenticator code is incorrect/);
+    expired = true;
+    await user.keyboard("{Enter}");
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(/expired or was superseded/i);
+    expect(screen.getByLabelText("Username")).toHaveFocus();
+    expect(screen.queryByLabelText("Authenticator code")).not.toBeInTheDocument();
+  });
+
+  it("waits after a throttled authenticator attempt, including if the Admin starts over", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+    const { user } = renderApp("/login", {
+      api: {
+        ...signInApi(),
+        "POST /api/v1/sessions/verify": () =>
+          json(
+            { error: "too many failed sign-ins, try again later" },
+            { status: 429, headers: { "Retry-After": "9" } },
+          ),
+      },
+    });
+
+    await signInAs(user, "alice");
+    await user.type(await screen.findByLabelText("Authenticator code"), "123456{Enter}");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Try again in 9 s");
+    expect(screen.getByRole("button", { name: "Verify code" })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Start over" }));
+    const submit = screen.getByRole("button", { name: "Sign in" });
+    expect(submit).toBeDisabled();
+    act(() => vi.advanceTimersByTime(9_000));
+    expect(submit).toBeEnabled();
+  });
+});
+
 describe("signing in", () => {
   it("returns to the address the Admin asked for", async () => {
     const { user, calls } = renderApp("/login?next=%2Fprojects", {
@@ -276,9 +443,16 @@ describe("signing in", () => {
     });
 
     await signInAs(user, "alice");
+    const code = await screen.findByLabelText("Authenticator code");
+    expect(code).toHaveFocus();
+    expect(screen.queryByRole("heading", { name: "Projects" })).not.toBeInTheDocument();
+    expect(window.location.pathname).toBe("/login");
+    await user.keyboard("012345{Enter}");
 
     expect(await screen.findByRole("heading", { name: "Projects" })).toBeInTheDocument();
     expect(window.location.pathname).toBe("/projects");
+    const verified = calls.find((c) => c.path === "/api/v1/sessions/verify")!;
+    expect(await verified.request.json()).toEqual({ challenge: "pending", code: "012345" });
     const signIn = calls.find((c) => c.method === "POST")!;
     expect(await signIn.request.json()).toEqual<SignInRequest>({
       username: "alice",
@@ -293,6 +467,8 @@ describe("signing in", () => {
 
     await signInAs(user, "alice");
 
+    await screen.findByLabelText("Authenticator code");
+    await user.keyboard("012345{Enter}");
     expect(await screen.findByRole("heading", { name: "Overview" })).toBeInTheDocument();
     expect(window.location.pathname).toBe("/");
   });

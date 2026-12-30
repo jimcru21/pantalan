@@ -350,13 +350,7 @@ const fixtureToolSession = "/tmp/cross-node-tool-session"
 
 func openFixturePhpMyAdmin(t *testing.T, a appNode, project, db string) fixturePhpMyAdmin {
 	t.Helper()
-	r := a.Run(t, Cmd{
-		Script: `curl -ksSf -c ` + fixtureToolSession + ` -H 'Content-Type: application/json' --data-binary @- https://127.0.0.1:8443/api/v1/sessions`,
-		Stdin:  fmt.Sprintf(`{"username":"alice","password":%q}`, a.adminPassword),
-	})
-	if r.Code != 0 {
-		t.Fatalf("sign in to open phpMyAdmin: %s", r.Output())
-	}
+	signInForNodeCurl(t, a.Node, a.fingerprint, "alice", a.adminPassword, fixtureToolSession)
 	p := fixturePhpMyAdmin{a, project}
 	p.setLimit(t, 100)
 	p.checkRedirect(t, db)

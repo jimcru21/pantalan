@@ -9,6 +9,12 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/pantalan/pantalan/internal/httpapi"
+	"github.com/pantalan/pantalan/internal/service"
+	"github.com/pantalan/pantalan/internal/store/sqlite"
+	"github.com/pantalan/pantalan/internal/testtotp"
 )
 
 // The HTTP seam (internal/httpapi) covers every sign-in, credential and
@@ -24,6 +30,8 @@ type browser struct {
 	t      *testing.T
 	client *http.Client
 	base   string // https://host:port
+	now    func() time.Time
+	secret string
 }
 
 func newBrowser(t *testing.T, s *running) *browser {
@@ -35,7 +43,7 @@ func newBrowser(t *testing.T, s *running) *browser {
 		t.Fatal(err)
 	}
 	client.Jar = jar
-	return &browser{t: t, client: client, base: base}
+	return &browser{t: t, client: client, base: base, now: s.now}
 }
 
 // page is a response with its body read.
@@ -98,14 +106,70 @@ func (b *browser) setCookie(name, value string) {
 	b.client.Jar.SetCookies(u, []*http.Cookie{{Name: name, Value: value, Path: "/", Secure: true}})
 }
 
-// login signs in the way the sign-in screen does; 204 is success.
-func (b *browser) login(username, password string) page {
+func (b *browser) post(path string, value any) page {
 	b.t.Helper()
-	body, err := json.Marshal(map[string]string{"username": username, "password": password})
+	body, err := json.Marshal(value)
 	if err != nil {
 		b.t.Fatal(err)
 	}
-	return b.fetch(http.MethodPost, "/api/v1/sessions", string(body))
+	return b.fetch(http.MethodPost, path, string(body))
+}
+
+func decodePage[T any](t *testing.T, p page, status int) T {
+	t.Helper()
+	var result T
+	if p.StatusCode != status {
+		t.Fatalf("HTTP %s: %d, want %d", p.Request.URL.Path, p.StatusCode, status)
+	}
+	if err := json.Unmarshal([]byte(p.body), &result); err != nil {
+		t.Fatal(err)
+	}
+	return result
+}
+
+// login signs in the way the sign-in screen does; 204 is success.
+func (b *browser) login(username, password string) page {
+	b.t.Helper()
+	p := b.post("/api/v1/sessions", httpapi.SignInRequest{Username: username, Password: password})
+	if p.StatusCode != http.StatusAccepted {
+		return p
+	}
+	pending := decodePage[httpapi.SignInResponse](b.t, p, http.StatusAccepted)
+	return b.post("/api/v1/sessions/verify", httpapi.AuthenticatorVerificationRequest{
+		Challenge: pending.Challenge, Code: testtotp.Code(b.t, b.secret, b.now()),
+	})
+}
+
+func (b *browser) enroll(s *running, username, password string) {
+	b.t.Helper()
+	ctx := b.t.Context()
+	store, err := sqlite.Open(ctx, dataDir(b.t, s.env))
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	defer store.Close()
+	admins := service.NewAdminService(service.AdminDeps{Credentials: store, Now: b.now})
+	code, err := admins.IssueEnrollmentCode(ctx)
+	if err != nil {
+		b.t.Fatal(err)
+	}
+	pending := decodePage[httpapi.SignInResponse](b.t,
+		b.post("/api/v1/sessions", httpapi.SignInRequest{Username: username, Password: password}), http.StatusAccepted)
+	setup := decodePage[httpapi.AuthenticatorSetupResponse](b.t,
+		b.post("/api/v1/sessions/authorize", httpapi.SetupAuthorizationRequest{
+			Challenge: pending.Challenge, Method: "enrollment", Code: code,
+		}), http.StatusOK)
+	codes := decodePage[httpapi.RecoveryCodesResponse](b.t,
+		b.post("/api/v1/sessions/verify", httpapi.AuthenticatorVerificationRequest{
+			Challenge: setup.Challenge, Code: testtotp.Code(b.t, setup.Secret, b.now().Add(-30*time.Second)),
+		}), http.StatusOK)
+	if got := b.post("/api/v1/sessions/confirm", httpapi.RecoveryCodesConfirmationRequest{Challenge: codes.Challenge, Saved: true}); got.StatusCode != http.StatusNoContent {
+		b.t.Fatalf("enrollment confirmation = %d, want 204", got.StatusCode)
+	}
+	if b.signedInStill() {
+		b.t.Fatal("enrollment unexpectedly opened the Dashboard")
+	}
+	b.secret = setup.Secret
 }
 
 // createServedAdmin runs `admin create` against a running serve's data dir
@@ -121,6 +185,7 @@ func signedIn(t *testing.T, s *running) *browser {
 	t.Helper()
 	pw := createServedAdmin(t, s, "alice")
 	b := newBrowser(t, s)
+	b.enroll(s, "alice", pw)
 	if got := b.login("alice", pw); got.StatusCode != http.StatusNoContent {
 		t.Fatalf("POST /api/v1/sessions = %d, want 204; body:\n%s", got.StatusCode, got.body)
 	}
@@ -142,13 +207,14 @@ func (b *browser) signedInStill() bool {
 	return false
 }
 
-func TestSigningInWithTheCreatedPasswordOpensTheDashboardAndTheAPI(t *testing.T) {
+func TestTwoFactorsOpenTheDashboardAndTheAPI(t *testing.T) {
 	s := startServe(t, serveEnv(t))
 	b := newBrowser(t, s)
 	if b.signedInStill() {
 		t.Fatal("a fresh browser opens the Dashboard")
 	}
 	pw := createServedAdmin(t, s, "alice")
+	b.enroll(s, "alice", pw)
 
 	if got := b.login("Alice", pw); got.StatusCode != http.StatusNoContent {
 		t.Fatalf("POST /api/v1/sessions = %d, want 204; body:\n%s", got.StatusCode, got.body)
@@ -204,8 +270,83 @@ func TestTheAPIAcceptsTheSessionCookieAndTheAdminTokenAndTheDashboardRefusesTheT
 	}
 }
 
+func TestCLIEnrollmentAndAuthenticatorResetWhileServing(t *testing.T) {
+	clock := newFakeClock()
+	s := startServeAt(t, serveEnv(t), clock)
+	b := newBrowser(t, s)
+	password := createServedAdmin(t, s, "alice")
+
+	adminCode := func(command string) string {
+		t.Helper()
+		world := testWorld(t)
+		world.Clock = clock.Now
+		var stdout, stderr strings.Builder
+		if run(t.Context(), []string{"admin", command}, s.env, Stdio{In: stdinTrap{t}, Out: &stdout, Err: &stderr}, world) != 0 {
+			t.Fatalf("admin %s failed: %s", command, &stderr)
+		}
+		code := passwordLine(t, stdout.String())
+		if strings.Contains(stderr.String(), code) {
+			t.Fatalf("admin %s printed its secret to stderr", command)
+		}
+		return code
+	}
+	attempt := func(code string, status int) page {
+		t.Helper()
+		challenge := decodePage[httpapi.SignInResponse](t,
+			b.post("/api/v1/sessions", httpapi.SignInRequest{Username: "alice", Password: password}), http.StatusAccepted)
+		if challenge.Next != "enrollment" {
+			t.Fatalf("next sign-in step = %q, want enrollment", challenge.Next)
+		}
+		p := b.post("/api/v1/sessions/authorize", httpapi.SetupAuthorizationRequest{
+			Challenge: challenge.Challenge, Method: "enrollment", Code: code,
+		})
+		if p.StatusCode != status {
+			t.Fatalf("authorize enrollment = %d, want %d", p.StatusCode, status)
+		}
+		return p
+	}
+	enroll := func(code string) {
+		t.Helper()
+		setup := decodePage[httpapi.AuthenticatorSetupResponse](t, attempt(code, http.StatusOK), http.StatusOK)
+		codes := decodePage[httpapi.RecoveryCodesResponse](t,
+			b.post("/api/v1/sessions/verify", httpapi.AuthenticatorVerificationRequest{
+				Challenge: setup.Challenge, Code: testtotp.Code(t, setup.Secret, b.now().Add(-30*time.Second)),
+			}), http.StatusOK)
+		if got := b.post("/api/v1/sessions/confirm", httpapi.RecoveryCodesConfirmationRequest{Challenge: codes.Challenge, Saved: true}); got.StatusCode != http.StatusNoContent || b.signedInStill() {
+			t.Fatalf("confirm setup = %d, want 204 without a session", got.StatusCode)
+		}
+		b.secret = setup.Secret
+		if got := b.login("alice", password); got.StatusCode != http.StatusNoContent {
+			t.Fatalf("two-factor sign-in = %d, want 204", got.StatusCode)
+		}
+	}
+	stale := adminCode("enrollment-code")
+	code := adminCode("enrollment-code")
+	attempt(stale, http.StatusBadRequest)
+	enroll(code)
+
+	if got := runCLI(t, t.Context(), s.env, "admin", "enrollment-code"); got.code == 0 || got.stdout != "" {
+		t.Fatal("an enrolled Admin could request an Enrollment code")
+	}
+	code = adminCode("reset-mfa")
+	if b.signedInStill() {
+		t.Fatal("a Dashboard session survived Authenticator reset")
+	}
+	enroll(code) // The original password still works.
+
+	stale = adminCode("reset-mfa")
+	oldPassword := password
+	password = adminCode("reset-password")
+	if got := b.post("/api/v1/sessions", httpapi.SignInRequest{Username: "alice", Password: oldPassword}); got.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("old password after reset = %d, want 401", got.StatusCode)
+	}
+	attempt(stale, http.StatusBadRequest)
+	enroll(adminCode("reset-mfa")) // Lost both factors: reset password, then reset MFA.
+}
+
 func TestResetPasswordWhileServingSignsOutOnTheNextRequest(t *testing.T) {
-	s := startServe(t, serveEnv(t))
+	clock := newFakeClock()
+	s := startServeAt(t, serveEnv(t), clock)
 	b := signedIn(t, s)
 
 	reset := runCLI(t, t.Context(), s.env, "admin", "reset-password")
@@ -216,6 +357,7 @@ func TestResetPasswordWhileServingSignsOutOnTheNextRequest(t *testing.T) {
 	if b.signedInStill() {
 		t.Error("the session survived admin reset-password")
 	}
+	clock.advance(30 * time.Second)
 	if got := b.login("alice", passwordLine(t, reset.stdout)); got.StatusCode != http.StatusNoContent {
 		t.Errorf("sign-in with the new password = %d, want 204", got.StatusCode)
 	}

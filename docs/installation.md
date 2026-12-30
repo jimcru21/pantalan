@@ -78,6 +78,7 @@ Only then does it change the Node:
   | `/etc/pantalan/pantalan.env` | root:pantalan, `0640` | settings, including a generated Admin Token |
   | `/etc/pantalan/installed` | root, `0644` | written when the install finishes, so later runs know to leave the [firewall](#firewall) as you set it |
   | `/var/lib/pantalan/` | pantalan, `0750` | the database, `tls/`, `builds/` |
+  | `/var/lib/pantalan/admin-mfa.key` | pantalan, `0600` | separate authenticator encryption key, created during first CLI-authorized enrollment; not included in Installation Backups or Local recovery points |
   | `/etc/systemd/system/pantalan.service` | root, `0644` | owned by the installer and rewritten on every run: put your changes in `pantalan.service.d/` |
   | `/var/log/pantalan-install.log` | root, `0600` | the install's full output, minus the Admin password |
 
@@ -97,6 +98,13 @@ printed. The password is shown only on the terminal and kept out of the
 install log, but an install with no terminal (cloud-init, CI) leaves it in
 that tool's own log: run `sudo pantalan admin reset-password` afterwards if
 that matters.
+
+The first install and the first Upgrade to two-factor sign-in require
+[CLI-authorized enrollment](administration.md#first-enrollment) before the
+Admin can open the Dashboard. The first Upgrade invalidates password-only
+sessions without prompting or waiting for enrollment. Later Upgrades keep
+working enrollment. Workloads, Node connections, API automation and
+signed GitHub webhooks don't depend on Dashboard enrollment.
 
 If a step fails, the installer names it and the log; fix the cause and run
 the same command again.
@@ -371,18 +379,25 @@ anything. The command restores the matching Release, service, settings,
 identity and SQLite state, not Volume files or Database contents.
 
 If interrupted, run the same `restore` command with the same point ID.
-Pantalan cannot start normally while replacement is incomplete. A legacy
-bootstrap source without Recovery Mode is restored offline and stays fenced.
-Correct the cause of the failed Upgrade, then retry the exact bootstrap
-installer named by the recovery command. It starts the Recovery checklist,
-not ordinary startup. Do not start the older service or remove the fence.
-If the bootstrap still cannot run, leave the original fenced.
+Pantalan cannot start normally while replacement is incomplete. If the
+saved Release cannot enforce fresh two-factor enrollment, its binary stays
+in the point and is never started. Instead the verified local
+`pantalan-recover` copy supplies the newer controller. This opens Recovery
+Mode with the point's state and settings without network access or an
+installer download. Check the Release named by the command before planning
+another Upgrade. If Recovery Mode cannot start after retrying the same
+point, keep the Node fenced and use an Installation Backup on a clean Node.
 
-Once the Dashboard is in Recovery Mode, sign in with the restored Admin credentials: old Dashboard sessions
-are no longer valid. Review Admin access, Node trust, workload credentials
+Once Pantalan is in Recovery Mode, run `sudo pantalan admin enrollment-code`
+on the restored Node and [enroll a new authenticator](administration.md#first-enrollment)
+using the restored Admin password. The authenticator, Sign-in recovery
+codes (even those unused at capture), Dashboard sessions and pending
+authorizations from the point cannot be used. Review Admin access, Node trust, workload credentials
 and external connections before acknowledging the credential risk. Rotate
 revived credentials with the affected clients and providers; a newer workload
 can still use credentials that the restored settings no longer contain.
+ If a copy or key was exposed, follow the
+ [backup exposure checklist](administration.md#respond-to-backup-exposure).
 
 In the Recovery checklist, compare saved Deployments and storage with what
 the Nodes report. Do not remove a newer container or restore over newer data

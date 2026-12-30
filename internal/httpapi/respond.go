@@ -53,6 +53,8 @@ var errorStatuses = []struct {
 	{service.ErrNotConnected, http.StatusServiceUnavailable, false},
 	{service.ErrBadCredentials, http.StatusUnauthorized, true},
 	{service.ErrNoSession, http.StatusUnauthorized, true},
+	{service.ErrStaleChallenge, http.StatusConflict, true},
+	{service.ErrMFAUnavailable, http.StatusServiceUnavailable, true},
 	{service.ErrNoAdmin, http.StatusForbidden, true},
 	{service.ErrThrottled, http.StatusTooManyRequests, true},
 	{service.ErrBusy, http.StatusServiceUnavailable, true},

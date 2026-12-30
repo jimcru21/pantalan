@@ -71,7 +71,7 @@ func TestUpgradeKeepsTheAdminSessionsAndData(t *testing.T) {
 		first := installAs(t, n, "alice")
 		app := plantAppState(t, n)
 		dashboard := net.JoinHostPort(n.Addr(), "8443")
-		session := signIn(t, dashboard, first.Fingerprint, "alice", first.AdminPassword)
+		session := signIn(t, n, dashboard, first.Fingerprint, "alice", first.AdminPassword)
 		envBefore := sh(t, n, "cat /etc/pantalan/pantalan.env")
 		// As a Release from before the Firewall's root helper left it.
 		sh(t, n, "systemctl disable --now --quiet pantalan-firewall.socket && rm /etc/systemd/system/pantalan-firewall* && systemctl daemon-reload")
@@ -105,6 +105,9 @@ func TestUpgradeKeepsTheAdminSessionsAndData(t *testing.T) {
 		})
 		if got := openDashboard(t, dashboard, first.Fingerprint, session); got != http.StatusOK {
 			t.Errorf("the session from before the upgrade opens the Dashboard with %d, want 200", got)
+		}
+		if _, codes := installerSignIn(t, n, pinned(first.Fingerprint), dashboard, "alice", first.AdminPassword); len(codes) != 0 {
+			t.Fatal("the Upgrade required replacing a working authenticator")
 		}
 		if apps := apiGet(t, n, "/api/v1/apps"); !strings.Contains(apps, app.ID) {
 			t.Errorf("after the upgrade the API lists %s, want the kept app %s", apps, app.ID)
@@ -238,20 +241,10 @@ func parseUpgradeSummary(t *testing.T, out string) (from, to string) {
 }
 
 // signIn signs in to the Dashboard at addr and returns the session cookie.
-func signIn(t *testing.T, addr, fp, user, password string) *http.Cookie {
+func signIn(t *testing.T, n Node, addr, fp, user, password string) *http.Cookie {
 	t.Helper()
-	resp, err := postSignIn(pinned(fp), addr, user, password)
-	if err != nil {
-		t.Fatalf("sign in: %v", err)
-	}
-	resp.Body.Close()
-	for _, c := range resp.Cookies() {
-		if strings.HasPrefix(c.Name, "__Host-") {
-			return c
-		}
-	}
-	t.Fatalf("sign in as %s got %d and no __Host- cookie", user, resp.StatusCode)
-	return nil
+	cookie, _ := installerSignIn(t, n, pinned(fp), addr, user, password)
+	return cookie
 }
 
 // openDashboard GETs the Dashboard's / with session and returns the status.

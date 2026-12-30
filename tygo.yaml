@@ -67,6 +67,7 @@ packages:
       - recovery.go
       - respond.go
       - sessions.go
+      - sessions_mfa.go
       - stream_events.go
       - template_review.go
       - template_setup.go
@@ -92,6 +93,7 @@ packages:
   - path: github.com/pantalan/pantalan/internal/service
     output_path: web/app/src/api/generated/service.ts
     include_files:
+      - admin_mfa_contract.go
       - recovery_domain_actions.go
       - recovery_domains.go
       - recovery_inventory.go

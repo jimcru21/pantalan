@@ -8,6 +8,45 @@ import (
 	"testing"
 )
 
+func TestInstalledAdminTokenRotationChecksServiceAccess(t *testing.T) {
+	forEachDistro(t, func(t *testing.T, d Distro) {
+		n := substrate.Boot(t, d, Bare)
+		first := installer{}.run(t, n, "--admin-user", "alice", "--no-firewall")
+		if first.Code != 0 {
+			t.Fatal("fresh install failed")
+		}
+		sh(t, n, `set -eu
+			umask 077
+			file=/etc/pantalan/pantalan.env
+			cp "$file" /run/token-rotation.before
+			trap 'chgrp pantalan "$file"; rm -f /run/token-rotation.before /run/token-rotation.out /run/token-rotation.error' EXIT
+			old=$(sed -n 's/^PANTALAN_ADMIN_TOKEN=//p' "$file")
+			status() {
+				curl -ksS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $1" https://127.0.0.1:8443/api/v1/apps
+			}
+			test "$(status "$old")" = 200
+			chgrp root "$file"
+			! runuser -u pantalan -- test -r "$file"
+			if pantalan admin rotate-token >/run/token-rotation.out 2>/run/token-rotation.error; then exit 1; fi
+			test ! -s /run/token-rotation.out
+			grep -q 'cannot read' /run/token-rotation.error
+			cmp -s "$file" /run/token-rotation.before
+			chgrp pantalan "$file"
+			test "$(status "$old")" = 200
+			pantalan admin rotate-token >/run/token-rotation.out
+			runuser -u pantalan -- test -r "$file"
+			! cmp -s "$file" /run/token-rotation.before
+			test "$(wc -c </run/token-rotation.out)" -eq 65
+			next=$(cat /run/token-rotation.out)
+			test "$(status "$old")" = 401
+			test "$(status "$next")" = 200
+			systemctl restart pantalan.service
+			for i in $(seq 1 30); do curl -kfsS https://127.0.0.1:8443/healthz >/dev/null 2>&1 && break; sleep 1; done
+			test "$(status "$old")" = 401
+			test "$(status "$next")" = 200`)
+	})
+}
+
 func TestFreshInstallFromBareWithNoTTY(t *testing.T) {
 	t.Parallel()
 	forEachDistro(t, func(t *testing.T, d Distro) {
@@ -48,6 +87,12 @@ func freshInstallFromBare(t *testing.T, n Node) summary {
 		AdminUser:     "alice",
 		AdminPassword: s.AdminPassword,
 	})
+
+	if !strings.Contains(r.Output(), "sudo pantalan admin enrollment-code") {
+		t.Fatal("fresh install did not explain CLI enrollment")
+	}
+	sh(t, n, `test "$(stat -c '%U:%G:%a' /var/lib/pantalan/admin-mfa.key)" = pantalan:pantalan:600
+		test "$(runuser -u nobody -- pantalan admin reset-mfa 2>/dev/null; echo $?)" = 1`)
 
 	log := sh(t, n, "cat /var/log/pantalan-install.log")
 	if strings.Contains(log, s.AdminPassword) {

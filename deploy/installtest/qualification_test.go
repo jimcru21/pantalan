@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -76,7 +77,7 @@ func qualifyUnsupportedJump(t *testing.T, d Distro, baseline string) {
 		t.Fatal("unsupported jump changed the source")
 	}
 	assertServiceRunning(t, n)
-	assertAdminSignsIn(t, net.JoinHostPort(n.Addr(), "8443"), installed{
+	assertAdminSignsIn(t, n, net.JoinHostPort(n.Addr(), "8443"), installed{
 		AdminUser: "alice", AdminPassword: first.AdminPassword, Fingerprint: first.Fingerprint,
 	})
 	t.Log("qualification-pass: unsupported-jump")
@@ -118,8 +119,12 @@ func qualifyPopulated(t *testing.T, d Distro, baseline string) {
 	assertServiceRunning(t, n)
 	sh(t, n, "systemctl is-active --quiet docker.service && docker info >/dev/null")
 	pointUpgradesAtTheFakeRelease(t, n)
-	session := api.signIn(t, first.AdminPassword)
+	session := api.signIn(t, n, first.AdminPassword)
 	api.request(t, "GET", "/api/v1/sessions/current", nil, session, 200)
+	sessionAfterUpgrade := http.StatusUnauthorized
+	if _, enrolled := installerAuthenticators.Load(n); enrolled {
+		sessionAfterUpgrade = http.StatusOK
+	}
 	t.Log("qualification-pass: reboot")
 
 	control := appNode{Node: n, token: api.token}
@@ -278,9 +283,8 @@ func qualifyPopulated(t *testing.T, d Distro, baseline string) {
 	api.request(t, "POST", "/api/v1/upgrade/check", nil, nil, 200)
 	api.request(t, "POST", "/api/v1/upgrade", nil, nil, 409)
 	backup := makeQualificationBackup(t, n, api, baseline)
-	browserRecovery(t, map[string]string{
-		"phase": "upgrade", "origin": "https://" + api.addr,
-		"password": first.AdminPassword, "target": tag,
+	browserRecovery(t, session, map[string]string{
+		"phase": "upgrade", "origin": "https://" + api.addr, "target": tag,
 	})
 	t.Log("qualification-pass: dashboard-upgrade")
 	awaitRecovery(t, "exact candidate serves the Dashboard without repair", func() bool {
@@ -292,8 +296,8 @@ func qualifyPopulated(t *testing.T, d Distro, baseline string) {
 		awaitRecovery(t, "candidate executable reaches Node", func() bool { return sh(t, node, "pantalan version") == tag })
 		assertQualificationBinary(t, node, tag, os.Getenv("INSTALLTEST_RELEASE_DIR"))
 	}
-	assertAdminSignsIn(t, api.addr, installed{AdminUser: "alice", AdminPassword: first.AdminPassword, Fingerprint: first.Fingerprint})
-	api.request(t, "GET", "/api/v1/sessions/current", nil, session, 200)
+	assertAdminSignsIn(t, n, api.addr, installed{AdminUser: "alice", AdminPassword: first.AdminPassword, Fingerprint: first.Fingerprint})
+	api.request(t, "GET", "/api/v1/sessions/current", nil, session, sessionAfterUpgrade)
 	for _, id := range []string{remoteID, buildID} {
 		awaitRecovery(t, "registered Node reconnects without repair", func() bool {
 			var node httpapi.NodeDetail
@@ -335,9 +339,12 @@ func qualifyPopulated(t *testing.T, d Distro, baseline string) {
 		t.Fatal("populated Upgrade did not leave its baseline Local recovery point")
 	}
 	sh(t, n, "systemctl stop pantalan.service && rm /usr/local/bin/pantalan")
-	restorePointOverSSH(t, n, points[0].ID)
+	restoredRelease, assetDir := baseline, os.Getenv("INSTALLTEST_QUALIFICATION_BASELINE_DIR")
+	if restorePointOverSSH(t, n, points[0].ID) {
+		restoredRelease, assetDir = tag, os.Getenv("INSTALLTEST_RELEASE_DIR")
+	}
+	assertQualificationBinary(t, n, restoredRelease, assetDir)
 	awaitDrillDashboard(t, api)
-	assertQualificationBinary(t, n, baseline, os.Getenv("INSTALLTEST_QUALIFICATION_BASELINE_DIR"))
 	api.request(t, "GET", "/api/v1/sessions/current", nil, session, 401)
 	if !api.recovery(t).RecoveryMode || continuity() != containers {
 		t.Fatal("populated SSH recovery did not enter Recovery Mode with the same containers")
@@ -350,7 +357,7 @@ func qualifyPopulated(t *testing.T, d Distro, baseline string) {
 	if dep := api.request(t, "GET", probe+"/deployments", nil, nil, 200); strings.Contains(dep, built) {
 		t.Fatal("restored SQLite kept the post-point Deployment definition")
 	}
-	qualifyFencedFallback(t, d, n, build, buildID, api, first, baseline, backup, points[0].ID, projectPath, probe, dbPath(pg))
+	qualifyFencedFallback(t, d, n, build, buildID, api, first, restoredRelease, backup, points[0].ID, projectPath, probe, dbPath(pg))
 }
 
 func apiStatusOnNode(t *testing.T, n Node) (int, string) {
@@ -462,13 +469,13 @@ func qualifyFencedFallback(t *testing.T, d Distro, n *vm, build Node, buildID st
 	putRecoveryInput(t, dest, "/tmp/qual.kit", backup.kit)
 	putRecoveryInput(t, dest, "/tmp/qual.key", backup.key)
 	sh(t, dest, `umask 077; base64 -d /tmp/qual.b64 >/tmp/qual.backup; rm /tmp/qual.b64`)
-	if r := (installer{release: baseline}).run(t, dest, "--restore", "/tmp/qual.backup", "--recovery-kit", "/tmp/qual.kit", "--recovery-key", "/tmp/qual.key"); r.Code != 0 {
+	if r := (installer{release: tag}).run(t, dest, "--restore", "/tmp/qual.backup", "--recovery-kit", "/tmp/qual.kit", "--recovery-key", "/tmp/qual.key"); r.Code != 0 {
 		t.Fatal("fenced clean-Node restore failed")
 	}
 	sh(t, dest, "rm /tmp/qual.backup /tmp/qual.kit /tmp/qual.key")
-	assertQualificationBinary(t, dest, baseline, os.Getenv("INSTALLTEST_QUALIFICATION_BASELINE_DIR"))
+	assertQualificationBinary(t, dest, tag, os.Getenv("INSTALLTEST_RELEASE_DIR"))
 	api := drillAPI{addr: net.JoinHostPort(dest.Addr(), "8443"), token: original.token, client: pinned(first.Fingerprint)}
-	api.signIn(t, first.AdminPassword)
+	api.signIn(t, dest, first.AdminPassword)
 	api.request(t, "GET", project, nil, nil, 200)
 	api.request(t, "GET", database+"/connection", nil, nil, 200)
 	api.request(t, "POST", probe+"/deployments", nil, nil, 409)
@@ -486,6 +493,12 @@ func qualifyFencedFallback(t *testing.T, d Distro, n *vm, build Node, buildID st
 		state := buildState(api)
 		return state.AgentRelease == baseline && state.Status != service.RecoveryUnreachable
 	})
+	if baseline != tag {
+		api.request(t, "POST", "/api/v1/recovery/actions", service.RecoveryDecision{
+			Action: service.RecoveryReconcileNodeAgent, ID: buildID, Token: baseline,
+		}, nil, 204)
+		awaitRecovery(t, "Build Node reaches the clean Node's Release", func() bool { return buildState(api).AgentRelease == tag })
+	}
 	makeDrillRepo(t, dest)
 	act(service.RecoveryDeployStateless, strings.TrimPrefix(probe, "/api/v1/apps/"), 204)
 	deployment := api.deploy(t, probe)

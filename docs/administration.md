@@ -5,32 +5,51 @@ service reads.
 
 ## Admin account
 
-The Admin is the one account that signs in to the Dashboard. `admin create`
-generates its first password (26 base32 characters) and prints it once.
-After that there are two ways to replace it:
+The Admin signs in to the Dashboard with a password and an authenticator
+app code. The installer generates the first password and prints it once.
 
-- A **Password change**, in the Dashboard's Settings: give the current
-  password and a new one of your own choosing (15 to 256 characters, any
-  kind). It signs out every other Dashboard session and keeps yours. A
-  wrong current password counts as a failed sign-in.
-- A **Password reset**, on the server, for a lost password: `admin
-  reset-password` prints a new generated password, needs no current one,
-  and signs out every session.
+### First enrollment
 
-Run these on the server:
+On the installation Node, use a private, unrecorded terminal over trusted
+SSH or the Node's console. Run `sudo pantalan admin enrollment-code`. The
+single-use code expires after 15 minutes; requesting another invalidates
+the previous code and any unfinished enrollment. It cannot replace an
+active authenticator. The installer and service never print this code.
+If you moved Pantalan's data directory, pass it explicitly, for example
+`sudo env PANTALAN_DATA_DIR=/srv/pantalan pantalan admin enrollment-code`.
 
-```sh
-sudo pantalan admin create --username alice   # prints the password; refuses if an Admin exists
-sudo pantalan admin show                      # prints the username; exits 3 when there is no Admin; only reads
-sudo pantalan admin reset-password            # prints a new password
-```
+At `https://<node-ip>:8443`, enter the Admin username and password, then
+the Enrollment code. Add Pantalan to your authenticator app, enter its
+verification code, and save the ten Sign-in recovery codes separately
+before confirming. Setup doesn't sign you in: start a new sign-in using
+the password and an authenticator code.
 
-`reset-password` also signs out every Dashboard session and clears the
-sign-in throttling, in one step, and works while the service is running.
-An open Dashboard tab goes to the sign-in page within a minute.
+### Lost password or authenticator
 
-Sign in at `https://<node-ip>:8443` with the username and the printed
-password. A session lasts while you use it: it ends after an hour without a
+Run these commands on the installation Node, not on an added Node:
+
+| If you lost… | Run | Result |
+|---|---|---|
+| Password only | `sudo pantalan admin reset-password` | Prints a new password, revokes all Dashboard sessions and unfinished authorizations, and leaves the authenticator and its recovery codes intact. |
+| Authenticator only | `sudo pantalan admin reset-mfa` | Prints an Enrollment code and revokes the old authenticator, its Node encryption key, its recovery codes, all Dashboard sessions and unfinished authorizations. Your password is unchanged. |
+| Both | Run `sudo pantalan admin reset-password` first, then `sudo pantalan admin reset-mfa`. | Use the new password and Enrollment code to set up a new authenticator. Reversing the commands invalidates the printed Enrollment code; request another with `sudo pantalan admin enrollment-code`. |
+
+These commands require no browser and work while the service runs,
+including in Recovery Mode after it starts. With your password and a saved
+unused Sign-in recovery code, you can also replace a lost authenticator
+from the sign-in page without Node access.
+
+Use `reset-mfa` if the authenticator's Node key is exposed, missing or
+unreadable, including on a restored Node. It retires the old key before
+showing an Enrollment code; enrolling again creates a fresh one. If the
+command reports it could not retire the key, fix the indicated filesystem
+problem and rerun `reset-mfa` before enrolling.
+
+For a **Password change** in Dashboard Account settings, give the current
+password and authenticator code, then choose a new password (15–256
+characters). It signs out all other Dashboard sessions and keeps yours.
+
+A session lasts while you use it: it ends after an hour without a
 request, and 24 hours after sign-in in any case. Up to 20 browsers can be
 signed in at once; signing in a 21st ends the oldest session. After five
 failed sign-ins, each further attempt has to wait, starting at a second and
@@ -39,10 +58,65 @@ doubling up to 15 minutes; the login page says how long, and
 `/api/v1` only and is refused by the Dashboard's pages. `/api/v1` also
 accepts a Dashboard session cookie, but only from the Dashboard's own
 origin; token requests work from anywhere.
+`sudo pantalan admin show` only reads the username (exit `3` if there is
+no Admin). `sudo pantalan admin create --username NAME` prints the first
+password and refuses to replace an existing Admin.
 `admin create --username NAME --check` only validates the name and never
 touches the database. Usernames are 1 to 32 characters of `a-z`, `0-9`, `.`,
 `_` and `-`, starting with a letter, and are lowercased. The Admin can't be
 renamed.
+
+## Rotate the Admin Token
+
+On the installation Node, use a private, unrecorded terminal over trusted
+SSH or the Node's console. Dashboard access is not needed:
+
+```sh
+sudo pantalan admin rotate-token
+```
+
+The command replaces `PANTALAN_ADMIN_TOKEN` in
+`/etc/pantalan/pantalan.env` (`root:pantalan`, mode `0640`) and prints the
+replacement once. Save it directly to your secret manager. Do not copy
+it into shell history, logs, or tickets. The running service uses it
+immediately and keeps using it after a restart. Dashboard sessions, the
+Admin's password and MFA, and webhook secrets are unchanged.
+
+There is no overlap: new API requests using the old token get `401` as
+soon as the replacement is published. Update the bearer credential in
+each authorized API client's secret store, then check a read-only request
+such as `GET /api/v1/apps` over trusted HTTPS. This command is for the
+installed service. Services configured only through their startup
+environment still need an environment change and restart.
+
+If the command fails before replacing the settings, fix the reported
+problem and retry. If the service cannot read the replacement, restore
+`root:pantalan` ownership and group read access on the settings file and
+ensure the service can traverse its parent directories.
+For a lock conflict, wait for the installer, recovery
+or Firewall operation to finish. For a settings or disk error, check the
+ownership, permissions and contents of `pantalan.env` and available disk
+space without sharing the file. If the command is interrupted, cannot
+confirm persistence, or cannot print the replacement, the old token may
+already be invalid. Fix the problem and rotate again from a private
+terminal before updating clients. Do not restore an exposed token to
+resume automation.
+
+### Admin security Notifications
+
+The Dashboard records successful Password changes and resets, authenticator
+enrollments, replacements and resets, Sign-in recovery code use and
+regeneration, and Admin Token rotations. Using a Sign-in recovery code
+makes its own Notification even if you don't complete the replacement.
+Failed attempts don't make these Notifications. The messages never
+include credentials, submitted codes, or authorization links.
+
+Changes made at the command line while Pantalan is stopped appear when
+the service starts. If a Notification Webhook is set, Pantalan retries
+failed Admin security deliveries across restarts without undoing the
+change. Clearing a Notification in the Dashboard doesn't cancel delivery.
+Turning off or replacing the webhook cancels outstanding deliveries to
+the previous destination.
 
 ## Dashboard certificate
 
@@ -948,6 +1022,9 @@ does not protect that copy. If the installation and the private key needed
 for a copy are both lost, that copy is unrecoverable. The signing identity
 is independent of the encryption recipient and of Dashboard TLS.
 
+See [Respond to backup exposure](#respond-to-backup-exposure) if the kit,
+a backup copy, or a Node may have been accessed without authorization.
+
 ### Create and verify an Installation Backup
 
 In **Settings → System → Installation Backups**, choose **Create local copy**
@@ -1127,8 +1204,8 @@ returns `409` because the verifier or Recovery Kit changed.
 3. **Run the restore installer.** Use a clean [supported Node](installation.md#install)
    without Pantalan installation state. Download `install.sh` from the
    chosen Release and verify it before running it as root. The installer
-   otherwise uses its own Release; pin the chosen originating or newer
-   compatible Release with `--version vX.Y.Z` if needed.
+   otherwise uses its own Release; pin a compatible Release that supports
+   two-factor sign-in in Recovery Mode with `--version vX.Y.Z` if needed.
 
    ```sh
    sudo sh install.sh --restore node.pantalan-backup --recovery-kit pantalan-recovery.txt
@@ -1164,8 +1241,12 @@ returns `409` because the verifier or Recovery Kit changed.
    [Dashboard certificate](#dashboard-certificate). A changed IP may
    not be covered by the saved self-signed Certificate. A hostname
    warning is not a reason to ignore a fingerprint mismatch.
-   Sign in with the Admin credentials from the time of capture. Old
-   Dashboard sessions are invalid and temporary challenges are discarded.
+   Run `sudo pantalan admin enrollment-code` on the replacement Node and
+   [enroll a new authenticator](#first-enrollment) with the Admin password
+   from the time of capture. The restored authenticator, Sign-in recovery
+   codes, Dashboard sessions and pending authorizations are discarded.
+   This also applies to backups made before two-factor sign-in existed
+   and backups made before a Sign-in recovery code was spent.
    The banner links to the checklist; progress persists across restarts.
    Recovery Mode does not replay unfinished work, replace surviving
    workloads, publish saved routes, or start global automation.
@@ -1174,13 +1255,14 @@ returns `409` because the verifier or Recovery Kit changed.
    restored state. Compare restored access with current authorized
    access before marking it reviewed. Change a stale or exposed Admin
    password in **Account settings**. If the restored Admin Token is
-   stale or exposed, replace `PANTALAN_ADMIN_TOKEN` in
-   `/etc/pantalan/pantalan.env`, restart Pantalan in Recovery Mode and
-   update authorized API clients to use the new token and endpoint.
+   stale or exposed, [rotate it on the replacement Node](#rotate-the-admin-token)
+   and update authorized API clients to use the new token and endpoint.
    Review the saved App secrets, Database passwords and Node
    registrations against the credentials actually in use. A newer
    surviving Database may still require its newer password. Never reset
    a survivor to match the backup merely to make adoption succeed.
+   Use the [backup exposure checklist](#respond-to-backup-exposure) to
+   track stale or exposed credentials through revocation and verification.
 3. **Reconnect surviving added Nodes.** An agent can reconnect with its
    existing secret and Dashboard public key pin if both still match.
    On each surviving Node with a changed Dashboard address, update
@@ -1566,6 +1648,131 @@ old database to remove with PostgreSQL tools when you no longer need it.
 This workflow restores Database contents, not a Pantalan installation.
 See [Recover Database contents](#recover-database-contents) for the
 Recovery Mode procedure and the separate Redis recovery path.
+
+ ## Respond to backup exposure
+
+ Use this checklist when a backup, Recovery Key or Node may have been
+ accessed without authorization. Contain access first, then replace only
+ the credentials the affected material could expose or restore.
+
+ ### Contain and identify affected copies
+
+ 1. **Stop further access.** From a trusted machine, remove public links and
+    unintended bucket grants, disable suspected storage credentials and deny
+    downloads from affected paths. Pause uploads to an untrusted destination.
+    For a compromised Node, fence it at the provider or network: isolate
+    traffic, agent connections and access to shared services and storage.
+    Treat credentials usable from that Node as exposed, even if no backup
+    download appears in the logs. Don't rotate secrets on a Node you don't trust.
+ 2. **Preserve evidence and establish scope.** Record the exposure window,
+    capture times, object keys and versions, recipient fingerprints, who
+    could access them and available provider and Node audit logs. Include
+    staging files, downloads, replicas and noncurrent versions. Preserve
+    needed evidence privately; don't paste secrets or copies into tickets.
+    Check contents against the capture date and prior credential inventory,
+    not just today's configuration.
+
+ | Copy | What to investigate |
+ |---|---|
+ | [Installation Backup](#create-and-verify-an-installation-backup) | Signed and encrypted. If decrypted, assume exposure of the saved SQLite state, portable settings and identity files: Admin password hash, Admin Token, Node credentials, installation signing key, local TLS and ACME/Origin CA material, workload credentials and configured provider secrets. It does not contain workload data or private keys held only on added Nodes. |
+ | [Local recovery point](installation.md#rolling-back) | Root-only, not Recovery Key-encrypted. Includes the saved Release, settings, SQLite state and identity. Review the same credential classes as for a decrypted Installation Backup, using what this point actually captured. It does not include workload data or the separate authenticator encryption key. |
+ | SQLite migration snapshot | An unencrypted `pantalan.db.bak-*` copy of the pre-migration database. Check stored Admin, Node, workload and provider material and the signing key if present at capture. This file alone does not include the Admin Token from service settings, TLS key files or the separate authenticator encryption key. It is not a full restore input. |
+ | [Database Backup](#database-backup-destination) | A PostgreSQL or MariaDB dump, not encrypted by Pantalan. Check the affected Database's rows and SQL for private data, password hashes, tokens or embedded credentials. Do not assume it contains Pantalan settings or Database login passwords. |
+ | [Volume Backup](#recover-app-volumes) | Signed and encrypted. If decrypted, check the affected App's captured files for credentials, keys, session stores and private data written there. It does not capture App Env vars or installation settings separately. |
+
+ 3. **Decide which exposure applies.**
+    - **Only an encrypted artifact was disclosed:** restrict access, check
+      for replacement or deletion, and verify an independently trusted copy.
+      With the matching Recovery Key still private and no plaintext access,
+      disclosure alone is not evidence that the embedded credentials leaked.
+     - **A Recovery Key was exposed:** use the kit's recipient fingerprint to
+       identify matching Installation Backups and Volume Backups. Treat any
+       matching copy that could also have been obtained as decrypted. Replace
+       and confirm the recipient using [Installation Backup keys](#installation-backup-keys).
+      The old private key still decrypts copies made to the old public key.
+      Rotating the recipient, expiring an object or deleting a record cannot
+      revoke copies someone already has.
+    - **Plaintext was exposed:** rotate or revoke the affected live
+      credentials, including any reused elsewhere. Treat leaked data as
+      disclosed even if no credentials were in it; rotation cannot recall it.
+    - **A Node was compromised:** recover on a trusted Node. Inspect what
+      the compromised Node could read or control, including live data,
+      service settings, files, running workloads, SSH access and credentials
+      used there. An added Node is not automatically equivalent to the
+      installation Node. A disconnected agent is not proof of fencing.
+
+ ### Revoke and replace affected credentials
+
+ | If material was exposed or revived by restore | Action |
+ |---|---|
+ | Admin password or Dashboard sessions | Use [Password reset](#lost-password-or-authenticator) on a trusted installation Node. `sudo pantalan admin reset-password` issues a new password and revokes all Dashboard sessions; a Password change leaves the current session active. |
+ | Authenticator, its encryption key with enrollment data, or Sign-in recovery codes | Follow the [`reset-mfa` procedure](#lost-password-or-authenticator) on the trusted installation Node to retire the exposed key and revoke the factor, codes and sessions. If both factors are at risk, reset the password first. Enroll again to create a fresh key. Don't reuse codes from the incident. |
+ | Admin Token | [Rotate the Admin Token](#rotate-the-admin-token) with `sudo pantalan admin rotate-token` and update each authorized API client, including CI and receipt submission. This does not revoke Dashboard sessions or webhook secrets. |
+ | Node agent secrets or Node SSH credentials | Keep untrusted Nodes fenced. For a trusted added Node use [Set up again](#setting-a-node-up-again), or **Re-enroll** during [recovery](#review-access-nodes-and-endpoints) after activation, to replace agent credentials without removing the Node. Revoke exposed SSH keys from `authorized_keys` or at the provider and independently verify the host key before re-enrolling. Rebuild compromised Nodes before trusting them. |
+ | Dashboard listener key, Domain or Dashboard Domain Certificate keys, ACME or Origin CA material | Follow [Dashboard certificate](#dashboard-certificate) to regenerate the listener key, restart, verify the new fingerprint and re-enroll agents pinned to the old key. For other Certificates, revoke exposed certificates with the issuing provider and reissue with fresh keys on the owning Node before serving traffic. Replace exposed ACME account keys or accounts with the issuer, and replace exposed Cloudflare Origin CA credentials at Cloudflare. See [review DNS and Certificates](#review-dns-certificates-and-completion). |
+ | Installation signing key or independent verifier key | A stolen signing key can sign substitute artifacts; it does not decrypt older copies. Stop accepting new artifacts on the old fingerprint alone. For old recovery material, use only exact copies independently trusted before exposure. **Replace Recovery Kit** changes the recipient, not the signer. There is no in-place installation signing-key rotation command; a restore preserves that identity. To retire it, plan a migration to a fresh installation with a new signing identity, not a restore of the old identity. Establish trust in its new fingerprint independently. For a compromised receipt verifier, [revoke and replace the verifier](#submit-a-verification-receipt) and verify again from a trusted machine. |
+ | App secrets, user sessions or Database credentials | Revoke or rotate at the issuing service or Database engine, and invalidate affected App or Database sessions separately as needed. For a running Pantalan Database, **Connection → Change password** changes its application user's password, not separate engine users or MariaDB's root password. For those, use an engine-specific recovery procedure that keeps Pantalan's stored configuration consistent, or migrate to a clean Database with fresh credentials. Update dependent Apps' Env vars or Connection URLs and deploy them again. |
+ | Registry or GitHub credentials | Revoke registry tokens or passwords at the registry, update each affected App's Image credentials and verify an authorized pull. For a GitHub Connection, revoke exposed GitHub App keys and grants at GitHub. Replace a compromised Connection through **GitHub Connections** and remove the old GitHub App at GitHub when retiring it; removing it in Pantalan alone does not remove it at GitHub. Limit repository access and check pushes reach the approved endpoint. |
+ | Incoming or outgoing webhooks | For GitHub Connection hooks, retire the compromised GitHub App and replace the Connection as above. For hand-added hooks, set a new signing secret at GitHub and replace the existing `PANTALAN_WEBHOOK_SECRET` in service settings, then restart Pantalan; see [Push to deploy](../README.md#-push-to-deploy). Revoke an exposed Notification Webhook URL or token at the receiver and save a replacement in Pantalan. |
+ | Cloudflare or backup storage access | Revoke exposed tokens or keys at the provider. Use **Cloudflare Connection → Replace token** to save a token limited to the required Zones and permissions, then review changed DNS and TLS settings. Update [Backup destination](#database-backup-destination) with new scoped credentials, and separately rotate any exposed read credentials or provider account access. Check bucket policies, object versions and provider audit logs. |
+
+ ### Verify containment and establish a new recovery point
+
+ 1. **Recover without relying on the Dashboard.** Use the [Admin CLI
+    procedures](#lost-password-or-authenticator) over trusted SSH or
+    console. If the service or Node is lost, use [offline Local
+    recovery](installation.md#rolling-back) on a trustworthy installation
+    Node, or [restore on a clean Node](#restore-on-a-clean-node) with the
+    original fenced. Restore requires fresh authenticator enrollment;
+    old Dashboard sessions and Sign-in recovery codes do not come back.
+    Before marking access reviewed, compare saved credentials, provider
+    grants, Node trust and client settings against current authorization.
+    Replace credentials that are stale or exposed. Keep affected resources
+    blocked until safe; don't weaken a surviving workload or re-enable
+    a revoked provider grant to match the copy.
+ 2. **Check denial and success.** From a trusted client, verify old
+    Dashboard sessions and credentials are refused and fresh two-factor
+    sign-in works. Check the old Admin Token returns `401` on a read-only
+    API request and updated automation succeeds. Check rejected old
+    grants or keys at each affected provider and engine, authorized Node
+    connections and new TLS fingerprints. Exercise an authorized
+    Deployment and the affected webhook and backup paths. Record results
+    without secret values.
+ 3. **Retrieve and verify a fresh off-Node copy.** After rotation, [create,
+    retrieve and verify a new Installation Backup](#create-and-verify-an-installation-backup)
+    from independent storage with the trusted kit. Capture replacement
+    Database Backups and Volume Backups as needed, and check exact-object
+    retrieval and isolated restore or preview with the appropriate tools
+    and keys. Resume schedules only after checking their destinations and
+    access. Don't discard your last independently verified recovery copy
+    while containment or replacement is still in progress.
+
+ ### Keep retained copies private and retrievable
+
+ Keep the installed directories and local files at their existing restricted
+ ownership and modes. Local recovery points in `/var/lib/pantalan-recovery`
+ are root-only; SQLite snapshots use `0600`. Treat Database dumps and S3
+ staging as plaintext. For private downloads, exports and recovery inputs,
+ use `0700` directories and `0600` files (`umask 077` when creating them).
+ Do not make the service's data or settings world-readable to retrieve a copy.
+
+ Keep storage private and scope write and multipart access to the required
+ bucket and prefixes. Use separate read-only retrieval access where supported,
+ scoped to the required objects and versions, and grant deletion separately.
+ Keep the Recovery Kit and Recovery Key offline, separate from the backup
+ destination, Pantalan and provider credentials. Keep a separate off-Node
+ inventory of the endpoint, region, bucket, exact object key and version,
+ plus a way to regain provider access without the original Node. Rehearse
+ retrieval with that access and kit before relying on them.
+
+ Set [remote lifecycle rules](#schedule-off-node-protection) to retain
+ enough verified generations and handle noncurrent versions and abandoned
+ uploads. Set retention by copy type; Pantalan's scheduled Database Backup
+ retention count applies only to local copies. Removing history does not
+ delete an object. Remove unneeded manual local copies explicitly after
+ preserving required evidence and verified recovery copies.
+ Keep matching kits for retained encrypted generations under restricted
+ custody; deletion or expiry does not undo a disclosure.
 
 ## Secrets on the Node
 

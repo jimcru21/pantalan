@@ -52,7 +52,7 @@ func TestCleanNodeRecoveryDrill(t *testing.T) {
 	client := pinned(tlsFP)
 	original := drillAPI{addr: source.Addr() + ":8443", token: source.token, client: client}
 	replacement := drillAPI{addr: dest.Addr() + ":8443", token: source.token, client: client}
-	oldSession := original.signIn(t, source.adminPassword)
+	oldSession := original.signIn(t, source, source.adminPassword)
 	original.request(t, "GET", "/api/v1/sessions/current", nil, oldSession, 200)
 	projectID := func(name string) string {
 		t.Helper()
@@ -161,7 +161,7 @@ func TestCleanNodeRecoveryDrill(t *testing.T) {
 		t.Fatal("restore changed the Dashboard certificate fingerprint")
 	}
 	replacement.request(t, "GET", "/api/v1/sessions/current", nil, oldSession, 401)
-	newSession := replacement.signIn(t, source.adminPassword)
+	newSession := replacement.signIn(t, dest, source.adminPassword)
 	replacement.request(t, "GET", "/api/v1/sessions/current", nil, newSession, 200)
 	for _, id := range []string{localProject, survivingProject} {
 		replacement.request(t, "GET", "/api/v1/projects/"+id, nil, nil, 200)
@@ -209,9 +209,9 @@ func TestCleanNodeRecoveryDrill(t *testing.T) {
 	sh(t, dest, "printf '%s\\n' "+shellQuote(source.Addr()+" "+drillDomain)+" >>/etc/hosts")
 	browser := func(phase string) {
 		t.Helper()
-		browserRecovery(t, map[string]string{
-			"origin": "https://" + replacement.addr, "password": source.adminPassword,
-			"phase": phase, "publicIP": dest.Addr(), "cache": cache, "domain": drillDomain,
+		browserRecovery(t, newSession, map[string]string{
+			"origin": "https://" + replacement.addr,
+			"phase":  phase, "publicIP": dest.Addr(), "cache": cache, "domain": drillDomain,
 		})
 	}
 	browser("activate")
@@ -408,22 +408,10 @@ func (a drillAPI) request(t *testing.T, method, path string, body any, cookie *h
 	return string(data)
 }
 
-func (a drillAPI) signIn(t *testing.T, password string) *http.Cookie {
+func (a drillAPI) signIn(t *testing.T, n Node, password string) *http.Cookie {
 	t.Helper()
-	res, err := postSignIn(a.client, a.addr, "alice", password)
-	if err != nil {
-		t.Fatal(err)
-	}
-	res.Body.Close()
-	if res.StatusCode == 204 {
-		for _, cookie := range res.Cookies() {
-			if cookie.Secure && cookie.HttpOnly && strings.HasPrefix(cookie.Name, "__Host-") {
-				return cookie
-			}
-		}
-	}
-	t.Fatalf("Admin sign-in = %d without a usable session", res.StatusCode)
-	return nil
+	cookie, _ := installerSignIn(t, n, a.client, a.addr, "alice", password)
+	return cookie
 }
 
 func (a drillAPI) recovery(t *testing.T) httpapi.RecoveryChecklistResponse {
@@ -461,8 +449,9 @@ func (a drillAPI) deploy(t *testing.T, path string) string {
 	return dep.ID
 }
 
-func browserRecovery(t *testing.T, opts map[string]string) {
+func browserRecovery(t *testing.T, session *http.Cookie, opts map[string]string) {
 	t.Helper()
+	opts["sessionName"], opts["sessionValue"] = session.Name, session.Value
 	root, err := repoRoot()
 	if err != nil {
 		t.Fatal(err)
@@ -477,7 +466,7 @@ func browserRecovery(t *testing.T, opts map[string]string) {
 	}
 	cmd.Stdin = bytes.NewReader(body)
 	if log, err := cmd.CombinedOutput(); err != nil {
-		for _, field := range []string{"password", "key", "readKey", "readSecret"} {
+		for _, field := range []string{"sessionValue", "key", "readKey", "readSecret"} {
 			if opts[field] != "" {
 				log = bytes.ReplaceAll(log, []byte(opts[field]), []byte("[redacted]"))
 			}

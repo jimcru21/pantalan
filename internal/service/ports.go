@@ -461,6 +461,20 @@ type NotificationRepository interface {
 	// none is set; SetNotificationWebhook saves it, "" removing it.
 	NotificationWebhook(ctx context.Context) (string, error)
 	SetNotificationWebhook(ctx context.Context, url string) error
+	LatestAdminNotification(ctx context.Context) (string, error)
+	NextAdminWebhookDelivery(ctx context.Context, now time.Time) (domain.Notification, string, error)
+	// A zero retryAt acknowledges delivery; a nonzero time defers another attempt.
+	FinishAdminWebhookDelivery(ctx context.Context, id string, retryAt time.Time) error
+}
+
+// AdminTokenRotationJournal holds the secret-free events published alongside the Admin Token.
+type AdminTokenRotationJournal interface {
+	// Acknowledge the batch only after its events have been stored.
+	Pending() (events []domain.Notification, acknowledge func() error, err error)
+}
+
+type AdminTokenRotationStore interface {
+	ImportAdminTokenRotations(context.Context, []domain.Notification) error
 }
 
 // NodeReader reads the Node for its status.
@@ -774,28 +788,11 @@ type Credentials interface {
 	// and clears the failure count. It returns domain.ErrNotFound when
 	// there is no Admin.
 	ResetPassword(ctx context.Context, hash string, at time.Time) error
-	// ChangePassword records a Password change, only while the Admin's
-	// password hash is still checked (the one the current password was
-	// verified against): it replaces the hash, clears the failure count
-	// and ends every session but keep's (a token hash). It returns
-	// domain.ErrConflict, and changes nothing, when the hash has changed.
-	ChangePassword(ctx context.Context, checked, hash string, at time.Time, keep string) error
-	// ReserveAttempt reads the Admin and, unless admit refuses them, counts
-	// one more failed sign-in at at. It returns the Admin as read, admit's
-	// error (and counts nothing), or domain.ErrNotFound when there is no
-	// Admin. Two attempts reserved at once are counted one after the
-	// other, the second seeing the first's failure.
-	ReserveAttempt(ctx context.Context, at time.Time, admit func(domain.Admin) error) (domain.Admin, error)
-	// ClearFailures clears the failure count: a password checked correct.
-	ClearFailures(ctx context.Context) error
-	// StartSession records a successful sign-in, only while the Admin's
-	// password hash is still checked (the one the password was verified
-	// against): it clears the failure count, replaces the hash with
-	// rehashed unless that is empty, stores s, and ends the oldest
-	// sessions beyond the newest keep. It returns domain.ErrConflict, and
-	// changes nothing, when the hash has changed (a password reset won
-	// the race).
-	StartSession(ctx context.Context, checked, rehashed string, s domain.Session, keep int) error
+	// UpdateAdminAuth commits the credential and session changes together.
+	// The callback reads the session named by sessionHash (zero if absent).
+	// A callback error rolls back all changes. Password hashing must happen
+	// outside this write lock.
+	UpdateAdminAuth(ctx context.Context, sessionHash string, update func(*domain.Admin, *domain.AdminAuth, domain.Session) (domain.AdminSessionChange, error)) error
 	// GetSession returns domain.ErrNotFound when there is no such session.
 	GetSession(ctx context.Context, tokenHash string) (domain.Session, error)
 	TouchSession(ctx context.Context, tokenHash string, at time.Time) error
@@ -804,6 +801,13 @@ type Credentials interface {
 	// EndExpiredSessions ends the sessions last seen at or before seenBy
 	// or created at or before createdBy, returning how many.
 	EndExpiredSessions(ctx context.Context, seenBy, createdBy time.Time) (int, error)
+}
+
+// AdminSeedCipher seals authenticator seeds with the dedicated Node key.
+// Provision is allowed only for first enrollment after CLI authorization.
+type AdminSeedCipher interface {
+	Seal(seed []byte, provision bool) ([]byte, error)
+	Open(sealed []byte) ([]byte, error)
 }
 
 // GitHubApp is a GitHub App as GitHub created it from a manifest.

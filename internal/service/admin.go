@@ -68,6 +68,7 @@ const touchEvery = time.Minute
 type AdminService struct {
 	creds  Credentials
 	hasher PasswordHasher
+	seeds  AdminSeedCipher
 	now    func() time.Time
 	after  func(time.Duration) <-chan time.Time
 	// dummy is a hash checked for unknown usernames, so they take as long
@@ -81,6 +82,7 @@ type AdminService struct {
 type AdminDeps struct {
 	Credentials Credentials
 	Hasher      PasswordHasher
+	Seeds       AdminSeedCipher
 	// Now is the clock sessions and the back-off are timed with; nil
 	// means time.Now.
 	Now func() time.Time
@@ -93,6 +95,7 @@ func NewAdminService(deps AdminDeps) *AdminService {
 	s := &AdminService{
 		creds:     deps.Credentials,
 		hasher:    deps.Hasher,
+		seeds:     deps.Seeds,
 		now:       deps.Now,
 		after:     deps.After,
 		dummy:     sync.OnceValues(func() (string, error) { return deps.Hasher.Hash(rand.Text()) }),
@@ -141,52 +144,6 @@ func (s *AdminService) ResetPassword(ctx context.Context) (string, error) {
 	return password, nil
 }
 
-// ChangePassword is a Password change by the session token names: it
-// checks current as a sign-in checks its password, then stores next as
-// the password and ends every other session, keeping this one. It fails
-// with ErrNoSession unless token names a live session, a domain.FieldError
-// on "newPassword" when next breaks domain.CheckNewPassword, one on
-// "currentPassword" when current is wrong (never ErrBadCredentials, which
-// would read as a signed-out session), and a *RetryLaterError as SignIn
-// does.
-func (s *AdminService) ChangePassword(ctx context.Context, token, current, next string) error {
-	sess, now, err := s.liveSession(ctx, token)
-	if err != nil {
-		return err
-	}
-	if err := domain.CheckNewPassword(next); err != nil {
-		return err
-	}
-	// The Password change has no username of its own: it is the Admin's.
-	checked, release, err := s.checkPassword(ctx, nil, current)
-	if err != nil {
-		return wrongCurrentPassword(err)
-	}
-	defer release()
-	hash, err := s.hasher.Hash(next) // still holding the hash slot
-	if err != nil {
-		return fmt.Errorf("hash password: %w", err)
-	}
-	// A reset (or a rehash) that committed since the check wins.
-	err = s.creds.ChangePassword(ctx, checked, hash, now, sess.TokenHash)
-	if errors.Is(err, domain.ErrConflict) {
-		return wrongCurrentPassword(ErrBadCredentials)
-	}
-	if err != nil {
-		return fmt.Errorf("change admin password: %w", err)
-	}
-	return nil
-}
-
-// wrongCurrentPassword turns ErrBadCredentials into a field error on the
-// current password.
-func wrongCurrentPassword(err error) error {
-	if errors.Is(err, ErrBadCredentials) {
-		return domain.InvalidField("currentPassword", "current password is incorrect")
-	}
-	return err
-}
-
 func (s *AdminService) generate() (password, hash string, err error) {
 	password = rand.Text()
 	hash, err = s.hasher.Hash(password)
@@ -205,137 +162,81 @@ func (s *AdminService) AdminExists(ctx context.Context) (bool, error) {
 	return err == nil, err
 }
 
-// SignIn checks the credentials and starts a new session, returning its
-// token for the browser's cookie. It fails with ErrNoAdmin before any
-// Admin exists, ErrBadCredentials for a wrong username or password, and a
-// *RetryLaterError, not counted as a failure, while the back-off after
-// repeated failures runs (ErrThrottled) or when it can't start a hash
-// within hashSlotWait (ErrBusy).
-//
-// Every attempt that gets checked counts as a failure before its password
-// is checked, and a success clears the count again. So two attempts
-// racing at the end of a wait can't both be checked: the second sees the
-// first's failure and waits.
-func (s *AdminService) SignIn(ctx context.Context, username, password string) (string, error) {
-	hash, release, err := s.checkPassword(ctx, &username, password)
-	if err != nil {
-		return "", err
-	}
-	defer release()
-	var rehashed string
-	if s.hasher.NeedsRehash(hash) {
-		// Still holding the hash slot.
-		if rehashed, err = s.hasher.Hash(password); err != nil {
-			return "", fmt.Errorf("rehash password: %w", err)
-		}
-	}
-
-	return s.startSession(ctx, password, hash, rehashed)
-}
-
-// checkPassword is the password check a sign-in and a Password change
-// share. It refuses the attempt unchecked and uncounted while the back-off
-// runs, counts it as a failure before checking it, takes a hash slot, and
-// checks an unknown username against the dummy hash so it takes as long.
-// A nil username is the Admin's own (a Password change names none). A
-// correct password clears the failure count, whatever fails after it.
-// It returns the stored hash the password verified against and, still
-// held, the hash slot's release func. It fails with ErrNoAdmin,
-// ErrBadCredentials or a *RetryLaterError as SignIn does, the slot freed.
-func (s *AdminService) checkPassword(ctx context.Context, username *string, password string) (string, func(), error) {
-	// Refuse throttled attempts before they queue for a hash slot.
+// checkPassword reserves a full sign-in attempt before checking the password,
+// but does not clear failures or grant any access on password success.
+func (s *AdminService) checkPassword(ctx context.Context, username *string, password string) (passwordProof, func(), error) {
 	admin, err := s.creds.GetAdmin(ctx)
 	if err == nil {
-		err = s.admit(admin)
+		err = s.admit(admin, s.now().UTC())
 	}
 	if err != nil {
-		return "", nil, s.signInError(err)
+		return passwordProof{}, nil, s.signInError(err)
 	}
 	release, err := s.acquireHashSlot(ctx)
 	if err != nil {
-		return "", nil, err
+		return passwordProof{}, nil, err
 	}
-	hash, err := s.countAndVerify(ctx, username, password)
-	if err == nil {
-		err = s.creds.ClearFailures(ctx)
-	}
+	proof, err := s.countAndVerify(ctx, username, password)
 	if err != nil {
 		release()
-		return "", nil, err
+		return passwordProof{}, nil, err
 	}
-	return hash, release, nil
+	return proof, release, nil
 }
 
-// countAndVerify is checkPassword once it holds its hash slot: it counts
-// the attempt as a failure, then checks the password.
-func (s *AdminService) countAndVerify(ctx context.Context, username *string, password string) (string, error) {
-	admin, err := s.creds.ReserveAttempt(ctx, s.now().UTC(), s.admit)
+type passwordProof struct {
+	epoch, attempt uint64
+	hash           string
+}
+
+func (s *AdminService) countAndVerify(ctx context.Context, username *string, password string) (passwordProof, error) {
+	var admin domain.Admin
+	var proof passwordProof
+	err := s.creds.UpdateAdminAuth(ctx, "", func(a *domain.Admin, auth *domain.AdminAuth, _ domain.Session) (domain.AdminSessionChange, error) {
+		now := s.now().UTC()
+		if err := s.admit(*a, now); err != nil {
+			return domain.AdminSessionChange{}, err
+		}
+		countFailure(a, auth, now, true)
+		admin, proof = *a, passwordProof{auth.Epoch, auth.Attempt, a.PasswordHash}
+		return domain.AdminSessionChange{}, nil
+	})
 	if err != nil {
-		return "", s.signInError(err)
+		return passwordProof{}, s.signInError(err)
 	}
-	hash := admin.PasswordHash
+	hash := proof.hash
 	known := username == nil || domain.SameUsername(*username, admin.Username)
 	if !known {
 		if hash, err = s.dummy(); err != nil {
-			return "", err
+			return passwordProof{}, err
 		}
 	}
 	ok, err := s.hasher.Verify(password, hash)
 	if err != nil {
-		return "", fmt.Errorf("verify password: %w", err)
+		return passwordProof{}, fmt.Errorf("verify password: %w", err)
 	}
 	if !ok || !known {
-		return "", ErrBadCredentials
+		return passwordProof{}, ErrBadCredentials
 	}
-	return hash, nil
+	return proof, nil
 }
 
-// startSession starts a session for a sign-in whose password verified
-// against hash, still holding its hash slot. It does so only while the
-// password is unchanged: a reset that committed after the hash was read
-// takes effect on this sign-in too (ADR 0001).
-func (s *AdminService) startSession(ctx context.Context, password, hash, rehashed string) (string, error) {
-	token := rand.Text()
-	now := s.now().UTC()
-	sess := domain.Session{TokenHash: tokenHash(token), CreatedAt: now, LastSeenAt: now}
-	err := s.creds.StartSession(ctx, hash, rehashed, sess, domain.MaxSessions)
-	if errors.Is(err, domain.ErrConflict) {
-		// The hash changed since it was read: a reset, or another
-		// sign-in's rehash of the same password.
-		if hash, err = s.stillVerifies(ctx, password); err == nil {
-			err = s.creds.StartSession(ctx, hash, "", sess, domain.MaxSessions)
-		}
+func countFailure(admin *domain.Admin, auth *domain.AdminAuth, now time.Time, increment bool) {
+	auth.Attempt++
+	if increment {
+		admin.FailedLogins++
 	}
-	if errors.Is(err, domain.ErrConflict) {
-		return "", ErrBadCredentials // changed again: give up
-	}
-	if err != nil {
-		return "", fmt.Errorf("start session: %w", err)
-	}
-	return token, nil
+	admin.LastFailedAt = now
 }
 
-// stillVerifies checks password against the Admin's hash stored now and
-// returns that hash. Only after a rehash does it still verify: a reset
-// generates a new password. It fails with ErrBadCredentials otherwise.
-func (s *AdminService) stillVerifies(ctx context.Context, password string) (string, error) {
-	admin, err := s.creds.GetAdmin(ctx)
-	if err != nil {
-		return "", s.signInError(err)
-	}
-	ok, err := s.hasher.Verify(password, admin.PasswordHash)
-	if err != nil {
-		return "", fmt.Errorf("verify password: %w", err)
-	}
-	if !ok {
-		return "", ErrBadCredentials
-	}
-	return admin.PasswordHash, nil
+func clearFailures(admin *domain.Admin, auth *domain.AdminAuth) {
+	auth.Attempt++
+	admin.FailedLogins, admin.LastFailedAt = 0, time.Time{}
 }
 
 // admit refuses a sign-in against admin while the back-off runs.
-func (s *AdminService) admit(admin domain.Admin) error {
-	if wait := admin.NextAttemptAt().Sub(s.now().UTC()); wait > 0 {
+func (s *AdminService) admit(admin domain.Admin, now time.Time) error {
+	if wait := admin.NextAttemptAt().Sub(now); wait > 0 {
 		return &RetryLaterError{Reason: ErrThrottled, Wait: wait}
 	}
 	return nil

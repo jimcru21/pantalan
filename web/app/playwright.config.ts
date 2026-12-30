@@ -16,7 +16,8 @@ export default defineConfig({
   use: {
     // Pantalan's Dashboard certificate is self-signed.
     ignoreHTTPSErrors: true,
-    trace: "retain-on-failure",
+    // Shared fixtures send credentials in both browser and API requests.
+    trace: "off",
   },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
 });

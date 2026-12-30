@@ -1,6 +1,7 @@
 import type { APIRequestContext, Page } from "@playwright/test";
 import type { HTTPAccessEntry, Project } from "../src/api/generated/domain";
 import type { App, HTTPAccessLog } from "../src/api/generated/httpapi";
+import type { SmokeAdmin } from "./authenticator";
 import { expect, test } from "./fixtures";
 
 async function createApp(api: APIRequestContext, projectId: string, name: string) {
@@ -17,11 +18,9 @@ async function createProject(api: APIRequestContext, name: string) {
   return ((await response.json()) as Project).id;
 }
 
-async function openLogs(page: Page, admin: { username: string; password: string }, url: string) {
+async function openLogs(page: Page, admin: SmokeAdmin, url: string) {
   await page.goto(url);
-  await page.getByLabel("Username").fill(admin.username);
-  await page.getByLabel("Password").fill(admin.password);
-  await page.getByRole("button", { name: "Sign in" }).press("Enter");
+  await admin.signIn(page, true);
 }
 
 function entry(path: string, status: number, second: number): HTTPAccessEntry {

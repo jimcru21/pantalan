@@ -36,9 +36,7 @@ for (const viewport of ["desktop", "phone"] as const) {
       if (!soleNode) throw new Error("The smoke server's App Node is missing");
       if (viewport === "phone") await page.setViewportSize({ width: 390, height: 844 });
       await page.goto(path);
-      await page.getByLabel("Username").fill(admin.username);
-      await page.getByLabel("Password").fill(admin.password);
-      await page.getByRole("button", { name: "Sign in" }).click();
+      await admin.signIn(page);
       const add = page.getByRole("button", { name: "Add" });
       await expect(add).toBeVisible();
       const posts: string[] = [];
@@ -163,9 +161,7 @@ for (const viewport of ["desktop", "phone"] as const) {
     try {
       if (viewport === "phone") await page.setViewportSize({ width: 390, height: 844 });
       await page.goto(path);
-      await page.getByLabel("Username").fill(admin.username);
-      await page.getByLabel("Password").fill(admin.password);
-      await page.getByRole("button", { name: "Sign in" }).click();
+      await admin.signIn(page);
       await page.getByRole("button", { name: "Add" }).click();
       await page.getByRole("button", { name: "Templates", exact: true }).click();
       const writes: string[] = [];
@@ -334,9 +330,7 @@ test("reviews one shared App Node choice for every workload", async ({ page, adm
 
   try {
     await page.goto(path);
-    await page.getByLabel("Username").fill(admin.username);
-    await page.getByLabel("Password").fill(admin.password);
-    await page.getByRole("button", { name: "Sign in" }).click();
+    await admin.signIn(page);
     await page.getByRole("button", { name: "Add" }).click();
     await page.getByRole("button", { name: "Templates", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Templates" });
@@ -410,9 +404,7 @@ test("keeps independent App Node picks and the accepted review across a Catalog 
       route.fulfill({ json: { ...cached, tag: "catalog-v1.2.4" } }),
     );
     await page.goto(path);
-    await page.getByLabel("Username").fill(admin.username);
-    await page.getByLabel("Password").fill(admin.password);
-    await page.getByRole("button", { name: "Sign in" }).click();
+    await admin.signIn(page);
     await page.getByRole("button", { name: "Add" }).click();
     await page.getByRole("button", { name: "Templates", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Templates" });

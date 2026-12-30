@@ -24,8 +24,7 @@ func (s *Store) AddNotification(ctx context.Context, n domain.Notification, limi
 		string(n.Kind), limit, formatTime(since)).Scan(&recent); err != nil || recent {
 		return false, err
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO notifications (`+notificationColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		n.ID, string(n.Kind), n.Subject.ID, n.Subject.Name, n.Subject.ProjectID, n.Subject.ProjectName, n.Subject.AppID, n.Message, n.Seen, formatTime(n.CreatedAt)); err != nil {
+	if err := insertNotification(ctx, tx, n); err != nil {
 		return false, err
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO notification_limits (kind, subject_id, notified_at) VALUES (?, ?, ?)
@@ -33,10 +32,87 @@ func (s *Store) AddNotification(ctx context.Context, n domain.Notification, limi
 		string(n.Kind), limit, formatTime(n.CreatedAt)); err != nil {
 		return false, err
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM notifications WHERE id NOT IN (SELECT id FROM notifications ORDER BY created_at DESC, rowid DESC LIMIT ?)`, keep); err != nil {
+	if err := pruneNotifications(ctx, tx, keep); err != nil {
 		return false, err
 	}
 	return true, tx.Commit()
+}
+
+func insertNotification(ctx context.Context, tx *sql.Tx, n domain.Notification) error {
+	_, err := tx.ExecContext(ctx, `INSERT INTO notifications (`+notificationColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		n.ID, string(n.Kind), n.Subject.ID, n.Subject.Name, n.Subject.ProjectID, n.Subject.ProjectName, n.Subject.AppID, n.Message, n.Seen, formatTime(n.CreatedAt))
+	return err
+}
+
+func pruneNotifications(ctx context.Context, tx *sql.Tx, keep int) error {
+	_, err := tx.ExecContext(ctx, `DELETE FROM notifications WHERE id NOT IN (SELECT id FROM notifications ORDER BY created_at DESC, rowid DESC LIMIT ?)`, keep)
+	return err
+}
+
+func addAdminNotification(ctx context.Context, tx *sql.Tx, n domain.Notification) error {
+	if err := insertNotification(ctx, tx, n); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO admin_notification_outbox (id, message, created_at)
+		SELECT ?, ?, ? FROM notification_webhook WHERE id = 1`, n.ID, n.Message, formatTime(n.CreatedAt)); err != nil {
+		return err
+	}
+	return pruneNotifications(ctx, tx, domain.MaxNotifications)
+}
+
+// ImportAdminTokenRotations copies the installed settings journal exactly once
+// even when a notification is cleared before the next import.
+func (s *Store) ImportAdminTokenRotations(ctx context.Context, ns []domain.Notification) error {
+	return s.inTx(ctx, func(tx *sql.Tx) error {
+		for _, n := range ns {
+			res, err := tx.ExecContext(ctx, `INSERT INTO imported_admin_token_rotations (id) VALUES (?) ON CONFLICT DO NOTHING`, n.ID)
+			if err != nil {
+				return err
+			}
+			inserted, err := res.RowsAffected()
+			if err != nil {
+				return err
+			}
+			if inserted == 1 {
+				if err := addAdminNotification(ctx, tx, n); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	})
+}
+
+func (s *Store) LatestAdminNotification(ctx context.Context) (string, error) {
+	var id string
+	err := s.db.QueryRowContext(ctx, `SELECT coalesce((SELECT id FROM notifications WHERE kind = ? ORDER BY rowid DESC LIMIT 1), '')`,
+		domain.NotificationAdminSecurity).Scan(&id)
+	return id, err
+}
+
+func (s *Store) NextAdminWebhookDelivery(ctx context.Context, now time.Time) (domain.Notification, string, error) {
+	var id, message, created, destination string
+	err := s.db.QueryRowContext(ctx, `SELECT o.id, o.message, o.created_at, w.url
+		FROM admin_notification_outbox o CROSS JOIN notification_webhook w
+		WHERE w.id = 1 AND o.retry_at <= ? ORDER BY o.retry_at, o.rowid LIMIT 1`,
+		formatTime(now)).Scan(&id, &message, &created, &destination)
+	if errors.Is(err, sql.ErrNoRows) {
+		return domain.Notification{}, "", nil
+	}
+	if err != nil {
+		return domain.Notification{}, "", err
+	}
+	at, err := parseTime(created)
+	return domain.AdminSecurityEvent(message).Notification(id, at), destination, err
+}
+
+func (s *Store) FinishAdminWebhookDelivery(ctx context.Context, id string, retryAt time.Time) error {
+	if retryAt.IsZero() {
+		_, err := s.db.ExecContext(ctx, `DELETE FROM admin_notification_outbox WHERE id = ?`, id)
+		return err
+	}
+	_, err := s.db.ExecContext(ctx, `UPDATE admin_notification_outbox SET retry_at = ? WHERE id = ?`, formatTime(retryAt), id)
+	return err
 }
 
 func (s *Store) ListNotifications(ctx context.Context) ([]domain.Notification, error) {
@@ -97,10 +173,17 @@ func (s *Store) NotificationWebhook(ctx context.Context) (string, error) {
 }
 
 func (s *Store) SetNotificationWebhook(ctx context.Context, url string) error {
-	if url == "" {
-		_, err := s.db.ExecContext(ctx, `DELETE FROM notification_webhook`)
+	return s.inTx(ctx, func(tx *sql.Tx) error {
+		// Pending deliveries belong to the previous destination, not a new one.
+		if _, err := tx.ExecContext(ctx, `DELETE FROM admin_notification_outbox
+			WHERE EXISTS (SELECT 1 FROM notification_webhook WHERE url != ?)`, url); err != nil {
+			return err
+		}
+		if url == "" {
+			_, err := tx.ExecContext(ctx, `DELETE FROM notification_webhook`)
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `INSERT INTO notification_webhook (id, url) VALUES (1, ?) ON CONFLICT (id) DO UPDATE SET url = excluded.url`, url)
 		return err
-	}
-	_, err := s.db.ExecContext(ctx, `INSERT INTO notification_webhook (id, url) VALUES (1, ?) ON CONFLICT (id) DO UPDATE SET url = excluded.url`, url)
-	return err
+	})
 }

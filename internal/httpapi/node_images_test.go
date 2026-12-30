@@ -229,7 +229,7 @@ func TestNodeImagesAreAuthenticatedAndIsolatedByNode(t *testing.T) {
 		t.Fatalf("unauthenticated inventory = %d %s, want 401", got.status, got.body)
 	}
 	password := s.adminPassword()
-	session := withSession(sessionCookie(t, s.signIn("alice", password)).Value)
+	session := withSession(s.signInAs(password))
 	s.docker.change(func(d *fakeDocker) {
 		d.images = []nodeinfo.Image{{ID: sharedImageID, RepoTags: []string{"first:only"}, Size: 101}}
 	})

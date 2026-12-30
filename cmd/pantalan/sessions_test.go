@@ -18,13 +18,18 @@ func TestServePrunesExpiredSessionsAtStartupAndOnTheDailyTick(t *testing.T) {
 	world.MaintenanceTicks = ticks
 	s := startServeOn(t, env, world)
 	pw := createServedAdmin(t, s, "alice")
+	first := newBrowser(t, s)
+	first.enroll(s, "alice", pw)
 	for i := range 2 {
-		if got := newBrowser(t, s).login("alice", pw); got.StatusCode != http.StatusNoContent {
+		b := newBrowser(t, s)
+		b.secret = first.secret
+		if got := b.login("alice", pw); got.StatusCode != http.StatusNoContent {
 			t.Fatalf("login %d = %d, want 204", i+1, got.StatusCode)
 		}
 		clock.advance(90 * time.Minute) // past the idle hour
 	}
 	live := newBrowser(t, s)
+	live.secret = first.secret
 	if got := live.login("alice", pw); got.StatusCode != http.StatusNoContent {
 		t.Fatalf("third login = %d, want 204", got.StatusCode)
 	}

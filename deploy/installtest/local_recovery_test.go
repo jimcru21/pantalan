@@ -17,6 +17,19 @@ func localRecoverySource(t *testing.T, n Node) string {
 	return sh(t, n, `sha256sum /usr/local/bin/pantalan /etc/pantalan/pantalan.env /etc/systemd/system/pantalan.service /var/lib/pantalan/tls/key.pem`)
 }
 
+func assertRestoredLocalRecoverySource(t *testing.T, n Node, before string, usedHelper bool) {
+	t.Helper()
+	got := localRecoverySource(t, n)
+	if usedHelper {
+		sh(t, n, "cmp /usr/local/bin/pantalan /usr/local/sbin/pantalan-recover")
+		_, got, _ = strings.Cut(got, "\n")
+		_, before, _ = strings.Cut(before, "\n")
+	}
+	if got != before {
+		t.Fatal("recovery did not restore the matching installation files")
+	}
+}
+
 type localPoint struct {
 	ID, Release, CapturedAt, DataDirectory string
 }
@@ -45,6 +58,7 @@ func assertLocalRecoveryPoint(t *testing.T, n Node, from, source string) localPo
 		cd "$ROOT/$ID/files"
 		test "$(./usr/local/bin/pantalan version)" = "$FROM"
 		test "$(PANTALAN_DATA_DIR="$PWD/var/lib/pantalan" ./usr/local/bin/pantalan admin show)" = alice
+		test ! -e var/lib/pantalan/admin-mfa.key
 		test ! -e var/lib/pantalan/pantalan.db-wal
 		test ! -e var/lib/pantalan/pantalan.db-shm
 		test "$(sha256sum usr/local/bin/pantalan etc/pantalan/pantalan.env etc/systemd/system/pantalan.service var/lib/pantalan/tls/key.pem | sed 's|  |  /|')" = "$SUMS"`, "ROOT="+pointsDir, "ID="+id, "FROM="+from, "SUMS="+source)

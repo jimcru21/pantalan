@@ -3,12 +3,10 @@ package localrecovery
 import (
 	"context"
 	"crypto/rand"
-	"database/sql"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,6 +15,7 @@ import (
 	"syscall"
 
 	"github.com/pantalan/pantalan/deploy"
+	"github.com/pantalan/pantalan/internal/domain"
 	"github.com/pantalan/pantalan/internal/installationstate"
 )
 
@@ -36,23 +35,40 @@ const (
 var errLegacyBoot = errors.New("the Release predates the Recovery Mode handoff")
 
 func checkRecoveryBoot(ctx context.Context, binary, release string) error {
+	_, err := probeRecoveryBoot(ctx, binary, release, false)
+	return err
+}
+
+func probeRecoveryBoot(ctx context.Context, binary, release string, mfa bool) (bool, error) {
 	scratch, err := os.MkdirTemp("", "pantalan-recovery-probe-")
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer os.RemoveAll(scratch)
 	if err := prepareHandoff(scratch, [16]byte{}); err != nil {
-		return err
+		return false, err
 	}
-	// --check probes the protocol, not the database (Validate checks it).
+	// Probe the protocol, not the database (Validate checks it).
 	if err := os.WriteFile(filepath.Join(scratch, "pantalan.db"), []byte{1}, 0o600); err != nil {
-		return err
+		return false, err
 	}
-	cmd := exec.CommandContext(ctx, binary, "recovery-boot", "--check")
+	flag, protocol := "--check", recoveryBoot
+	if mfa {
+		flag, protocol = "--check-mfa", installationstate.RecoveryMFAProtocol
+	}
+	cmd := exec.CommandContext(ctx, binary, "recovery-boot", flag)
 	cmd.Env = []string{"PANTALAN_DATA_DIR=" + scratch}
 	out, err := cmd.CombinedOutput()
-	if err == nil && string(out) == recoveryBoot+"\n" {
-		return nil
+	if err == nil && string(out) == protocol+"\n" {
+		return true, nil
+	}
+	if mfa {
+		// The v1 entry point rejects unknown arguments with exit 2 and no output.
+		var exit *exec.ExitError
+		if errors.As(err, &exit) && exit.ExitCode() == 2 && len(out) == 0 {
+			return false, nil
+		}
+		return false, fmt.Errorf("Release %s failed the Recovery Mode MFA handoff check", release)
 	}
 	// The published legacy CLI prints the same usage for unknown commands
 	// as it does with no arguments. A broken modern probe is not legacy.
@@ -61,25 +77,43 @@ func checkRecoveryBoot(ctx context.Context, binary, release string) error {
 		help.Env = cmd.Env
 		usage, _ := help.CombinedOutput()
 		if string(out) == string(usage) {
-			return fmt.Errorf("Release %s: %w", release, errLegacyBoot)
+			return false, fmt.Errorf("Release %s: %w", release, errLegacyBoot)
 		}
 	}
-	return fmt.Errorf("Release %s failed the Recovery Mode handoff check", release)
+	return false, fmt.Errorf("Release %s failed the Recovery Mode handoff check", release)
 }
 
 // Restore revalidates the confirmed point while holding the same lock as the
 // installer. The durable systemd fence stays in place if publication fails.
-func Restore(ctx context.Context, id string) error {
+func Restore(ctx context.Context, id, helperRelease string) (string, error) {
 	unlock, err := installationstate.LockInstaller()
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer unlock()
 	point, err := Validate(ctx, id)
 	if err != nil {
-		return err
+		return "", err
 	}
-	legacy := point.BootstrapTarget != ""
+	if point.BootstrapTarget == "" {
+		supported, err := probeRecoveryBoot(ctx, pointFile(point, binPath), point.Release, true)
+		if err != nil {
+			return "", err
+		}
+		if supported {
+			return point.Release, restorePoint(ctx, point, false)
+		}
+	}
+	// Use the verified, locally retained recovery helper as the controller.
+	// The archived Release stays in the point, never on a service entry point.
+	if !domain.NewerRelease(helperRelease, point.Release) {
+		return "", errors.New("restoring this point requires a newer Release that supports two-factor recovery")
+	}
+	return helperRelease, restorePoint(ctx, point, true)
+}
+
+func restorePoint(ctx context.Context, point Point, useHelper bool) error {
+	id := point.ID
 	dataDir := point.dataDir()
 	if err := checkRestoreLayout(ctx, dataDir); err != nil {
 		return err
@@ -140,15 +174,15 @@ func Restore(ctx context.Context, id string) error {
 	if err := stopUnits(ctx, upgradePath, upgradeUnit, mainUnit); err != nil {
 		return err
 	}
-	if err := publishPoint(ctx, point, owner); err != nil {
+	if err := publishPoint(ctx, point, owner, useHelper); err != nil {
 		return err
 	}
-	if legacy {
-		boot = legacyBoot
-		if err := writeRestoreFile(legacyRetry, point.ID+"\n", 0o600); err != nil {
-			return err
+	if useHelper {
+		if supported, err := probeRecoveryBoot(ctx, "/"+binPath, "the retained recovery helper", true); err != nil || !supported {
+			return errors.New("the locally retained controller cannot start two-factor Recovery Mode")
 		}
-	} else if err := removeRestoreFile(legacyRetry); err != nil {
+	}
+	if err := removeRestoreFile(legacyRetry); err != nil {
 		return err
 	}
 	if err := writeRestoreFile("/"+bootPath, boot, 0o644); err != nil {
@@ -168,13 +202,6 @@ func Restore(ctx context.Context, id string) error {
 	out, err := systemctl(ctx, "show", "-p", "FragmentPath", "-p", "Type", "-p", "ExecStart", mainUnit)
 	if err != nil {
 		return err
-	}
-	if legacy {
-		if !strings.Contains(out, "FragmentPath=/"+unitDir+mainUnit+"\n") ||
-			!strings.Contains(out, "ExecStart={ path=/bin/false ; argv[]=/bin/false ;") {
-			return errors.New("systemd did not fence the legacy Release; check pantalan.service overrides and retry")
-		}
-		return removeRestoreFile(pendingRestore)
 	}
 	if !strings.Contains(out, "FragmentPath=/"+unitDir+mainUnit+"\n") || !strings.Contains(out, "Type=notify\n") ||
 		!strings.Contains(out, "ExecStart={ path=/"+binPath+" ; argv[]=/"+binPath+" recovery-boot ;") {
@@ -227,12 +254,16 @@ func CheckBootstrapRetry(ctx context.Context, target string) error {
 	if err != nil {
 		return err
 	}
-	point, err := Validate(ctx, strings.TrimSuffix(string(id), "\n"))
+	pointID, retry, _ := strings.Cut(strings.TrimSuffix(string(id), "\n"), "\n")
+	point, err := Validate(ctx, pointID)
 	if err != nil {
 		return err
 	}
-	if point.BootstrapTarget == "" || point.BootstrapTarget != target {
-		return fmt.Errorf("the fenced installation can only retry bootstrap Release %s", point.BootstrapTarget)
+	if retry == "" {
+		retry = point.BootstrapTarget
+	}
+	if retry != target || !domain.NewerRelease(retry, point.Release) {
+		return fmt.Errorf("the fenced installation can only retry Release %s", retry)
 	}
 	if sum, err := digest("/" + binPath); err != nil || sum != point.Files[binPath].SHA256 {
 		return errors.New("the fenced installation no longer matches the restored Release")
@@ -290,7 +321,7 @@ func checkRestoreLayout(ctx context.Context, dataDir string) error {
 	return nil
 }
 
-func publishPoint(ctx context.Context, point Point, owner *syscall.Stat_t) error {
+func publishPoint(ctx context.Context, point Point, owner *syscall.Stat_t, useHelper bool) error {
 	release, err := installationstate.Lock(ctx, point.dataDir())
 	if err != nil {
 		return err
@@ -334,19 +365,13 @@ func publishPoint(ctx context.Context, point Point, owner *syscall.Stat_t) error
 		if err := ensureParent(dst, uid, gid); err != nil {
 			return err
 		}
-		if err := copyRestoreFile(pointFile(point, name), dst, meta); err != nil {
+		src := pointFile(point, name)
+		if useHelper && name == binPath {
+			src = "/proc/self/exe"
+		}
+		if err := copyRestoreFile(src, dst, meta); err != nil {
 			return fmt.Errorf("restore %s: %w", name, err)
 		}
-	}
-	if point.BootstrapTarget != "" {
-		// Invalidate sessions even though an old controller will not boot.
-		uri := url.URL{Scheme: "file", Path: point.destination(dbPath), RawQuery: "mode=rw"}
-		db, err := sql.Open("sqlite", uri.String())
-		if err != nil {
-			return err
-		}
-		_, err = db.ExecContext(ctx, "DELETE FROM sessions")
-		return errors.Join(err, db.Close())
 	}
 	return nil
 }

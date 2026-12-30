@@ -376,12 +376,36 @@ describe("the Notifications panel", () => {
     }
   });
 
+  it("shows recovery code use separately from completed authenticator replacement", async () => {
+    const consumed =
+      "Sign-in recovery code consumed; authenticator replacement is not yet complete.";
+    const { panel } = await openPanel([
+      aNotification({
+        id: "replacement",
+        kind: "admin_security",
+        message: "Authenticator replaced.",
+      }),
+      aNotification({ id: "consumption", kind: "admin_security", message: consumed }),
+    ]);
+    const cards = within(
+      await within(panel).findByRole("list", { name: "Notifications" }),
+    ).getAllByRole("listitem");
+    expect(cards[0]).toHaveTextContent("Authenticator replaced.");
+    expect(cards[1]).toHaveTextContent(consumed);
+    for (const card of cards) {
+      expect(within(card).getByRole("link", { name: "Open Account settings" })).toHaveAttribute(
+        "href",
+        "/settings/account",
+      );
+    }
+  });
+
   it("says what will appear there when there are none", async () => {
     const { panel } = await openPanel([]);
 
     expect(
       await within(panel).findByText(
-        "No Notifications. Pantalan tells you here when something fails while you aren't watching.",
+        "No Notifications. Pantalan reports failures and Admin security changes here.",
       ),
     ).toBeInTheDocument();
   });

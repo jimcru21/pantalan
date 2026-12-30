@@ -122,7 +122,10 @@ two. When it's done you'll see a summary like this:
 
 ### 2. Open the Dashboard
 
-Go to `https://<your-server-ip>:8443`.
+On the installation Node, run `sudo pantalan admin enrollment-code` in a
+private terminal. Then go to `https://<your-server-ip>:8443` and
+[set up your authenticator](docs/administration.md#first-enrollment) using
+the Admin password and the Enrollment code.
 
 Your browser will warn you about the certificate. That's expected: the
  Dashboard uses a self-signed certificate. Check that the fingerprint your
@@ -373,6 +376,8 @@ for the push to find it.
 | Upgrade to the next supported Release | **Settings → Upgrades**, or download the next supported Release's `install.sh` and run `sudo sh install.sh` |
 | Repair a broken install | `sudo sh install.sh` |
 | New Admin password | `sudo pantalan admin reset-password` |
+| Enrollment code | `sudo pantalan admin enrollment-code` |
+| Reset lost authenticator | `sudo pantalan admin reset-mfa` |
 | Show the Admin's username | `sudo pantalan admin show` |
 | Check the Dashboard certificate | `sudo pantalan tls fingerprint` |
 | Installed version | `pantalan version` |
@@ -435,6 +440,7 @@ Settings live in `/etc/pantalan/pantalan.env`. After changing one, run
   15 minutes between attempts.
 - The **Admin Token** works only for the API, never for the Dashboard. Keep
   it secret: anyone with it can deploy containers on your server.
+  [Rotate it from the installation Node](docs/administration.md#rotate-the-admin-token).
  - Pantalan binds App containers' host ports to `127.0.0.1`. Public
    requests reach them through the proxy, not those container ports.
 - Anything in the `docker` group is effectively root on the server. Only
