@@ -73,7 +73,16 @@ jobs:
           sh deploy/qualification.sh assets "$INSTALLTEST_QUALIFICATION_BASELINE" "$INSTALLTEST_QUALIFICATION_BASELINE_DIR"
           sh deploy/qualification.sh assets "$INSTALLTEST_RELEASE_TAG" "$INSTALLTEST_RELEASE_DIR"
           go test -tags installtest -count=1 -timeout=95m -run '^TestVMReleaseQualification$' -json ./deploy/installtest > "$RUNNER_TEMP/drill.jsonl" || {
-            jq -rc 'select(.Action == "fail" or .Action == "skip" or (.Output // "" | contains("qualification-pass:"))) | {Action,Test,Output}' "$RUNNER_TEMP/drill.jsonl"
+            jq -cs '
+              [.[] | select(.Action == "fail") | .Test] as $failed
+              | .[] | .Output as $output
+              | if .Action == "fail" or .Action == "skip" then {Action,Test}
+                elif .Action == "output" then
+                  if ($output | contains("qualification-pass:")) then {Action,Test,Output}
+                  elif (.Test as $test | $failed | index($test)) then
+                    {Test} + ($output | capture("^\\s*(?<site>[a-zA-Z0-9_]+_test\\.go:[0-9]+):"))
+                  else empty end
+                else empty end' "$RUNNER_TEMP/drill.jsonl"
             exit 1
           }
           sh deploy/qualification.sh record "$INSTALLTEST_QUALIFICATION_BASELINE" "$INSTALLTEST_QUALIFICATION_BASELINE_DIR" \

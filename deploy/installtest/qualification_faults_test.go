@@ -15,7 +15,6 @@ import (
 )
 
 func qualifyInstallerFaults(t *testing.T, d Distro, baseline string) {
-	t.Helper()
 	n, api, first := installQualificationBaseline(t, d, baseline)
 	pointUpgradesAtTheFakeRelease(t, n)
 	api.request(t, "PUT", "/api/v1/upgrade/automatic", httpapi.AutomaticUpgrades{Automatic: true}, nil, 200)
@@ -57,7 +56,7 @@ func qualifyInstallerFaults(t *testing.T, d Distro, baseline string) {
 	shEnv(t, n, `set -eu
  systemd-run --quiet --unit=qual-download --setenv=PANTALAN_RELEASE_BASE_URL="$BASE" /bin/sh /root/qual-install.sh
  for i in $(seq 1 30); do
-  if systemd-cgls --no-pager --unit=qual-download.service | grep -q 'curl .*/stalled/.*/pantalan_'; then
+  if systemd-cgls --no-pager --full --unit=qual-download.service | grep -q 'curl .*/stalled/.*/pantalan_'; then
    test -s /etc/pantalan/automatic-upgrades-suspended.attempt
    systemctl kill --signal=KILL qual-download.service
    exit 0
