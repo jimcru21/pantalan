@@ -1,8 +1,8 @@
 name: release
 
 # Pushing a vX.Y.Z tag publishes the release the installer downloads:
-# both binaries, upgrade-path, install.sh with the tag and policy baked in,
-# and SHA256SUMS over all four. Any other v* tag fails
+# supported binaries, upgrade-path, install.sh with the tag and policy baked
+# in, and SHA256SUMS. Any other v* tag fails
 # the run before anything is built.
 
 on:
@@ -112,7 +112,7 @@ jobs:
           retention-days: 7
 
   # The installer on KVM VMs of all four distros, run on the exact assets
-  # the build job uploaded (both binaries, SHA256SUMS, the baked
+  # the build job uploaded (the binaries, SHA256SUMS, the baked
   # install.sh), read back from this run's artifact.
   installer-vm:
     name: installer VM tier
@@ -156,8 +156,7 @@ jobs:
       GH_REPO: ${{ github.repository }}
       TAG: ${{ github.ref_name }}
     steps:
-      - if: startsWith(github.ref, 'refs/tags/v1.')
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -179,26 +178,17 @@ jobs:
           path: contract
 
       - name: Check the assets
-        working-directory: release
         run: |
-          want="SHA256SUMS install.sh pantalan_${TAG}_linux_amd64 pantalan_${TAG}_linux_arm64 upgrade-path"
-          got=$(find . -mindepth 1 -printf '%P\n' | LC_ALL=C sort | paste -sd ' ')
-          if [ "$got" != "$want" ]; then
-            echo "::error::assets are '$got', want '$want'"
-            exit 1
-          fi
-          if grep -Eq '@VERSION@|@UPGRADE_PATH@' install.sh; then
+          sh deploy/qualification.sh assets "$TAG" release
+          if grep -Eq '@VERSION@|@UPGRADE_PATH@' release/install.sh; then
             echo "::error::install.sh still holds an asset preparation placeholder"
             exit 1
           fi
-          sha256sum -c --strict SHA256SUMS
 
       - name: Attest build provenance
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          subject-path: |
-            release/pantalan_${{ github.ref_name }}_linux_amd64
-            release/pantalan_${{ github.ref_name }}_linux_arm64
+          subject-path: release/pantalan_${{ github.ref_name }}_linux_*
 
       # A draft isn't visible at releases/latest, so the installer never
       # sees a release with some of its assets missing.
@@ -221,7 +211,7 @@ jobs:
             fi
             case "$TAG" in
               v1.*)
-                notes=$(printf '%s\n\n## Automation API\n\n[OpenAPI contract](https://github.com/%s/releases/download/%s/openapi-v1.json) · [Compatibility policy and migration](https://github.com/%s/blob/%s/docs/automation-api.md)\n' "$notes" "$GH_REPO" "$TAG" "$GH_REPO" "$TAG")
+                notes=$(printf '%s\n\nThis Release supports **amd64 only**. On arm64, stay on [v0.22.0](https://github.com/%s/releases/tag/v0.22.0); arm64 is deferred to v2.\n\n## Automation API\n\n[OpenAPI contract](https://github.com/%s/releases/download/%s/openapi-v1.json) · [Compatibility policy and migration](https://github.com/%s/blob/%s/docs/automation-api.md)\n' "$notes" "$GH_REPO" "$GH_REPO" "$TAG" "$GH_REPO" "$TAG")
                 ;;
             esac
             gh release create "$TAG" --draft --verify-tag --title "$TAG" --generate-notes --notes "$notes"

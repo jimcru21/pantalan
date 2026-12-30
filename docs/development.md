@@ -697,27 +697,18 @@ Release and validates the complete asset set. It never picks the latest
 v0.x Release for you. The designated bootstrap has to ship first: its own
 publication does not depend on running the v1.0.0 qualification against it.
 
-- Run on Debian 12, Debian 13, Ubuntu 24.04 and Ubuntu 26.04, on both
-  `amd64` and `arm64`. Each row includes a real reboot verified by a new
+- Run on Debian 12, Debian 13, Ubuntu 24.04 and Ubuntu 26.04, all on
+  `amd64`. v1 ships only amd64 assets; arm64 stays on v0.22.0 until v2
+  and is not qualified for v1. Each row includes a real reboot verified by a new
   kernel boot ID, a populated Upgrade, offline SSH recovery, the failure
   matrix, a fenced clean-Node restore and the IPv6 firewall refusal. Ubuntu
   24.04 also checks that the installer leaves conflicting Snap Docker alone.
   The existing installer VM gate provides further SSH and packaging checks.
   Container tests, service restarts and rebuilt fixture Releases do not
   provide qualification evidence.
-- Hosted `ubuntu-24.04` runs the amd64 rows with KVM. For arm64, register
-  a dedicated, isolated native runner labelled `pantalan-qualification-kvm`
-  (`self-hosted`, `Linux`, `ARM64`). GitHub-hosted arm64 without KVM is not
-  equivalent. Provision QEMU aarch64, ARM UEFI/EDK2 firmware, `virsh`,
-  `virt-install`, `qemu-img`, `cloud-localds`, `jq`, usable `/dev/kvm`,
-  libvirt's active default NAT network, Node.js, and Playwright Chromium
-  with its system libraries for the Dashboard confirmation. Provision a
-  directory under `/var/lib/libvirt/images` writable by the runner and reachable by
-  libvirt/QEMU. The VMs need outbound cloud-image, OS, Docker and asset
-  access. Use an ephemeral trusted release runner, not one that also runs
-  untrusted PRs. Native arm64 KVM hosts outside CI can reproduce the
-  same procedure; a manual result does not override the publication gate.
-- For a reproduction on either host, supply the already downloaded exact
+- Hosted `ubuntu-24.04` runs all four rows with KVM. A manual result
+  does not override the publication gate.
+- To reproduce on a native amd64 KVM host, supply the already downloaded exact
   asset directories as absolute paths, pick one distro, and run from the
   repository root. Set `BASELINE` to `v0.22.0`, `DISTRO` to a matrix row,
   and `SOURCE_ASSETS` and `CANDIDATE_ASSETS` to

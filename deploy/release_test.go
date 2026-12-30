@@ -51,6 +51,14 @@ func TestPreparePolicyBindsV1ToTheDesignatedBaseline(t *testing.T) {
 	}
 }
 
+func TestReleaseArchitectures(t *testing.T) {
+	for tag, want := range map[string]string{"v0.22.0": "amd64 arm64\n", "v1.0.0": "amd64\n", "v1.2.3": "amd64\n", "v2.0.0": "amd64 arm64\n"} {
+		if got := releaseScript(t, "", "architectures", tag); got.code != 0 || got.stdout != want {
+			t.Errorf("%s architectures = %+v, want %q", tag, got, want)
+		}
+	}
+}
+
 func TestBuildWritesTheReleaseAssets(t *testing.T) {
 	repo := taggedCheckout(t, "v1.2.3", nil)
 	dir := filepath.Join(t.TempDir(), "release")
@@ -60,7 +68,7 @@ func TestBuildWritesTheReleaseAssets(t *testing.T) {
 		t.Fatalf("build: exit %d; stderr:\n%s", r.code, r.stderr)
 	}
 
-	want := []string{"SHA256SUMS", "install.sh", "pantalan_v1.2.3_linux_amd64", "pantalan_v1.2.3_linux_arm64", "upgrade-path"}
+	want := []string{"SHA256SUMS", "install.sh", "pantalan_v1.2.3_linux_amd64", "upgrade-path"}
 	if got := fileNames(t, dir); !slices.Equal(got, want) {
 		t.Fatalf("assets = %q, want %q", got, want)
 	}
@@ -74,53 +82,50 @@ func TestBuildWritesTheReleaseAssets(t *testing.T) {
 	})
 
 	t.Run("the binaries embed the built frontend", func(t *testing.T) {
-		for _, arch := range []string{"amd64", "arm64"} {
-			bin, err := os.ReadFile(filepath.Join(dir, "pantalan_v1.2.3_linux_"+arch))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !bytes.Contains(bin, []byte(builtIndexHTML)) {
-				t.Errorf("%s: the binary doesn't hold the built index.html", arch)
-			}
+		binary := filepath.Join(dir, "pantalan_v1.2.3_linux_amd64")
+		bin, err := os.ReadFile(binary)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Contains(bin, []byte(builtIndexHTML)) {
+			t.Errorf("%s doesn't hold the built index.html", binary)
 		}
 	})
 
-	t.Run("binaries", func(t *testing.T) {
-		for arch, machine := range map[string]elf.Machine{"amd64": elf.EM_X86_64, "arm64": elf.EM_AARCH64} {
-			bin := filepath.Join(dir, "pantalan_v1.2.3_linux_"+arch)
-			f, err := elf.Open(bin)
-			if err != nil {
-				t.Fatalf("%s: %v", arch, err)
-			}
-			if f.Machine != machine {
-				t.Errorf("%s: ELF machine %v, want %v", arch, f.Machine, machine)
-			}
-			if slices.ContainsFunc(f.Progs, func(p *elf.Prog) bool { return p.Type == elf.PT_INTERP }) {
-				t.Errorf("%s: dynamically linked, want a static binary", arch)
-			}
-			if f.Section(".symtab") != nil {
-				t.Errorf("%s: has a symbol table, want it stripped (-s)", arch)
-			}
-			if slices.ContainsFunc(f.Sections, func(s *elf.Section) bool {
-				return strings.HasPrefix(s.Name, ".debug_") || strings.HasPrefix(s.Name, ".zdebug_")
-			}) {
-				t.Errorf("%s: has DWARF sections, want them stripped (-w)", arch)
-			}
-			f.Close()
-			// Go leaves -ldflags out of the build info under -trimpath, so
-			// the two checks above stand in for it.
-			info := run(t, "", "go", "version", "-m", bin)
-			for _, setting := range []string{
-				"build\t-trimpath=true", "build\tCGO_ENABLED=0",
-				"build\tGOOS=linux", "build\tGOARCH=" + arch, "mod\tgithub.com/pantalan/pantalan\tv1.2.3",
-			} {
-				if !strings.Contains(info, setting) {
-					t.Errorf("%s: go version -m lacks %q:\n%s", arch, setting, info)
-				}
+	t.Run("the binary is a static, stripped amd64 executable", func(t *testing.T) {
+		bin := filepath.Join(dir, "pantalan_v1.2.3_linux_amd64")
+		f, err := elf.Open(bin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		if f.Machine != elf.EM_X86_64 {
+			t.Errorf("ELF machine %v, want %v", f.Machine, elf.EM_X86_64)
+		}
+		if slices.ContainsFunc(f.Progs, func(p *elf.Prog) bool { return p.Type == elf.PT_INTERP }) {
+			t.Error("dynamically linked, want a static binary")
+		}
+		if f.Section(".symtab") != nil {
+			t.Error("has a symbol table, want it stripped (-s)")
+		}
+		if slices.ContainsFunc(f.Sections, func(s *elf.Section) bool {
+			return strings.HasPrefix(s.Name, ".debug_") || strings.HasPrefix(s.Name, ".zdebug_")
+		}) {
+			t.Error("has DWARF sections, want them stripped (-w)")
+		}
+		// Go leaves -ldflags out of the build info under -trimpath, so
+		// the two checks above stand in for it.
+		info := run(t, "", "go", "version", "-m", bin)
+		for _, setting := range []string{
+			"build\t-trimpath=true", "build\tCGO_ENABLED=0",
+			"build\tGOOS=linux", "build\tGOARCH=amd64", "mod\tgithub.com/pantalan/pantalan\tv1.2.3",
+		} {
+			if !strings.Contains(info, setting) {
+				t.Errorf("go version -m lacks %q:\n%s", setting, info)
 			}
 		}
-		if runtime.GOOS == "linux" {
-			got := run(t, "", filepath.Join(dir, "pantalan_v1.2.3_linux_"+runtime.GOARCH), "version")
+		if runtime.GOOS == "linux" && runtime.GOARCH == "amd64" {
+			got := run(t, "", bin, "version")
 			if got != "v1.2.3\n" {
 				t.Errorf("pantalan version printed %q, want \"v1.2.3\\n\"", got)
 			}
@@ -162,11 +167,11 @@ func TestBuildWritesTheReleaseAssets(t *testing.T) {
 		run(t, dir, "sha256sum", "-c", "--strict", "SHA256SUMS")
 		// What the installer does: one binary downloaded next to SHA256SUMS.
 		node := t.TempDir()
-		for _, name := range []string{"SHA256SUMS", "pantalan_v1.2.3_linux_arm64"} {
+		for _, name := range []string{"SHA256SUMS", "pantalan_v1.2.3_linux_amd64"} {
 			copyFile(t, filepath.Join(dir, name), filepath.Join(node, name))
 		}
 		out := run(t, node, "sha256sum", "-c", "--ignore-missing", "SHA256SUMS")
-		if out != "pantalan_v1.2.3_linux_arm64: OK\n" {
+		if out != "pantalan_v1.2.3_linux_amd64: OK\n" {
 			t.Errorf("sha256sum -c --ignore-missing printed %q", out)
 		}
 	})

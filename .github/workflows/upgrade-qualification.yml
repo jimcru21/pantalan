@@ -8,19 +8,13 @@ permissions:
 
 jobs:
   drill:
-    name: ${{ matrix.distro }} / ${{ matrix.arch }}
-    runs-on: ${{ fromJSON(matrix.runner) }}
+    name: ${{ matrix.distro }} / amd64
+    runs-on: ubuntu-24.04
     timeout-minutes: 110
     strategy:
       fail-fast: false
       matrix:
         distro: [debian-12, debian-13, ubuntu-24.04, ubuntu-26.04]
-        arch: [amd64, arm64]
-        include:
-          - arch: amd64
-            runner: '["ubuntu-24.04"]'
-          - arch: arm64
-            runner: '["self-hosted","Linux","ARM64","pantalan-qualification-kvm"]'
     env:
       INSTALLTEST_DISTROS: ${{ matrix.distro }}
       INSTALLTEST_SUBSTRATE: vm
@@ -28,7 +22,6 @@ jobs:
       INSTALLTEST_VM_DIR: /var/lib/libvirt/images/pantalan-qualification
       INSTALLTEST_QUALIFICATION_BASELINE: ${{ vars.PANTALAN_UPGRADE_BASELINE }}
       INSTALLTEST_RELEASE_TAG: ${{ github.ref_name }}
-      CI_ARCH: ${{ matrix.arch }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -36,8 +29,7 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
-      - if: matrix.arch == 'amd64'
-        name: Set up KVM on the ephemeral hosted runner
+      - name: Set up KVM on the ephemeral hosted runner
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
@@ -52,7 +44,7 @@ jobs:
           sudo install -d -m 0755 -o "$(id -u)" -g "$(id -g)" "$INSTALLTEST_VM_DIR"
       - name: Require native usable KVM
         run: |
-          test "$(go env GOHOSTARCH)" = "$CI_ARCH"
+          test "$(go env GOHOSTARCH)" = amd64
           test -c /dev/kvm
           test -r /dev/kvm
           test -w /dev/kvm
@@ -85,12 +77,12 @@ jobs:
             exit 1
           }
           sh deploy/qualification.sh record "$INSTALLTEST_QUALIFICATION_BASELINE" "$INSTALLTEST_QUALIFICATION_BASELINE_DIR" \
-            "$INSTALLTEST_RELEASE_TAG" "$INSTALLTEST_RELEASE_DIR" "$INSTALLTEST_DISTROS" "$CI_ARCH" "$RUNNER_TEMP/drill.jsonl" \
-            > "$RUNNER_TEMP/$INSTALLTEST_DISTROS-$CI_ARCH.json"
+            "$INSTALLTEST_RELEASE_TAG" "$INSTALLTEST_RELEASE_DIR" "$INSTALLTEST_DISTROS" amd64 "$RUNNER_TEMP/drill.jsonl" \
+            > "$RUNNER_TEMP/$INSTALLTEST_DISTROS-amd64.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: qualification-${{ matrix.distro }}-${{ matrix.arch }}
-          path: ${{ runner.temp }}/${{ matrix.distro }}-${{ matrix.arch }}.json
+          name: qualification-${{ matrix.distro }}-amd64
+          path: ${{ runner.temp }}/${{ matrix.distro }}-amd64.json
           if-no-files-found: error
           retention-days: 90
 

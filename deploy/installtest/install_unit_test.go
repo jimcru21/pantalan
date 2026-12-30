@@ -36,6 +36,7 @@ var hostCommands = []string{
 // the case stubs it. The installer's file probes read under HOST_ROOT,
 // which the case fills with files.
 const decisionHost = `
+dpkg_arch() { echo amd64; }
 have_tty() { return 1; }
 ask() { echo "not stubbed: ask $*" >&2; exit 97; }
 pkg_installed() { return 1; }
@@ -253,6 +254,36 @@ func TestRestoreInstallerRejectsOrdinaryInstallAndRemovalFlags(t *testing.T) {
 		})
 	}
 	assertDecision(t, runSourced(t, nil, "main --restore backup --recovery-kit kit --force"), 1, "unknown option --force")
+}
+
+func TestInstallerDefersV1OnARM64BeforePreparation(t *testing.T) {
+	for _, invocation := range []string{
+		`main`,
+		`main --version v1.1.0`,
+		`PANTALAN_AUTOMATIC_UPGRADE=1 main --version v1.0.0`,
+		`main --restore backup --recovery-kit kit`,
+	} {
+		t.Run(invocation, func(t *testing.T) {
+			r := runSourced(t, nil, `
+DEFAULT_VERSION=v1.0.0
+dpkg_arch() { echo arm64; }
+require_root() { :; }
+lock_installer() { :; }
+check_os() { :; }
+check_systemd() { :; }
+check_tools() { :; }
+restore_check_destination() { :; }
+compare_installed_version() { exit 97; }
+run_release_installer() { exit 97; }
+classify_docker() { exit 97; }
+`+invocation)
+			assertDecision(t, r, 42, "available for amd64 only", "Use the v0.22.0 installer on arm64", "Nothing was changed")
+		})
+	}
+	for _, tag := range []string{"v0.22.0", "v2.0.0"} {
+		r := runSourced(t, nil, "dpkg_arch() { echo arm64; }\nOPT_VERSION="+tag+"\nresolve_version")
+		assertDecision(t, r, 0)
+	}
 }
 
 func TestInstallerChecksTheUpgradePathBeforeChangingTheInstallation(t *testing.T) {

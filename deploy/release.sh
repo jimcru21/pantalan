@@ -3,18 +3,17 @@
 # publishes them. Run it from a clean checkout of the tag:
 #
 #   deploy/release.sh check-tag TAG
+#   deploy/release.sh architectures TAG
 #   deploy/release.sh prepare-policy TAG BASELINE [FROM ...]
 #   deploy/release.sh check-policy TAG BASELINE
 #   deploy/release.sh build TAG DIR
 #
-# The assets are pantalan_<tag>_linux_amd64, pantalan_<tag>_linux_arm64,
-# upgrade-path, install.sh with the tag and policy baked in, and SHA256SUMS
-# over all four (sha256sum's own format, bare file names). The binaries embed
+# The assets are the supported Linux binaries, upgrade-path, install.sh
+# with the tag and policy baked in, and SHA256SUMS. The binaries embed
 # the Dashboard's frontend, which build makes first, so it needs Node and
 # npm (web/app/.nvmrc) as well as Go.
 set -eu
 
-ARCHES="amd64 arm64"
 INSTALLER=deploy/install.sh
 POLICY=deploy/upgrade-path
 
@@ -30,6 +29,7 @@ die() {
 usage() {
 	cat >&2 <<'EOF'
 usage: deploy/release.sh check-tag TAG
+       deploy/release.sh architectures TAG
        deploy/release.sh prepare-policy TAG BASELINE [FROM ...]
        deploy/release.sh check-policy TAG BASELINE
        deploy/release.sh build TAG DIR
@@ -48,6 +48,13 @@ check_tag() {
 	v[0-9]*.[0-9]*.[0-9]*) return 0 ;;
 	esac
 	die "'$1' is not a release tag: releases are cut only from plain vX.Y.Z tags (no pre-releases)"
+}
+
+architectures() {
+	case $1 in
+	v1.*) printf '%s\n' amd64 ;;
+	*) printf '%s\n' 'amd64 arm64' ;;
+	esac
 }
 
 # The exact same policy goes into the asset read by discovery and the installer.
@@ -102,10 +109,12 @@ build() {
 	b_tag=$1
 	b_dir=$2
 	# The version check runs a binary, so it has to be one this host runs.
-	b_host=$(go env GOHOSTOS)/$(go env GOHOSTARCH)
-	case $b_host in
-	linux/amd64 | linux/arm64) ;;
-	*) die "build on linux/amd64 or linux/arm64, not $b_host: the version check runs the binary" ;;
+	b_os=$(go env GOHOSTOS)
+	b_host=$(go env GOHOSTARCH)
+	b_arches=$(architectures "$b_tag")
+	case "$b_os: $b_arches " in
+	linux:*" $b_host "*) ;;
+	*) die "build $b_tag on supported Linux hardware ($b_arches): the version check runs the binary" ;;
 	esac
 	grep -Fxq 'DEFAULT_VERSION=@VERSION@' "$INSTALLER" ||
 		die "$INSTALLER must hold the @VERSION@ placeholder"
@@ -127,14 +136,14 @@ build() {
 	[ -f web/dist/index.html ] || die "the frontend build wrote no web/dist/index.html"
 
 	b_assets="install.sh upgrade-path"
-	for b_arch in $ARCHES; do
+	for b_arch in $b_arches; do
 		say "building pantalan_${b_tag}_linux_$b_arch"
 		CGO_ENABLED=0 GOOS=linux GOARCH=$b_arch \
 			go build -trimpath -ldflags="-s -w" -o "$b_dir/pantalan_${b_tag}_linux_$b_arch" ./cmd/pantalan
 		b_assets="$b_assets pantalan_${b_tag}_linux_$b_arch"
 	done
 
-	b_bin=pantalan_${b_tag}_linux_${b_host#linux/}
+	b_bin=pantalan_${b_tag}_linux_$b_host
 	b_reports=$("$b_dir/$b_bin" version)
 	[ "$b_reports" = "$b_tag" ] ||
 		die "$b_bin version printed '$b_reports', want $b_tag: build from a clean checkout of the tag"
@@ -160,6 +169,11 @@ main() {
 	check-tag)
 		[ $# -eq 1 ] || usage
 		check_tag "$1"
+		;;
+	architectures)
+		[ $# -eq 1 ] || usage
+		check_tag "$1"
+		architectures "$1"
 		;;
 	prepare-policy)
 		[ $# -ge 2 ] || usage

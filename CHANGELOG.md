@@ -11,6 +11,8 @@ a minor release may break the API.
 
 ### Upgrading from 0.22.0
 
+- **v1 supports amd64 only.** Stay on v0.22.0 on arm64; arm64 support
+  is deferred to v2.
 - **v0.22.0 is the only supported direct Upgrade source.** Verify a
   recently captured off-Node Installation Backup and submit a fresh
   Verification receipt before upgrading. From v0.21.0, upgrade to

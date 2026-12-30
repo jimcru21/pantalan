@@ -8,13 +8,17 @@ uninstalling and verifying a release. For the short version, see the
 ## Install
 
 On a fresh Debian 12, Debian 13, Ubuntu 24.04 LTS or Ubuntu 26.04 LTS
-server (amd64 or arm64), as a user who can `sudo`, download the installer,
-then run it:
+amd64 server, as a user who can `sudo`, download the installer, then run it:
 
 ```sh
 curl -fL --max-time 120 -o install.sh https://github.com/jimcru21/pantalan/releases/latest/download/install.sh
 sudo sh install.sh
 ```
+
+Pantalan v1 is amd64 only. On arm64, stay on v0.22.0 and use its
+[pinned installer](https://github.com/jimcru21/pantalan/releases/download/v0.22.0/install.sh)
+and [matching checksums](https://github.com/jimcru21/pantalan/releases/download/v0.22.0/SHA256SUMS).
+The v1 installer declines an install, Upgrade, or restore on arm64 before changing the installation.
 
 Downloading first is the safer way to run it:
 

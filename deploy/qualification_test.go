@@ -26,7 +26,10 @@ func TestQualificationGateRejectsIncompleteEvidence(t *testing.T) {
 	assets := func(tag string) (string, json.RawMessage) {
 		t.Helper()
 		dir := t.TempDir()
-		names := []string{"install.sh", "upgrade-path", "pantalan_" + tag + "_linux_amd64", "pantalan_" + tag + "_linux_arm64"}
+		names := []string{"install.sh", "upgrade-path", "pantalan_" + tag + "_linux_amd64"}
+		if tag == source {
+			names = append(names, "pantalan_"+tag+"_linux_arm64")
+		}
 		for _, name := range names {
 			write(dir, name, name+"\n")
 		}
@@ -45,6 +48,14 @@ func TestQualificationGateRejectsIncompleteEvidence(t *testing.T) {
 	}
 	sourceDir, sourceDigest := assets(source)
 	targetDir, targetDigest := assets(target)
+	arm := "pantalan_" + target + "_linux_arm64"
+	write(targetDir, arm, "unexpected arm64 binary")
+	if out, err := call("assets", target, targetDir); err == nil || !strings.Contains(string(out), "unexpected "+target+" assets") {
+		t.Fatalf("unexpected arm64 asset was not rejected: %v: %s", err, out)
+	}
+	if err := os.Remove(filepath.Join(targetDir, arm)); err != nil {
+		t.Fatal(err)
+	}
 	scenarios := map[string]string{}
 	for _, s := range strings.Fields("reboot populated-upgrade dashboard-upgrade api-upgrade automatic-upgrade unsupported-jump download-failure interrupted-download checksum-failure low-space interrupted-replacement failed-migration dashboard-failure live-capture-retention mixed-agents missing-corrupt-points interrupted-recovery delayed-rollback offline-ssh retry-suspension fenced-clean-node ipv6-firewall") {
 		scenarios[s] = "pass"
@@ -63,9 +74,7 @@ func TestQualificationGateRejectsIncompleteEvidence(t *testing.T) {
 		if distro == "ubuntu-24.04" {
 			scenarios["snap-docker"] = "pass"
 		}
-		for _, arch := range []string{"amd64", "arm64"} {
-			save(distro, arch)
-		}
+		save(distro, "amd64")
 		delete(scenarios, "snap-docker")
 	}
 	gate := func(ok bool) {
@@ -83,19 +92,20 @@ func TestQualificationGateRejectsIncompleteEvidence(t *testing.T) {
 	}
 	fmt.Fprintf(&events, `{"Action":"pass","Test":%q}`+"\n"+`{"Action":"pass"}`+"\n", test)
 	trace := filepath.Join(root, "drill.jsonl")
-	record := func(suffix string, want bool) []byte {
+	record := func(arch, suffix string, want bool) []byte {
 		t.Helper()
 		write(root, "drill.jsonl", events.String()+suffix)
-		out, err := call("record", source, sourceDir, target, targetDir, "debian-12", "arm64", trace)
+		out, err := call("record", source, sourceDir, target, targetDir, "debian-12", arch, trace)
 		if (err == nil) != want {
 			t.Fatalf("want recorder pass=%t, got %v: %s", want, err, out)
 		}
 		return out
 	}
-	recorded := record("", true)
-	record(`{"Action":"skip","Test":"TestVMReleaseQualification/debian-12/ssh-recovery"}`, false)
-	record(`{"Action":"fail","Test":"TestVMReleaseQualification/debian-12/ssh-recovery"}`, false)
-	write(root, "debian-12-arm64.json", string(recorded))
+	recorded := record("amd64", "", true)
+	record("arm64", "", false)
+	record("amd64", `{"Action":"skip","Test":"TestVMReleaseQualification/debian-12/ssh-recovery"}`, false)
+	record("amd64", `{"Action":"fail","Test":"TestVMReleaseQualification/debian-12/ssh-recovery"}`, false)
+	write(root, "debian-12-amd64.json", string(recorded))
 	gate(true)
 	for _, outcome := range []string{"fail", "skip", ""} {
 		if outcome == "" {
@@ -103,21 +113,21 @@ func TestQualificationGateRejectsIncompleteEvidence(t *testing.T) {
 		} else {
 			scenarios["offline-ssh"] = outcome
 		}
-		save("debian-12", "arm64")
+		save("debian-12", "amd64")
 		gate(false)
 	}
 	scenarios["offline-ssh"] = "pass"
 	rows["target_assets"] = sourceDigest
-	save("debian-12", "arm64")
+	save("debian-12", "amd64")
 	gate(false)
 	rows["target_assets"] = targetDigest
-	save("debian-12", "arm64")
-	path := filepath.Join(root, "debian-12-arm64.json")
+	save("debian-12", "amd64")
+	path := filepath.Join(root, "debian-12-amd64.json")
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
 	gate(false)
-	save("debian-12", "arm64")
+	save("debian-12", "amd64")
 	write(targetDir, "install.sh", "different installer bytes")
 	gate(false)
 }

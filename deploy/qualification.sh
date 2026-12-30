@@ -6,20 +6,22 @@ fail() { printf 'qualification: %s\n' "$*" >&2; exit 1; }
 
 assets() (
 	tag=$1
-	sh "$(dirname "$0")/release.sh" check-tag "$tag"
+	arches=$(sh "$(dirname "$0")/release.sh" architectures "$tag")
 	cd "$2"
-	amd64=pantalan_${tag}_linux_amd64 arm64=pantalan_${tag}_linux_arm64
-	set -- install.sh upgrade-path "$amd64" "$arm64" SHA256SUMS
-	for file do
+	set -- install.sh upgrade-path
+	for arch in $arches; do
+		set -- "$@" "pantalan_${tag}_linux_$arch"
+	done
+	for file in "$@" SHA256SUMS; do
 		if [ ! -f "$file" ] || [ -L "$file" ] || [ ! -s "$file" ]; then
 			fail "missing or invalid $tag asset: $file"
 		fi
 	done
-	[ "$(find . -mindepth 1 -maxdepth 1 -printf '%f\n' | LC_ALL=C sort)" = "$(printf '%s\n' "$@" | LC_ALL=C sort)" ] ||
+	[ "$(find . -mindepth 1 -maxdepth 1 -printf '%f\n' | LC_ALL=C sort)" = "$(printf '%s\n' "$@" SHA256SUMS | LC_ALL=C sort)" ] ||
 		fail "unexpected $tag assets"
-	sums=$(sha256sum install.sh upgrade-path "$amd64" "$arm64")
+	sums=$(sha256sum "$@")
 	printf '%s\n' "$sums" | cmp -s SHA256SUMS - || fail "$tag SHA256SUMS does not cover the exact assets"
-	sha256sum "$@" | jq -Rn '[inputs | split("  ") | {(.[1]): .[0]}] | add'
+	{ printf '%s\n' "$sums"; sha256sum SHA256SUMS; } | jq -Rn '[inputs | split("  ") | {(.[1]): .[0]}] | add'
 )
 
 required='["reboot","populated-upgrade","dashboard-upgrade","api-upgrade","automatic-upgrade","unsupported-jump","download-failure","interrupted-download","checksum-failure","low-space","interrupted-replacement","failed-migration","dashboard-failure","live-capture-retention","mixed-agents","missing-corrupt-points","interrupted-recovery","delayed-rollback","offline-ssh","retry-suspension","fenced-clean-node","ipv6-firewall"]'
@@ -41,6 +43,7 @@ record | verify)
 	target_assets=$(assets "$target" "$target_dir")
 	if [ "$op" = record ]; then
 		[ "$#" -eq 3 ] || fail 'usage: record SOURCE SRC_DIR TARGET TARGET_DIR DISTRO ARCH GO_JSON'
+		[ "$2" = amd64 ] || fail 'v1.0.0 qualification requires amd64'
 		# Only the selected VM test can emit scenario outcomes. No partial run,
 		# skip, duplicate result or unstructured log is published as evidence.
 		jq -es --arg source "$source" --arg target "$target" --arg distro "$1" --arg arch "$2" \
@@ -59,17 +62,15 @@ record | verify)
 	else
 		[ "$#" -eq 1 ] || fail 'usage: verify SOURCE SRC_DIR TARGET TARGET_DIR EVIDENCE_DIR'
 		for distro in debian-12 debian-13 ubuntu-24.04 ubuntu-26.04; do
-			for arch in amd64 arm64; do
-				file=$1/$distro-$arch.json
-				[ -s "$file" ] || fail "missing evidence: $distro/$arch"
-				jq -es --arg source "$source" --arg target "$target" --arg distro "$distro" --arg arch "$arch" \
-					--argjson source_assets "$source_assets" --argjson target_assets "$target_assets" --argjson required "$required" "$platform_required"'
-				length == 1 and (.[0] == {source:$source,target:$target,source_assets:$source_assets,target_assets:$target_assets,
-				    distro:$distro,arch:$arch,substrate:"kvm",scenarios:(required | map({(.):"pass"}) | add)})' \
-					"$file" >/dev/null || fail "incomplete or mismatched evidence: $distro/$arch"
-			done
+			file=$1/$distro-amd64.json
+			[ -s "$file" ] || fail "missing evidence: $distro/amd64"
+			jq -es --arg source "$source" --arg target "$target" --arg distro "$distro" \
+				--argjson source_assets "$source_assets" --argjson target_assets "$target_assets" --argjson required "$required" "$platform_required"'
+			length == 1 and (.[0] == {source:$source,target:$target,source_assets:$source_assets,target_assets:$target_assets,
+			    distro:$distro,arch:"amd64",substrate:"kvm",scenarios:(required | map({(.):"pass"}) | add)})' \
+				"$file" >/dev/null || fail "incomplete or mismatched evidence: $distro/amd64"
 		done
-		printf 'Qualified %s -> %s on all eight platforms\n' "$source" "$target"
+		printf 'Qualified %s -> %s on all four amd64 platforms\n' "$source" "$target"
 	fi
 	;;
 *) fail 'expected assets, record or verify' ;;
