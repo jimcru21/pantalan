@@ -165,13 +165,13 @@ func qualifyPopulated(t *testing.T, d Distro, baseline string) {
 	var pgConn httpapi.DatabaseConnection
 	mustJSON(t, api.request(t, "GET", dbPath(pg)+"/connection", nil, nil, 200), &pgConn)
 
-	// The Git App can reach PostgreSQL only via its Project's Private network.
+	// Use a musl BusyBox in the Alpine image so the Git App can serve HTTP and query PostgreSQL.
 	const repo = "/var/lib/pantalan/drill-app"
 	makeDrillRepo(t, n)
 	sh(t, n, `runuser -u pantalan -- sh -ec '
  cd /var/lib/pantalan/drill-app
- sed -i "1cFROM postgres:17-alpine\nCOPY --from=busybox:1.37 /bin/busybox /qual-busybox\nENTRYPOINT []" Dockerfile
- sed -i "s/\"httpd\"/\"\/qual-busybox\", \"httpd\"/" Dockerfile
+ sed -i "1cFROM postgres:17-alpine\nCOPY --from=busybox:1.37.0-musl /bin/busybox /qual/busybox\nENTRYPOINT []" Dockerfile
+ sed -i "s/\"httpd\"/\"\/qual\/busybox\", \"httpd\"/" Dockerfile
  git -c user.name=drill -c user.email=drill@example.test commit -qm postgres-client -- Dockerfile'`)
 	makeApp := func(req httpapi.CreateAppRequest) string {
 		t.Helper()

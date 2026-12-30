@@ -15,7 +15,6 @@ import (
 )
 
 func qualifyInstallerFaults(t *testing.T, d Distro, baseline string) {
-	t.Helper()
 	n, api, first := installQualificationBaseline(t, d, baseline)
 	pointUpgradesAtTheFakeRelease(t, n)
 	api.request(t, "PUT", "/api/v1/upgrade/automatic", httpapi.AutomaticUpgrades{Automatic: true}, nil, 200)
@@ -57,7 +56,7 @@ func qualifyInstallerFaults(t *testing.T, d Distro, baseline string) {
 	shEnv(t, n, `set -eu
  systemd-run --quiet --unit=qual-download --setenv=PANTALAN_RELEASE_BASE_URL="$BASE" /bin/sh /root/qual-install.sh
  for i in $(seq 1 30); do
-  if systemd-cgls --no-pager --unit=qual-download.service | grep -q 'curl .*/stalled/.*/pantalan_'; then
+  if systemd-cgls --no-pager --full --unit=qual-download.service | grep -q 'curl .*/stalled/.*/pantalan_'; then
    test -s /etc/pantalan/automatic-upgrades-suspended.attempt
    systemctl kill --signal=KILL qual-download.service
    exit 0
@@ -193,20 +192,21 @@ func qualifyInstallerFaults(t *testing.T, d Distro, baseline string) {
 	captured := []localPoint{retained}
 	for _, fault := range []string{"failed-migration", "dashboard-failure"} {
 		sql := "PRAGMA user_version=80;"
-		extra := ""
+		prestart, sqlite, faultSetup := "/bin/sh /run/qual-prestart", "sqlite3", ""
 		if fault == "dashboard-failure" {
 			sql = "ALTER TABLE installation_backup_verification RENAME TO qual_saved_verification; " + sql
-			// sshd already owns this port. The Dashboard must fail after SQLite opens.
-			extra = "Environment=PANTALAN_DASHBOARD_ADDR=127.0.0.1:22\n"
+			// Change the EnvironmentFile after capture; it overrides inline Environment.
+			prestart, sqlite = "+"+prestart, "runuser -u pantalan -- sqlite3"
+			faultSetup = "printf '\\nPANTALAN_DASHBOARD_ADDR=127.0.0.1:22\\n' >>/etc/pantalan/pantalan.env\n"
 		}
 		putRecoveryInput(t, n, "/run/qual-prestart", `#!/bin/sh
 set -eu
 once=/var/lib/pantalan/.qual-migration-ran
 [ ! -e "$once" ] || exit 0
 : >"$once"
-exec sqlite3 /var/lib/pantalan/pantalan.db `+shellQuote(sql)+"\n")
-		sh(t, n, "chmod 0755 /run/qual-prestart")
-		putRecoveryInput(t, n, "/run/systemd/system/pantalan.service.d/qual-fault.conf", "[Service]\nExecStartPre=/run/qual-prestart\n"+extra)
+`+faultSetup+"exec "+sqlite+" /var/lib/pantalan/pantalan.db "+shellQuote(sql)+"\n")
+		sh(t, n, "chmod 0644 /run/qual-prestart")
+		putRecoveryInput(t, n, "/run/systemd/system/pantalan.service.d/qual-fault.conf", "[Service]\nExecStartPre="+prestart+"\n")
 		sh(t, n, "chmod 0644 /run/systemd/system/pantalan.service.d/qual-fault.conf; systemctl daemon-reload")
 		r = (installer{}).run(t, n)
 		assertFailedNaming(t, r, "service didn't answer")
