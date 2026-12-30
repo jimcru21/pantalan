@@ -15,7 +15,6 @@ import (
 )
 
 func qualifyInstallerFaults(t *testing.T, d Distro, baseline string) {
-	t.Helper()
 	n, api, first := installQualificationBaseline(t, d, baseline)
 	pointUpgradesAtTheFakeRelease(t, n)
 	api.request(t, "PUT", "/api/v1/upgrade/automatic", httpapi.AutomaticUpgrades{Automatic: true}, nil, 200)
@@ -192,6 +191,7 @@ func qualifyInstallerFaults(t *testing.T, d Distro, baseline string) {
 	// fault cases exercise the migrator even when both Releases know 0081.
 	captured := []localPoint{retained}
 	for _, fault := range []string{"failed-migration", "dashboard-failure"} {
+		t.Log("diagnostic: injecting " + fault)
 		sql := "PRAGMA user_version=80;"
 		extra := ""
 		if fault == "dashboard-failure" {
