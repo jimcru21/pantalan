@@ -193,20 +193,21 @@ func qualifyInstallerFaults(t *testing.T, d Distro, baseline string) {
 	for _, fault := range []string{"failed-migration", "dashboard-failure"} {
 		t.Log("diagnostic: injecting " + fault)
 		sql := "PRAGMA user_version=80;"
-		extra := ""
+		prestart, sqlite, faultSetup := "/bin/sh /run/qual-prestart", "sqlite3", ""
 		if fault == "dashboard-failure" {
 			sql = "ALTER TABLE installation_backup_verification RENAME TO qual_saved_verification; " + sql
-			// sshd already owns this port. The Dashboard must fail after SQLite opens.
-			extra = "Environment=PANTALAN_DASHBOARD_ADDR=127.0.0.1:22\n"
+			// Change the EnvironmentFile after capture; it overrides inline Environment.
+			prestart, sqlite = "+"+prestart, "runuser -u pantalan -- sqlite3"
+			faultSetup = "printf '\\nPANTALAN_DASHBOARD_ADDR=127.0.0.1:22\\n' >>/etc/pantalan/pantalan.env\n"
 		}
 		putRecoveryInput(t, n, "/run/qual-prestart", `#!/bin/sh
 set -eu
 once=/var/lib/pantalan/.qual-migration-ran
 [ ! -e "$once" ] || exit 0
 : >"$once"
-exec sqlite3 /var/lib/pantalan/pantalan.db `+shellQuote(sql)+"\n")
-		sh(t, n, "chmod 0755 /run/qual-prestart")
-		putRecoveryInput(t, n, "/run/systemd/system/pantalan.service.d/qual-fault.conf", "[Service]\nExecStartPre=/run/qual-prestart\n"+extra)
+`+faultSetup+"exec "+sqlite+" /var/lib/pantalan/pantalan.db "+shellQuote(sql)+"\n")
+		sh(t, n, "chmod 0644 /run/qual-prestart")
+		putRecoveryInput(t, n, "/run/systemd/system/pantalan.service.d/qual-fault.conf", "[Service]\nExecStartPre="+prestart+"\n")
 		sh(t, n, "chmod 0644 /run/systemd/system/pantalan.service.d/qual-fault.conf; systemctl daemon-reload")
 		r = (installer{}).run(t, n)
 		assertFailedNaming(t, r, "service didn't answer")
