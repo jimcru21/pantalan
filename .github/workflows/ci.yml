@@ -17,6 +17,34 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  api-contract:
+    name: Automation API contract
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+
+      - name: Validate, compare and exercise the Automation API
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || '' }}
+        run: bash .github/scripts/api-contract.sh "$TAG"
+
+      - if: startsWith(github.ref, 'refs/tags/v1.')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: automation-api-contract
+          path: docs/openapi-v1.json
+          if-no-files-found: error
+          retention-days: 7
+
   # Skip jobs, not the workflow: a paths filter would leave the required
   # "installer matrix" check unreported. Release tags always run everything.
   changes:
@@ -291,12 +319,17 @@ jobs:
   installer-matrix:
     name: installer matrix
     if: always()
-    needs: [changes, installer-fixtures, installer]
+    needs: [api-contract, changes, installer-fixtures, installer]
     permissions:
       actions: read
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
+      - name: Require the Automation API contract gate
+        env:
+          CONTRACT_RESULT: ${{ needs.api-contract.result }}
+        run: test "$CONTRACT_RESULT" = success
+
       - name: Require a successful matrix or an intentional skip
         env:
           DETECTOR_RESULT: ${{ needs.changes.result }}

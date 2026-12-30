@@ -1,7 +1,8 @@
 # Administration
 
 The Admin account, the Dashboard's certificate, and every setting the
-service reads.
+service reads. For scripts, see the [Automation API](automation-api.md)
+and its [OpenAPI contract](openapi-v1.json).
 
 ## Admin account
 
@@ -57,18 +58,18 @@ command reports it could not retire the key, fix the indicated filesystem
 problem and rerun `reset-mfa` before enrolling.
 
 For a **Password change** in Dashboard Account settings, give the current
-password and authenticator code, then choose a new password (15–256
-characters). It signs out all other Dashboard sessions and keeps yours.
+password and, if two-factor sign-in is on, a fresh authenticator code.
+Choose a new password (15–256 characters). The change signs out all other
+Dashboard sessions and keeps yours.
 
 A session lasts while you use it: it ends after an hour without a
 request, and 24 hours after sign-in in any case. Up to 20 browsers can be
 signed in at once; signing in a 21st ends the oldest session. After five
 failed sign-ins, each further attempt has to wait, starting at a second and
 doubling up to 15 minutes; the login page says how long, and
-`reset-password` clears it. The Admin Token is for
-`/api/v1` only and is refused by the Dashboard's pages. `/api/v1` also
-accepts a Dashboard session cookie, but only from the Dashboard's own
-origin; token requests work from anywhere.
+`reset-password` clears it. The Admin Token does not sign you in to the
+Dashboard. See [Automation API authentication](automation-api.md#authenticate-a-request)
+for where to use it.
 `sudo pantalan admin show` only reads the username (exit `3` if there is
 no Admin). `sudo pantalan admin create --username NAME` prints the first
 password and refuses to replace an existing Admin.
@@ -116,9 +117,10 @@ resume automation.
 ### Admin security Notifications
 
 The Dashboard records successful Password changes and resets, authenticator
-enrollments, replacements and resets, Sign-in recovery code use and
-regeneration, and Admin Token rotations. Using a Sign-in recovery code
-makes its own Notification even if you don't complete the replacement.
+enrollments, replacements and resets, turning off two-factor sign-in,
+Sign-in recovery code use and regeneration, and Admin Token rotations.
+Using a Sign-in recovery code makes its own Notification even if you don't
+complete the replacement.
 Failed attempts don't make these Notifications. The messages never
 include credentials, submitted codes, or authorization links.
 
@@ -1170,9 +1172,41 @@ verifier key if the old private key is lost or compromised. After recovery
 from older installation state, review the restored verifier trust along
 with restored credentials.
 
-**Automation.** On the trusted verifier, use the same retrieval and
-verification procedure. Give the submission client access to the signed
-JSON only. With the Admin Token and a trusted HTTPS connection, use:
+#### Automate verifier registration and receipt submission
+
+Use the [OpenAPI contract](openapi-v1.json) for the HTTP request and
+response formats. First, read `GET /api/v1/installation-backup-verification`
+with the Admin Token. Use its `verifier_revision` as `previous_revision` in
+`PUT /api/v1/installation-backup-verification/verifier`. For example, on an
+installation with no previous verifier changes:
+
+```json
+{"previous_revision":0,"public_key":"-----BEGIN PUBLIC KEY-----\n<Ed25519 public key>\n-----END PUBLIC KEY-----\n"}
+```
+
+Send a single Ed25519 `PUBLIC KEY` PEM, not the installation signing key.
+An explicitly empty `public_key` revokes trust; an omitted or null value
+does not revoke it. An unchanged key with the current revision preserves
+the existing receipt. A replacement or revocation clears it. The successful
+response is `200` with the resulting status.
+
+Use the same off-Node retrieval and verification procedure as above.
+The verifier emits a version `1` receipt: a JSON `payload` and a standard
+base64 Ed25519 `signature`. The payload includes the `sha256:` artifact
+digest, installation ID, originating Release, Recovery Kit recipient
+fingerprint, and the capture and verification timestamps. The signature
+covers the ASCII prefix `pantalan:installation-backup-verification:v1`,
+one NUL byte, and the compact payload JSON with UTC timestamps, serialized
+in this order: `version`, `artifact_digest`, `installation_id`, `release`,
+`recipient_fingerprint`, `captured_at`, `verified_at`. The signature is
+not over the submitted JSON file's formatting.
+
+Use the complete JSON emitted by `pantalan installation-backup verify --verifier-key`.
+Do not edit its claims or send the Recovery Kit, Recovery Key or verifier
+private key. Only the public key and signed receipt need to reach Pantalan.
+
+Give the submission client access to that signed JSON only. With the Admin
+Token and a trusted HTTPS connection, use:
 
 ```sh
 curl --fail-with-body --request POST \
@@ -1181,16 +1215,36 @@ curl --fail-with-body --request POST \
   "$PANTALAN_URL/api/v1/installation-backup-verification"
 ```
 
-`GET` on that path reads the same status without accepting new evidence.
-A successful response is `200` with `valid`, `verifier_revision`, and,
-when present, `verifier_fingerprint`, the imported `receipt` claims, or a
-`reason` and actionable `message`. An invalid submission returns `400`
-with `field: "receipt"` and does not replace the current receipt.
-`PUT /api/v1/installation-backup-verification/verifier` takes
-`{"previous_revision": 0, "public_key": "<PUBLIC KEY PEM>"}` to enroll
-the first key. Use the revision from the current status for replacements
-or send an explicitly empty `public_key` to revoke. Reload status if it
-returns `409` because the verifier or Recovery Kit changed.
+A successful submission returns `200` with the status. `GET` reads status
+without accepting new evidence. Status includes `valid` and `verifier_revision`,
+plus `verifier_fingerprint` when a key is registered and `receipt` (claims
+only, no signature) when a receipt is stored. Read `valid` rather than
+assuming a stored `receipt` or `200` proves current verification. Pantalan
+re-evaluates the receipt against current trust and time on every read.
+
+When `valid` is `false`, `reason` is one of these values. `message` is
+operator guidance, not a value to parse.
+
+| `reason` | What it means |
+| --- | --- |
+| `verifier_not_registered` | There is no independent trusted verifier. |
+| `receipt_missing` | No receipt is stored. |
+| `invalid_receipt` | The receipt uses an unsupported version or has malformed claims such as its digest or timestamps. |
+| `untrusted_signature` | The signature does not verify with the current verifier. |
+| `installation_mismatch` | The receipt is for a different installation. |
+| `release_mismatch` | The receipt is for a different Release. |
+| `recipient_mismatch` | The receipt does not match the current Recovery Kit recipient. |
+| `capture_after_verification` | The capture time is later than the verification time. |
+| `receipt_from_future` | At least one of the times is ahead of the installation Node's clock. |
+| `receipt_expired` | At least one of the times is more than 24 hours old. |
+
+An invalid receipt submission returns `400` with `field: "receipt"` and
+does not replace the current receipt. An invalid verifier request returns
+`400` with `field: "public_key"`. These errors have human-readable `error`
+text, not the status `reason`. A stale verifier revision, or a concurrent
+change to the verifier or Recovery Kit while setting trust or importing a
+receipt, can return `409`. Read fresh status and confirm the current trust
+and Recovery Kit before retrying. Do not retry by weakening verification.
 
 ### Restore on a clean Node
 

@@ -3,6 +3,7 @@ package httpapi_test
 import (
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -32,7 +33,7 @@ func TestADatabaseLogStartsFromItsLast200LinesAndFollowsNewOutput(t *testing.T) 
 		s.runtime.print(ctr, fmt.Sprintf("line %d\n", i))
 	}
 
-	es := s.stream(databaseLogPath(id), withSession(s.signedIn()))
+	es := s.stream(databaseLogPath(id), withToken(adminToken))
 	text, _ := textUntil(t, es, "line 250\n")
 	var want strings.Builder
 	for i := 51; i <= 250; i++ {
@@ -94,12 +95,43 @@ func TestAReconnectedDatabaseLogGoesOnAfterTheLastLineItGot(t *testing.T) {
 	es := s.stream(databaseLogPath(id), withToken(adminToken))
 	_, lastID := textUntil(t, es, "one\n")
 	es.close()
+	nanos, err := strconv.ParseInt(lastID, 10, 64)
+	if err != nil || nanos <= 0 || time.Unix(0, nanos).Year() != 2026 {
+		t.Fatalf("Database Log event ID = %q, want a Unix nanosecond timestamp for the fixture's output", lastID)
+	}
 
 	s.runtime.print(ctr, "two\n")
 	again := s.stream(databaseLogPath(id), withToken(adminToken), withHeader("Last-Event-ID", lastID))
 	if text, _ := textUntil(t, again, "two\n"); text != "two\n" {
 		t.Errorf("after reconnecting = %q, want only what came after one", text)
 	}
+}
+
+func TestADatabaseLogRejectsInvalidCursorsButAcceptsAnOlderTimestamp(t *testing.T) {
+	s := newSeam(t)
+	id, ctr := s.runningDatabase("main")
+	path := databaseLogPath(id)
+	token := withToken(adminToken)
+	s.runtime.print(ctr, "first retained line\n")
+	s.databaseAction(id, "stop")
+
+	for _, cursor := range []string{"abc", "0", "-1"} {
+		got := s.get(path, token, withHeader("Last-Event-ID", cursor))
+		if got.status != http.StatusBadRequest {
+			t.Errorf("Last-Event-ID %q = %d %q, want 400", cursor, got.status, got.body)
+		}
+	}
+
+	// A timestamp before the available history is not tied to a container
+	// generation. It can replay retained output; it cannot recover pruned lines.
+	es := s.stream(path, token, withHeader("Last-Event-ID", "1"))
+	if ev, ok := es.next(); !ok || ev.event != "message" || ev.data != "first retained line\n" {
+		t.Fatalf("reconnect from an older timestamp = %+v (open: %v), want the retained line", ev, ok)
+	}
+	if ev, ok := es.next(); !ok || ev.event != "done" || ev.data != "stopped" {
+		t.Fatalf("after the retained line = %+v (open: %v), want done: stopped", ev, ok)
+	}
+	es.ended()
 }
 
 func TestTheLogOfAnUnknownDatabaseIsNotFound(t *testing.T) {

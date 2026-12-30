@@ -265,6 +265,10 @@ _Avoid_: Password reset (for this)
 Giving the **Admin** a new generated password from the command line on the **Node** Pantalan is installed on, without the current one. It signs out every **Dashboard** session without resetting the authenticator.
 _Avoid_: Password change (for this), password recovery
 
+**Automation API**:
+The operations Pantalan supports for scripts using the **Admin Token**. An operation is not part of the Automation API merely because the token grants access.
+_Avoid_: Dashboard API, token-accessible routes
+
 **Admin Token**:
 The shared secret that authenticates automation against the API, separate from the **Admin**'s password and authenticator. Replacing it ends the old token's access without signing the Admin out of the **Dashboard**.
 _Avoid_: API key, password

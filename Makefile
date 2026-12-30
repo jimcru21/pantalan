@@ -1,6 +1,6 @@
 BIN := bin/pantalan
 
-.PHONY: build run test vet fmt check gofmt-check types types-check web-deps web-check web web-dev smoke smoke-docker shellcheck installtest installtest-vm
+.PHONY: build run test vet fmt check gofmt-check types types-check api-contract web-deps web-check web web-dev smoke smoke-docker shellcheck installtest installtest-vm
 
 # The binary with the SPA embedded: the frontend first, then Go. A plain
 # `CGO_ENABLED=0 go build` without Node also works; that binary serves a
@@ -54,6 +54,11 @@ types:
 types-check: types
 	@test -z "$$(git status --porcelain -- web/app/src/api/generated)" || \
 		(echo "stale API types: run make types and commit the result"; git status --porcelain -- web/app/src/api/generated; git diff -- web/app/src/api/generated; exit 1)
+
+# Local Automation API validation and focused HTTP tests, without a Release
+# lookup. CI also compares against the latest published stable v1 contract.
+api-contract:
+	bash .github/scripts/api-contract.sh
 
 # The frontend's dependencies, from the lockfile, with install scripts off
 # so no package runs code at install. Reinstalls when the lockfile changes.

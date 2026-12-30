@@ -12,8 +12,10 @@ on:
 permissions:
   contents: read
 
+# Serialize tags so the v1 contract comparison sees the last published
+# Release even when two release workflows are dispatched close together.
 concurrency:
-  group: release-${{ github.ref }}
+  group: release
   cancel-in-progress: false
 
 jobs:
@@ -157,6 +159,14 @@ jobs:
           name: release-assets
           path: release
 
+      # Keep the contract separate from installer assets and their checksum
+      # manifest. The same bytes must pass the API gate and be published.
+      - if: startsWith(github.ref, 'refs/tags/v1.')
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: automation-api-contract
+          path: contract
+
       - name: Check the assets
         working-directory: release
         run: |
@@ -198,11 +208,20 @@ jobs:
             elif [ "$TAG" = v1.0.0 ]; then
               notes=$(printf '%s\n\nFrom an older Release, follow the published upgrade-path and notes for %s and its supported earlier hops. Prepare and recover using the [Admin runbook](https://github.com/%s/blob/%s/docs/installation.md#prepare-and-validate-an-upgrade).\n' "$notes" "$bootstrap" "$GH_REPO" "$TAG")
             fi
+            case "$TAG" in
+              v1.*)
+                notes=$(printf '%s\n\n## Automation API\n\n[OpenAPI contract](https://github.com/%s/releases/download/%s/openapi-v1.json) · [Compatibility policy and migration](https://github.com/%s/blob/%s/docs/automation-api.md)\n' "$notes" "$GH_REPO" "$TAG" "$GH_REPO" "$TAG")
+                ;;
+            esac
             gh release create "$TAG" --draft --verify-tag --title "$TAG" --generate-notes --notes "$notes"
           fi
 
       - name: Upload the assets
         run: gh release upload "$TAG" --clobber release/*
+
+      - name: Upload the checked Automation API contract
+        if: startsWith(github.ref, 'refs/tags/v1.')
+        run: gh release upload "$TAG" --clobber contract/openapi-v1.json
 
       # Publish last. The release becomes latest only when it's the newest
       # version, so a patch to an older line never replaces it as what

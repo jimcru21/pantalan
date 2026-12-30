@@ -33,8 +33,13 @@ func TestInstallationBackupVerificationAPI(t *testing.T) {
 			t.Fatalf("%s %s: got %d %s, want %d containing %q", method, suffix, got.status, got.body, code, want)
 		}
 		var status domain.InstallationBackupVerification
-		if code == http.StatusOK && json.Unmarshal([]byte(got.body), &status) != nil {
-			t.Fatalf("invalid status JSON: %s", got.body)
+		if code == http.StatusOK {
+			if err := json.Unmarshal([]byte(got.body), &status); err != nil {
+				t.Fatalf("invalid status JSON: %s", got.body)
+			}
+			if !strings.HasPrefix(want, `"`) && (status.Valid || status.Reason != want) {
+				t.Fatalf("status = %+v, want invalid with reason %q", status, want)
+			}
 		}
 		return status
 	}
@@ -91,9 +96,15 @@ func TestInstallationBackupVerificationAPI(t *testing.T) {
 		t.Helper()
 		return call(http.MethodPost, "", marshal(receipt), code, want)
 	}
+	unsupported := payload
+	unsupported.Version = 2
+	post(sign(unsupported, private), 400, `"field":"receipt"`)
+	status("receipt_missing")
+
 	atBoundary := sign(payload, private)
-	if !post(atBoundary, 200, `"valid":true`).Valid {
-		t.Fatal("exactly 24 hours should be accepted")
+	if got := post(atBoundary, 200, `"valid":true`); !got.Valid || got.Reason != "" || got.Receipt == nil ||
+		got.Receipt.Version != 1 || got.Receipt.ArtifactDigest != payload.ArtifactDigest {
+		t.Fatalf("a version 1 receipt exactly 24 hours old should be accepted and returned: %+v", got)
 	}
 	tampered := atBoundary
 	tampered.Payload.ArtifactDigest = "sha256:" + strings.Repeat("34", 32)
