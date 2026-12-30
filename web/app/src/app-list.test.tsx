@@ -218,7 +218,7 @@ describe("the Overview's App list", () => {
     await user.type(search, "not-an-app");
     expect(within(region).getByText("No Apps match that name.")).toBeVisible();
     await user.click(within(region).getByRole("link", { name: "All Projects" }));
-    expect(await screen.findByRole("heading", { level: 1, name: "Projects" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "New Project" })).toBeVisible();
   });
 
   it.each([
