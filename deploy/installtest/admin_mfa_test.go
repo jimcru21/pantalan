@@ -6,6 +6,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -128,6 +130,13 @@ func installerSignIn(t *testing.T, n Node, client *http.Client, addr, user, pass
 	}
 	t.Fatal("sign-in did not issue a secure Dashboard session")
 	return nil, nil
+}
+
+// signInForNodeCurl completes sign-in and gives node-local curl a secure cookie jar.
+func signInForNodeCurl(t *testing.T, n Node, fingerprint, user, password, path string) {
+	t.Helper()
+	cookie := signIn(t, n, net.JoinHostPort(n.Addr(), "8443"), fingerprint, user, password)
+	putRecoveryInput(t, n, path, fmt.Sprintf("127.0.0.1\tFALSE\t/\tTRUE\t0\t%s\t%s\n", cookie.Name, cookie.Value))
 }
 
 func installerBrowserEnrollment(t *testing.T, n Node, addr, user, password, code string) (*http.Cookie, []string) {

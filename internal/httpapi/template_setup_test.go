@@ -394,6 +394,9 @@ func TestTemplateSetupRecoversInterruptedCheckpointsWithOriginalResources(t *tes
 
 // Both historical checkpoints predate migrations 0069 and later.
 const dropPostCheckpointSchema = `
+		DROP TABLE imported_admin_token_rotations;
+		DROP TABLE admin_notification_outbox;
+		ALTER TABLE admin DROP COLUMN auth_state;
 		DROP TABLE installation_backup_verification;
 		DROP TABLE removed_local_images;
 		DROP TABLE git_retained_images;
@@ -429,8 +432,8 @@ const dropPostCheckpointSchema = `
 
 func TestTemplateSetupUpgradeAfterQueueAdmissionButBeforeDeploymentWrite(t *testing.T) {
 	s := setupSeam(t, catalogEntry)
-	project := s.project()
-	session := withSession(s.signedIn())
+	project, password := s.project(), s.adminPassword()
+	session := withSession(s.signInAs(password))
 	review := s.setupReview(project, session)
 	path := "/api/v1/projects/" + project + "/template-setups/6b920ad4-01de-4c52-90f2-2858a1b50c81"
 	body := setupConfirmation(t, review, "", domain.FirstNodeID)
@@ -480,6 +483,8 @@ func TestTemplateSetupUpgradeAfterQueueAdmissionButBeforeDeploymentWrite(t *test
 		t.Fatalf("write #595 checkpoint: %v; close: %v", err, closeErr)
 	}
 	s.restartWithReopenedStore()
+	s.mfaSecret = ""
+	session = withSession(s.signInAs(password))
 	complete := s.waitForSetup(path, session, "complete")
 	if setupAppProgress(t, complete, 1)[0].DeploymentID != reserved[0] {
 		t.Fatalf("restart did not reuse reserved Deployment identity: %s", complete.body)
@@ -493,7 +498,8 @@ func TestTemplateSetupUpgradeAfterQueueAdmissionButBeforeDeploymentWrite(t *test
 
 func TestTemplateSetupUpgradeScrubsTheOldAppCheckpointWithoutRecreatingIt(t *testing.T) {
 	s := setupSeam(t, catalogEntry)
-	project, session := s.project(), withSession(s.signedIn())
+	project, password := s.project(), s.adminPassword()
+	session := withSession(s.signInAs(password))
 	review := s.setupReview(project, session)
 	const setupID = "6b920ad4-01de-4c52-90f2-2858a1b50c81"
 	const secret = "legacy-workload-credential"
@@ -526,6 +532,8 @@ func TestTemplateSetupUpgradeScrubsTheOldAppCheckpointWithoutRecreatingIt(t *tes
 		t.Fatalf("write the old App checkpoint: %v; close: %v", err, closeErr)
 	}
 	s.restartWithReopenedStore()
+	s.mfaSecret = ""
+	session = withSession(s.signInAs(password))
 	after := setupAppProgress(t, s.waitForSetup(path, session, "complete"), 1)[0]
 	if after.ID != before.ID || after.Volumes[0].ID != before.Volumes[0].ID || after.DeploymentID != reserved[0] {
 		t.Fatal("upgrade didn't recover the original resources")

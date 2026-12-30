@@ -4,7 +4,6 @@ package installtest
 
 import (
 	"encoding/json"
-	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -13,8 +12,10 @@ import (
 	"github.com/pantalan/pantalan/internal/domain"
 )
 
-const protectionAPI = "/api/v1/nodes/node/ssh/protection"
-const ownFail2Ban = "fail2ban-client -s /run/pantalan-fail2ban/fail2ban.sock "
+const (
+	protectionAPI = "/api/v1/nodes/node/ssh/protection"
+	ownFail2Ban   = "fail2ban-client -s /run/pantalan-fail2ban/fail2ban.sock "
+)
 
 func TestVMSSHProtectionOnDisposableNodes(t *testing.T) {
 	t.Parallel()
@@ -30,8 +31,7 @@ func TestVMSSHProtectionOnDisposableNodes(t *testing.T) {
 			t.Fatalf("install exited %d", installed.Code)
 		}
 		admin := parseSummary(t, installed.Output())
-		sh(t, n, fmt.Sprintf(`umask 077
-			curl -ksSf -c /tmp/protection-session -H 'Content-Type: application/json' --data '{"username":"%s","password":"%s"}' https://127.0.0.1:8443/api/v1/sessions`, admin.Admin, admin.AdminPassword))
+		signInForNodeCurl(t, n, admin.Fingerprint, admin.Admin, admin.AdminPassword, "/tmp/protection-session")
 		read := func(want domain.SSHProtectionState) domain.SSHProtection {
 			t.Helper()
 			return checkProtection(t, n, apiGet(t, n, protectionAPI), want)
