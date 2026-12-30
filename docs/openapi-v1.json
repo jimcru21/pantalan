@@ -56,7 +56,7 @@
       },
       "get": {
         "operationId": "getApp",
-        "summary": "Read an App with its latest Deployment when one exists.",
+        "summary": "Read an App and its Deployment summary.",
         "parameters": [
           {
             "name": "id",
@@ -74,7 +74,17 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AppListItem"
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/App"
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "deployment_summary"
+                      ]
+                    }
+                  ]
                 }
               }
             }
@@ -8178,6 +8188,11 @@
       },
       "AppSettings": {
         "type": "object",
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/AppSourceRequest"
+          }
+        ],
         "properties": {
           "project_id": {
             "type": "string"
@@ -8210,11 +8225,13 @@
             "description": "Required for an Image App."
           },
           "registry_username": {
-            "type": "string"
+            "type": "string",
+            "description": "Omit or send an empty string to remove both saved registry credentials."
           },
           "registry_password": {
             "type": "string",
-            "writeOnly": true
+            "writeOnly": true,
+            "description": "When the username is nonempty, omission or an empty string keeps the saved password, which must already exist."
           },
           "port": {
             "type": "integer",
@@ -8252,7 +8269,7 @@
           },
           "http_health_path": {
             "type": "string",
-            "description": "HTTP readiness path beginning with /, or empty to disable the check."
+            "description": "HTTP readiness path beginning with /. An empty path uses the ordinary health policy: probe / if a Domain serves the App, otherwise check the container."
           },
           "http_health_timeout_seconds": {
             "type": "integer",
@@ -8270,6 +8287,38 @@
           "project_id"
         ],
         "additionalProperties": false
+      },
+      "AppSourceRequest": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "build_type": {
+                "type": "string",
+                "enum": ["", "dockerfile", "railpack"]
+              },
+              "repo_url": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": ["repo_url"]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "build_type": {
+                "type": "string",
+                "enum": ["image"]
+              },
+              "image": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": ["build_type", "image"]
+          }
+        ]
       },
       "AppState": {
         "type": "string",
@@ -9102,6 +9151,11 @@
       },
       "CreateAppRequest": {
         "type": "object",
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/AppSourceRequest"
+          }
+        ],
         "properties": {
           "project_id": {
             "type": "string"
@@ -9138,11 +9192,13 @@
             "description": "Required for an Image App."
           },
           "registry_username": {
-            "type": "string"
+            "type": "string",
+            "description": "For an authenticated registry, send both a nonempty username and a nonempty password. Otherwise leave both empty or omit both."
           },
           "registry_password": {
             "type": "string",
-            "writeOnly": true
+            "writeOnly": true,
+            "description": "Required when registry_username is nonempty."
           },
           "port": {
             "type": "integer",
@@ -9176,7 +9232,7 @@
           },
           "http_health_path": {
             "type": "string",
-            "description": "HTTP readiness path beginning with /, or empty to disable the check."
+            "description": "HTTP readiness path beginning with /. An empty path uses the ordinary health policy: probe / if a Domain serves the App, otherwise check the container."
           },
           "http_health_timeout_seconds": {
             "type": "integer",
@@ -9736,7 +9792,7 @@
         "properties": {
           "ref": {
             "type": "string",
-            "description": "Omit or send an empty string to deploy the configured branch or image."
+            "description": "Omit or send an empty string to deploy the configured branch or image. A Git App accepts a Git ref; an Image App accepts only an empty value or an image digest of the form sha256: followed by 64 lowercase hexadecimal digits, not a tag or full image reference."
           },
           "no_cache": {
             "type": "boolean",

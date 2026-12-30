@@ -12,10 +12,8 @@ on:
 permissions:
   contents: read
 
-# Serialize tags so the v1 contract comparison sees the last published
-# Release even when two release workflows are dispatched close together.
 concurrency:
-  group: release
+  group: release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -138,6 +136,10 @@ jobs:
   # blocks the draft; the earlier bootstrap cannot depend on its own publication.
   release:
     name: publish release
+    # Only publication needs to be serial. Keep other qualified tags queued.
+    concurrency:
+      group: publish-pantalan-release
+      queue: max
     needs: [gate, build, installer-vm, upgrade-qualification]
     if: >-
       !cancelled() && needs.gate.result == 'success' && needs.build.result == 'success' &&
@@ -154,6 +156,15 @@ jobs:
       GH_REPO: ${{ github.repository }}
       TAG: ${{ github.ref_name }}
     steps:
+      - if: startsWith(github.ref, 'refs/tags/v1.')
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - if: startsWith(github.ref, 'refs/tags/v1.')
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-assets
@@ -223,6 +234,13 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v1.')
         run: gh release upload "$TAG" --clobber contract/openapi-v1.json
 
+      # On a retry, an earlier successful CI job may have used a now-stale
+      # baseline. Recompare the exact artifact while holding the publish slot.
+      - name: Require compatibility with the current published contract
+        if: startsWith(github.ref, 'refs/tags/v1.')
+        env:
+          PANTALAN_API_V1_REQUIRED: ${{ vars.PANTALAN_API_V1_REQUIRED }}
+        run: bash .github/scripts/api-contract.sh --publish "$TAG" contract/openapi-v1.json
       # Publish last. The release becomes latest only when it's the newest
       # version, so a patch to an older line never replaces it as what
       # releases/latest/download/install.sh installs.

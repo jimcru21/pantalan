@@ -71,22 +71,22 @@ JSON
 }
 
 compare_published() {
-  local tag=$1 stable refs baseline
+  local tag=$1 baseline
   if [[ $tag == v0.* ]]; then
     echo 'v0.x Releases are not subject to v1 compatibility'
     return
   fi
-  stable=$(gh api --paginate 'repos/{owner}/{repo}/releases?per_page=100' \
-    --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name')
-  baseline=$(printf '%s\n' "$stable" | awk '/^v1\.[0-9]+\.[0-9]+$/' | sort -V | tail -n 1)
+  # GitHub orders its result by creation, not publication, and a patch on an
+  # older release line can publish after a higher version.
+  baseline=$(gh api --paginate --slurp 'repos/{owner}/{repo}/releases?per_page=100' |
+    jq -r '[.[][] | select(.draft == false and .prerelease == false and
+      (.tag_name | test("^v1\\.[0-9]+\\.[0-9]+$")))] |
+      sort_by(.published_at, .id) | last | .tag_name // ""')
   if [[ -z $baseline ]]; then
-    # Do not silently disable the comparison after the v1 line exists,
-    # even if its Releases disappear. The first publication has no baseline.
-    refs=$(gh api --paginate 'repos/{owner}/{repo}/git/matching-refs/tags/v1.?per_page=100' --jq '.[].ref')
-    if [[ $tag != v1.0.0 && $tag == v1.* ]] ||
-       printf '%s\n' "$refs" | awk -v current="refs/tags/$tag" '
-         /^refs\/tags\/v1\.[0-9]+\.[0-9]+$/ && $0 != current { found = 1 }
-         END { exit !found }'; then
+    # An unpublished v1.0.0 tag must not prevent PRs from repairing its gate.
+    # After publication the maintainer-set marker persists independently of
+    # any Release or tag, so loss of both cannot silently reset the baseline.
+    if [[ $tag != v1.0.0 && ( ${PANTALAN_API_V1_REQUIRED:-} == true || $tag == v1.* ) ]]; then
       echo 'Required published stable v1 Automation API baseline is unavailable' >&2
       return 1
     fi
@@ -99,6 +99,17 @@ compare_published() {
   validate "$work/openapi-v1.json"
   compare "$work/openapi-v1.json" "$spec"
 }
+
+if [[ ${1:-} == --publish ]]; then
+  [[ $# == 3 && $2 == v1.* && ${PANTALAN_API_V1_REQUIRED:-} == true ]] || {
+    echo 'Publishing a v1 contract requires PANTALAN_API_V1_REQUIRED=true' >&2
+    exit 1
+  }
+  spec=$3
+  validate "$spec"
+  compare_published "$2"
+  exit 0
+fi
 
 validate "$spec"
 check_comparison

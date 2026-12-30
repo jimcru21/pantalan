@@ -38,6 +38,16 @@ func TestAutomationProjectAppDeployment(t *testing.T) {
 	if live.ID != queued.ID || live.AppID != app || live.Status != "live" || live.Commit == "" || live.FinishedAt == nil {
 		t.Fatalf("GET live Deployment = %+v, want the same Deployment live with a commit and finish time", live)
 	}
+	detail := s.get("/api/v1/apps/"+app, token)
+	if detail.status != http.StatusOK {
+		t.Fatalf("GET App detail = %d %q, want 200", detail.status, detail.body)
+	}
+	summary, _ := field(t, detail, "deployment_summary").(map[string]any)
+	liveAppDeployment, _ := summary["live"].(map[string]any)
+	if liveAppDeployment["id"] != queued.ID {
+		t.Fatalf("GET App deployment_summary.live = %v, want Deployment %s", liveAppDeployment, queued.ID)
+	}
+
 	log := s.get(path+"/log", token)
 	if log.status != http.StatusOK || !strings.HasPrefix(log.header.Get("Content-Type"), "text/plain") || !strings.Contains(log.body, output) {
 		t.Fatalf("GET Deployment Log = %d %q %q, want plain text with the build output", log.status, log.header.Get("Content-Type"), log.body)
