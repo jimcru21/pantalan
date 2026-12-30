@@ -75,15 +75,15 @@ It's in the same family as [Coolify](https://coolify.io),
   three.
 
 > [!NOTE]
- > Pantalan is still v0.x. Read the [changelog](CHANGELOG.md) before
- > upgrading for changes that may affect your setup or API scripts.
+> Read the [changelog](CHANGELOG.md) before upgrading. Pantalan v1 supports
+> amd64 only. On arm64, use the [v0.22.0 installer](https://github.com/jimcru21/pantalan/releases/download/v0.22.0/install.sh).
 
 ## 📋 Requirements
 
 | | |
 |---|---|
 | **OS** | A fresh Debian 12, Debian 13, Ubuntu 24.04 LTS or Ubuntu 26.04 LTS |
-| **CPU** | amd64 or arm64 |
+| **CPU** | amd64 for v1; arm64 stays on v0.22.0 |
 | **Access** | A user who can `sudo` |
 | **Ports** | 80, 443, 8443 and 8444 free (8443 is the Dashboard, and can be changed; 8444 is its Databases' admin tools) |
 

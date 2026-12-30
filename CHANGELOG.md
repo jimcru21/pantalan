@@ -7,6 +7,30 @@ a minor release may break the API.
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-30
+
+### Upgrading from 0.22.0
+
+- **v1 supports amd64 only.** Stay on v0.22.0 on arm64; arm64 support
+  is deferred to v2.
+- **v0.22.0 is the only supported direct Upgrade source.** Verify a
+  recently captured off-Node Installation Backup and submit a fresh
+  Verification receipt before upgrading. From v0.21.0, upgrade to
+  v0.22.0 first. Follow the [Upgrade runbook](docs/installation.md#prepare-and-validate-an-upgrade)
+  for preparation and SSH recovery.
+- Review your automation against the [v1 API contract and migration guide](docs/automation-api.md).
+  The compatibility policy covers the documented Admin Token API, not
+  Dashboard-only endpoints.
+
+### Added
+
+- Publish the Automation API OpenAPI contract with the Release and check
+  future changes for compatibility.
+- Turn on authenticator-app two-factor sign-in in **Settings → Account**.
+  It is off by default; existing authenticator enrollments stay enabled.
+  Keep your Sign-in recovery codes off the Node. Admin Token automation
+  and signed GitHub webhooks do not use Dashboard two-factor sign-in.
+
 ### Fixed
 
 - A disconnected Project peer no longer blocks placing a workload on a
@@ -1092,7 +1116,8 @@ Admin account and HTTPS Dashboard, Apps built from git and deployed with
 zero downtime through the API, push to deploy from GitHub, and the Node's
 health in the Dashboard.
 
-[Unreleased]: https://github.com/jimcru21/pantalan/compare/v0.22.0...HEAD
+[Unreleased]: https://github.com/jimcru21/pantalan/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/jimcru21/pantalan/compare/v0.22.0...v1.0.0
 [0.22.0]: https://github.com/jimcru21/pantalan/compare/v0.21.0...v0.22.0
 [0.21.0]: https://github.com/jimcru21/pantalan/compare/v0.20.0...v0.21.0
 [0.20.0]: https://github.com/jimcru21/pantalan/compare/v0.19.1...v0.20.0

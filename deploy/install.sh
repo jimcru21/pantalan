@@ -599,7 +599,16 @@ check_tools() {
 
 resolve_version() {
 	VERSION=${OPT_VERSION:-$DEFAULT_VERSION}
-	is_release_tag "$VERSION" && return 0
+	if is_release_tag "$VERSION"; then
+		case $VERSION in
+		v1.*)
+			if [ "${ARCH:-$(dpkg_arch)}" = arm64 ]; then
+				defer_upgrade 42 "$VERSION is available for amd64 only. Use the v0.22.0 installer on arm64."
+			fi
+			;;
+		esac
+		return 0
+	fi
 	if [ -z "$OPT_VERSION" ]; then
 		die "this copy of install.sh has no release version built in; pass --version vX.Y.Z (see $REPO_URL/releases)"
 	fi
@@ -2631,10 +2640,11 @@ restore_installation() {
  	# If power failed after retiring the receipt, remove only the private
  	# scratch. The completed installation is still occupied and is refused.
  	if ! path_present "$RESTORE_DIR" && path_present "$DATA_DIR/recovery-mode"; then
+		resolve_version
  		restore_clean_work
  	fi
  	restore_check_destination
-	resolve_version
+	[ -n "$VERSION" ] || resolve_version
 	classify_docker
 
 	# Use the selected Release's binary, not another Release's installer:
