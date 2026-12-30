@@ -25,6 +25,9 @@ it("shows only the selected Settings group and follows browser history", async (
   await user.click(tabs.getByRole("link", { name: "Account" }));
   expect(screen.getByRole("region", { name: "Password" })).toBeVisible();
   expect(screen.queryByRole("region", { name: "Cloudflare Connection" })).not.toBeInTheDocument();
+  for (const term of ["Release", "Dashboard Domain", "Cloudflare"]) {
+    expect(screen.queryByText(term, { selector: "dt" })).not.toBeInTheDocument();
+  }
 
   window.history.back();
   await waitFor(() => expect(network).toHaveAttribute("aria-current", "page"));
@@ -88,6 +91,43 @@ it("cannot confirm the current recipient while displaying a superseded Recovery 
   await user.click(panel.getByRole("button", { name: "Dismiss kit" }));
   expect(panel.queryByRole("button", { name: "Download Recovery Kit" })).not.toBeInTheDocument();
   expect(panel.getByRole("button", { name: "I’ve stored the kit and key offline" })).toBeEnabled();
+});
+
+it("jumps to and focuses the two-factor heading without discarding a password draft", async () => {
+  const { user } = renderApp("/settings/account");
+  const password = await screen.findByLabelText("New password", { exact: true });
+  await user.type(password, "unfinished");
+  const jump = screen.getByRole("link", { name: "Jump to two-factor sign-in" });
+  jump.focus();
+  await user.keyboard("{Enter}");
+  expect(window.location.hash).toBe("#authenticator");
+  expect(screen.getByRole("heading", { name: "Two-factor sign-in" })).toHaveFocus();
+  expect(password).toHaveValue("unfinished");
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+});
+
+it("retries a failed Account status read for password and two-factor controls", async () => {
+  let available = false;
+  const { user } = renderApp("/settings/account", {
+    api: {
+      "GET /api/v1/sessions/current": () =>
+        available
+          ? json({ username: "alice", authenticator_enabled: true })
+          : json({ error: "Account status unavailable" }, { status: 400 }),
+    },
+  });
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent(/couldn't read account status/i);
+  const change = screen.getByRole("button", { name: "Change password" });
+  expect(change).toBeDisabled();
+  expect(screen.queryByRole("button", { name: "Replace authenticator" })).not.toBeInTheDocument();
+
+  available = true;
+  await user.click(within(alert).getByRole("button", { name: "Try again now" }));
+  expect(await screen.findByRole("button", { name: "Replace authenticator" })).toBeEnabled();
+  expect(change).toBeEnabled();
+  expect(screen.getByLabelText("Current authenticator code")).toBeRequired();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });
 
 it("focuses the visible password field on a saved Password link", async () => {

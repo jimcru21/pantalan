@@ -23,6 +23,7 @@ func TestRestoreInstallationBackupOnCleanNode(t *testing.T) {
 		first := parseSummary(t, r.Output())
 		sourceAddr := net.JoinHostPort(source.Addr(), "9443")
 		client := pinned(first.Fingerprint)
+		sh(t, source, "pantalan admin enrollment-code >/dev/null")
 		session, codes := installerSignIn(t, source, client, sourceAddr, "alice", first.AdminPassword)
 		key, err := age.GenerateX25519Identity()
 		if err != nil {

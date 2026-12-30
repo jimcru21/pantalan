@@ -287,17 +287,16 @@ func (s *AdminService) Authenticate(ctx context.Context, token string) error {
 
 // CheckSession is Authenticate without counting as activity: an open
 // stream re-checks its session with it, and a stream must not keep its
-// session alive. It returns the Admin's username, and fails with
-// ErrNoSession once the session has ended.
-func (s *AdminService) CheckSession(ctx context.Context, token string) (username string, err error) {
+// session alive. It returns the Admin's username and authenticator status.
+func (s *AdminService) CheckSession(ctx context.Context, token string) (username string, authenticatorEnabled bool, err error) {
 	if _, _, err := s.liveSession(ctx, token); err != nil {
-		return "", err
+		return "", false, err
 	}
-	admin, err := s.creds.GetAdmin(ctx)
+	username, authenticatorEnabled, err = s.creds.AdminIdentity(ctx)
 	if errors.Is(err, domain.ErrNotFound) {
-		return "", ErrNoSession
+		return "", false, ErrNoSession
 	}
-	return admin.Username, err
+	return
 }
 
 // liveSession returns the live session token names and the time it was

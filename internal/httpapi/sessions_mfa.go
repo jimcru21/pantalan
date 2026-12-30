@@ -97,14 +97,27 @@ func (h *handler) confirmAuthenticator(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (h *handler) replaceAuthenticator(w http.ResponseWriter, r *http.Request) {
+func (h *handler) setupAuthenticator(w http.ResponseWriter, r *http.Request) {
 	var proof AuthenticatorProofRequest
 	if err := decodeJSON(w, r, &proof); err != nil {
 		h.writeError(w, err)
 		return
 	}
-	setup, err := h.deps.Sessions.ReplaceAuthenticator(r.Context(), sessioncookie.Token(r), proof.CurrentPassword, proof.CurrentCode)
+	setup, err := h.deps.Sessions.SetupAuthenticator(r.Context(), sessioncookie.Token(r), proof.CurrentPassword, proof.CurrentCode)
 	h.writeSetup(w, setup, err)
+}
+
+func (h *handler) disableAuthenticator(w http.ResponseWriter, r *http.Request) {
+	var proof AuthenticatorProofRequest
+	if err := decodeJSON(w, r, &proof); err != nil {
+		h.writeError(w, err)
+		return
+	}
+	if err := h.deps.Sessions.DisableAuthenticator(r.Context(), sessioncookie.Token(r), proof.CurrentPassword, proof.CurrentCode); err != nil {
+		h.writeError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h *handler) writeSetup(w http.ResponseWriter, setup service.AuthenticatorSetup, err error) {

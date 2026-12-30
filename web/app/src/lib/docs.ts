@@ -5,6 +5,7 @@ export const docs = {
   firewall: `${base}installation.md#firewall`,
   firewallPage: `${base}administration.md#firewall`,
   adminAccount: `${base}administration.md#admin-account`,
+  authenticatorRecovery: `${base}administration.md#lost-password-or-authenticator`,
   dashboardDomain: `${base}administration.md#dashboard-domain`,
   upgrades: `${base}administration.md#upgrades`,
   backupDestination: `${base}administration.md#database-backup-destination`,

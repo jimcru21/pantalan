@@ -81,9 +81,9 @@ docker compose up
 The first start builds the dev image, then prints the Dashboard URL, the
 dev Admin (`dev`) and its password (shown once) and the Admin Token. Sign
 in at https://localhost:5173 and accept the browser's warning about the
-self-signed certificate. For the first sign-in, run
-`docker compose exec pantalan pantalan admin enrollment-code` in a private
-terminal and [enroll an authenticator](administration.md#first-enrollment).
+self-signed certificate. Sign in with the Admin username and password.
+To enable two-factor sign-in, [enroll an authenticator](administration.md#first-enrollment)
+in **Settings → Account**.
 The Dashboard is the React SPA in `web/app`
 (ADR 0003), on Vite's dev server with Pantalan's certificate and `/api`
 proxied to Pantalan on https://localhost:8443. Edits under `web/app/src`
@@ -164,8 +164,6 @@ make check    # Go: vet, race tests, gofmt; SPA: type check, ESLint, Prettier, t
 `make run` doesn't rebuild on changes: stop it and run it again.
 `make web-dev` uses the certificate `make run` keeps in `./data/tls`, so
 start `make run` first.
-For first enrollment, run `PANTALAN_DATA_DIR=./data go run ./cmd/pantalan admin enrollment-code`
-in a private terminal from the repository root.
 
 ### The Dashboard SPA
 

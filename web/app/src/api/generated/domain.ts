@@ -1401,6 +1401,7 @@ export const AdminPasswordReset: AdminSecurityEvent = "Password reset.";
 export const AdminAuthenticatorEnrolled: AdminSecurityEvent = "Authenticator enrolled.";
 export const AdminAuthenticatorReplaced: AdminSecurityEvent = "Authenticator replaced.";
 export const AdminAuthenticatorReset: AdminSecurityEvent = "Authenticator reset.";
+export const AdminAuthenticatorDisabled: AdminSecurityEvent = "Two-factor sign-in turned off.";
 export const AdminRecoveryCodeConsumed: AdminSecurityEvent = "Sign-in recovery code consumed; authenticator replacement is not yet complete.";
 export const AdminRecoveryCodesRenewed: AdminSecurityEvent = "Sign-in recovery codes regenerated.";
 export const AdminTokenRotated: AdminSecurityEvent = "Admin Token rotated.";

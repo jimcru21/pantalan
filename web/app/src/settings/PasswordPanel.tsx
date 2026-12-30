@@ -1,6 +1,8 @@
-import { useRef, useState, type FormEvent } from "react";
+import { useId, useRef, useState, type FormEvent } from "react";
+import { Eye, EyeOff } from "lucide-react";
 import { isRetryLater } from "@/api/client";
-import { changePassword, useCurrentSession } from "@/api/sessions";
+import type { CurrentSession } from "@/api/generated/httpapi";
+import { changePassword } from "@/api/sessions";
 import { useAuthAction } from "@/api/use-auth-action";
 import { AuthCodeField, AuthWait } from "@/components/authenticator";
 import {
@@ -10,6 +12,7 @@ import {
   focusFieldOf,
   FormAlert,
   inputClass,
+  type FieldControl,
 } from "@/components/form";
 import { Spinner } from "@/components/spinner";
 import { docs } from "@/lib/docs";
@@ -17,16 +20,30 @@ import { useSettingsDraft } from "@/settings/SettingsDraftGuard";
 import { SettingsSection } from "@/settings/SettingsSection";
 
 const empty = { currentPassword: "", newPassword: "", repeat: "" };
+const minPasswordLength = 15;
+const maxPasswordLength = 256;
+
+function checkPasswordLength(password: string) {
+  // Match Go's UTF-8 rune count, not the browser's UTF-16 code units.
+  let length = 0;
+  for (let cursor = 0; cursor < password.length; cursor++, length++) {
+    if (password.codePointAt(cursor)! > 0xffff) cursor++;
+    if (length === maxPasswordLength) return `Use at most ${maxPasswordLength} characters.`;
+  }
+  if (length < minPasswordLength) return `Use at least ${minPasswordLength} characters.`;
+}
 
 /**
  * The Password change: the Admin's current password and a new one of
  * their own, typed twice. Every other session is signed out; this one
  * stays.
  */
-export function PasswordPanel() {
+export function PasswordPanel({ session }: { session: CurrentSession | undefined }) {
   const change = useAuthAction();
-  const username = useCurrentSession().data?.username ?? "";
   const [values, setValues] = useState(empty);
+  const [showLengthError, setShowLengthError] = useState(false);
+  const [visible, setVisible] = useState<keyof typeof empty | null>(null);
+  const consequenceId = useId();
   const [mismatch, setMismatch] = useState(false);
   const [changed, setChanged] = useState(false);
   const form = useRef<HTMLFormElement>(null);
@@ -43,6 +60,11 @@ export function PasswordPanel() {
     if (change.pending || change.wait > 0) return;
     change.clearError();
     setChanged(false);
+    if (checkPasswordLength(values.newPassword)) {
+      setShowLengthError(true);
+      form.current?.querySelector<HTMLInputElement>('[name="newPassword"]')?.focus();
+      return;
+    }
     if (values.newPassword !== values.repeat) {
       setMismatch(true);
       (form.current?.elements.namedItem("repeat") as HTMLElement | null)?.focus();
@@ -58,6 +80,8 @@ export function PasswordPanel() {
         ),
       () => {
         setValues(empty);
+        setShowLengthError(false);
+        setVisible(null);
         form.current?.reset();
         setChanged(true);
       },
@@ -66,29 +90,46 @@ export function PasswordPanel() {
   }
 
   const passwordInput =
-    (name: keyof typeof empty, autoComplete: string) => (fieldProps: object) => (
-      <input
-        {...fieldProps}
-        name={name}
-        type="password"
-        value={values[name]}
-        onChange={(e) => {
-          const next = { ...values, [name]: e.target.value };
-          setValues(next);
-          // Once flagged, the mismatch clears as soon as the two agree.
-          if (mismatch && next.newPassword === next.repeat) setMismatch(false);
-        }}
-        // Says so on leaving the second field, not only on submit.
-        onBlur={
-          name === "repeat"
-            ? () => setMismatch(!!values.repeat && values.repeat !== values.newPassword)
-            : undefined
-        }
-        autoComplete={autoComplete}
-        className={inputClass}
-        required
-      />
-    );
+    (name: keyof typeof empty, autoComplete: string, label: string) => (field: FieldControl) => {
+      const shown = visible === name;
+      const Icon = shown ? EyeOff : Eye;
+      return (
+        <div className="relative">
+          <input
+            {...field}
+            name={name}
+            type={shown ? "text" : "password"}
+            value={values[name]}
+            onChange={(e) => {
+              const next = { ...values, [name]: e.target.value };
+              setValues(next);
+              if (mismatch && next.newPassword === next.repeat) setMismatch(false);
+            }}
+            onBlur={() => {
+              if (name === "newPassword" && values.newPassword) setShowLengthError(true);
+              if (name === "repeat")
+                setMismatch(!!values.repeat && values.repeat !== values.newPassword);
+            }}
+            autoComplete={autoComplete}
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            className={`${inputClass} pe-11`}
+            data-agent-secret=""
+            required
+          />
+          <button
+            type="button"
+            onClick={() => setVisible(shown ? null : name)}
+            aria-label={`${shown ? "Hide" : "Show"} ${label}`}
+            aria-controls={field.id}
+            className={`${buttonClass.icon} absolute end-1 top-1/2 -translate-y-1/2`}
+          >
+            <Icon aria-hidden className="size-4" />
+          </button>
+        </div>
+      );
+    };
 
   return (
     <SettingsSection
@@ -114,35 +155,44 @@ export function PasswordPanel() {
           type="text"
           name="username"
           autoComplete="username"
-          value={username}
+          value={session?.username ?? ""}
           hidden
           readOnly
         />
         <Field label="Current password" error={byField.currentPassword}>
-          {passwordInput("currentPassword", "current-password")}
+          {passwordInput("currentPassword", "current-password", "current password")}
         </Field>
-        <AuthCodeField
-          label="Current authenticator code"
-          name="currentCode"
-          error={byField.currentCode}
-        />
+        {session?.authenticator_enabled && (
+          <AuthCodeField
+            label="Current authenticator code"
+            name="currentCode"
+            error={byField.currentCode}
+          />
+        )}
         <Field
           label="New password"
-          error={byField.newPassword}
-          hint="15 to 256 characters, any kind. Every other session is signed out."
+          error={
+            (showLengthError && values.newPassword && checkPasswordLength(values.newPassword)) ||
+            byField.newPassword
+          }
+          hint={`${minPasswordLength} to ${maxPasswordLength} characters, any kind.`}
         >
-          {passwordInput("newPassword", "new-password")}
+          {passwordInput("newPassword", "new-password", "new password")}
         </Field>
         <Field
           label="New password again"
           error={mismatch ? "The new passwords don't match." : undefined}
         >
-          {passwordInput("repeat", "new-password")}
+          {passwordInput("repeat", "new-password", "new password confirmation")}
         </Field>
+        <p id={consequenceId} className="m-0 text-meta text-muted-foreground">
+          This browser stays signed in. All other Dashboard sessions will be signed out.
+        </p>
         <div className="flex flex-wrap items-center gap-3">
           <button
             type="submit"
-            disabled={change.pending || change.wait > 0}
+            aria-describedby={consequenceId}
+            disabled={!session || change.pending || change.wait > 0}
             className={buttonClass.primary}
           >
             {change.pending && <Spinner />}

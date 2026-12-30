@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type {
   AuthenticatorProofRequest,
   AuthenticatorSetupResponse,
@@ -16,13 +16,14 @@ import { ApiError, request, requestPublic } from "@/api/client";
 
 const sessions = "/api/v1/sessions";
 const currentSession = `${sessions}/current`;
+const currentSessionKey = ["session", "current"] as const;
 
 export function fetchLoginInfo(): Promise<LoginInfo> {
   return requestPublic<LoginInfo>("/api/v1/login-info");
 }
 
 export function signIn(json: SignInRequest, signal: AbortSignal) {
-  return requestPublic<SignInResponse>(sessions, { method: "POST", json, signal });
+  return requestPublic<SignInResponse | undefined>(sessions, { method: "POST", json, signal });
 }
 
 export function authorizeSetup(json: SetupAuthorizationRequest, signal: AbortSignal) {
@@ -59,12 +60,16 @@ export function changePassword(json: PasswordChangeRequest, signal: AbortSignal)
   return request<void>(`${currentSession}/password`, { method: "PUT", json, signal });
 }
 
-export function replaceAuthenticator(json: AuthenticatorProofRequest, signal: AbortSignal) {
+export function setupAuthenticator(json: AuthenticatorProofRequest, signal: AbortSignal) {
   return request<AuthenticatorSetupResponse>(`${currentSession}/authenticator`, {
     method: "POST",
     json,
     signal,
   });
+}
+
+export function disableAuthenticator(json: AuthenticatorProofRequest, signal: AbortSignal) {
+  return request<void>(`${currentSession}/authenticator`, { method: "DELETE", json, signal });
 }
 
 export function regenerateRecoveryCodes(json: AuthenticatorProofRequest, signal: AbortSignal) {
@@ -111,12 +116,22 @@ export function useSessionCheck() {
   });
 }
 
-/** Whose session this is: the Admin's username, for the Password panel. */
+/** Account details, including whether two-factor sign-in is on. */
 export function useCurrentSession() {
   return useQuery({
-    queryKey: ["session", "current"],
+    queryKey: currentSessionKey,
     queryFn: () => request<CurrentSession>(currentSession),
   });
+}
+
+export function useSetAuthenticatorEnabled() {
+  const client = useQueryClient();
+  return (enabled: boolean) => {
+    client.setQueryData<CurrentSession>(
+      currentSessionKey,
+      (session) => session && { ...session, authenticator_enabled: enabled },
+    );
+  };
 }
 
 /** Checks the session; a 401 goes through `request`'s redirect to /login. */

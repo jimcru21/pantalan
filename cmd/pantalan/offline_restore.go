@@ -72,7 +72,7 @@ func offlineRestore(ctx context.Context, args []string, stdio Stdio) int {
 		if bootRelease != point.Release {
 			fmt.Fprintf(stdio.Out, "Restored %s state without starting its password-only controller. Using locally retained Release %s for two-factor recovery.\n", point.Release, bootRelease)
 		}
-		fmt.Fprintln(stdio.Out, "Pantalan is in Recovery Mode. Run sudo pantalan admin enrollment-code and use the restored password to set up an authenticator before signing in. Review surviving workloads and rotate any revived credentials. Automatic Upgrades are suspended.")
+		fmt.Fprintln(stdio.Out, "Pantalan is in Recovery Mode. Sign in with the restored Admin password. If prompted for enrollment, run sudo pantalan admin enrollment-code. Review surviving workloads and rotate any revived credentials. Automatic Upgrades are suspended.")
 		if point.DataDirectory != "" {
 			fmt.Fprintf(stdio.Out, "Set PANTALAN_DATA_DIR to %s when running Admin commands with sudo.\n", point.DataDirectory)
 		}

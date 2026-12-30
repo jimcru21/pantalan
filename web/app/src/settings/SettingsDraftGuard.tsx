@@ -8,9 +8,15 @@ import {
   type ReactNode,
   type SetStateAction,
 } from "react";
-import { useBlocker } from "react-router";
+import { useBlocker, useOutletContext } from "react-router";
 import { Modal } from "@/components/dialog";
 import { buttonClass } from "@/components/form";
+import type { RegisterSignOutGuard } from "@/shell/Shell";
+
+const recoveryCodesDraft = {
+  rotating: "rotating-recovery-codes",
+  unsaved: "unsaved-recovery-codes",
+};
 
 const Drafts = createContext<{
   dirty: ReadonlySet<string>;
@@ -20,6 +26,11 @@ const Drafts = createContext<{
 export function SettingsDraftGuard({ title, children }: { title: string; children: ReactNode }) {
   const [dirty, setDirty] = useState<ReadonlySet<string>>(() => new Set());
   const hasDrafts = dirty.size > 0;
+  const hasUnsavedCodes = dirty.has(recoveryCodesDraft.unsaved);
+  const rotatingCodes = dirty.has(recoveryCodesDraft.rotating);
+  const protectCodes = rotatingCodes || hasUnsavedCodes;
+  const registerSignOutGuard = useOutletContext<RegisterSignOutGuard | null>();
+  const [confirmSignOut, setConfirmSignOut] = useState<(() => void) | null>(null);
   const blocker = useBlocker(
     useCallback(
       ({ currentLocation, nextLocation }) =>
@@ -37,12 +48,20 @@ export function SettingsDraftGuard({ title, children }: { title: string; childre
     return () => window.removeEventListener("beforeunload", warn);
   }, [hasDrafts]);
 
+  useEffect(() => {
+    if (!protectCodes) return;
+    return registerSignOutGuard?.((signOut) => setConfirmSignOut(() => signOut));
+  }, [protectCodes, registerSignOutGuard]);
+
   return (
     <Drafts.Provider value={{ dirty, setDirty }}>
       {children}
       <Modal
-        open={blocker.state === "blocked"}
-        onClose={() => blocker.reset?.()}
+        open={blocker.state === "blocked" || confirmSignOut !== null}
+        onClose={() => {
+          blocker.reset?.();
+          setConfirmSignOut(null);
+        }}
         width="sm"
         described
         lazy
@@ -50,25 +69,46 @@ export function SettingsDraftGuard({ title, children }: { title: string; childre
         {({ titleId, descriptionId, close }) => (
           <div className="grid gap-4 p-5">
             <h2 id={titleId} className="m-0 text-base font-semibold">
-              Leave {title}?
+              {confirmSignOut ? "Sign out?" : `Leave ${title}?`}
             </h2>
             <p id={descriptionId} className="m-0 text-meta">
-              Changes you haven’t saved will be discarded.
+              {rotatingCodes ? (
+                "New recovery codes are being generated. Stay on this page so you can save them."
+              ) : hasUnsavedCodes ? (
+                <>
+                  Your previous recovery codes are already invalid. If you leave, you can’t view
+                  these new codes again.
+                  {dirty.size > 1 && " Other unsaved changes will also be discarded."}
+                </>
+              ) : (
+                "Changes you haven’t saved will be discarded."
+              )}
             </p>
             <div className="flex flex-wrap justify-end gap-2">
               <button type="button" className={buttonClass.primary} onClick={close}>
-                Keep editing
+                {rotatingCodes
+                  ? "Stay on Account"
+                  : hasUnsavedCodes
+                    ? "Keep saving codes"
+                    : "Keep editing"}
               </button>
-              <button
-                type="button"
-                className={buttonClass.secondary}
-                onClick={() => {
-                  blocker.proceed?.();
-                  close();
-                }}
-              >
-                Discard and leave
-              </button>
+              {!rotatingCodes && (
+                <button
+                  type="button"
+                  className={buttonClass.secondary}
+                  onClick={() => {
+                    if (confirmSignOut) confirmSignOut();
+                    else blocker.proceed?.();
+                    close();
+                  }}
+                >
+                  {confirmSignOut
+                    ? "Sign out without saving"
+                    : hasUnsavedCodes
+                      ? "Leave without saving"
+                      : "Discard and leave"}
+                </button>
+              )}
             </div>
           </div>
         )}
@@ -90,6 +130,11 @@ export function useSettingsDraft(id: string, dirty: boolean) {
       });
     };
   }, [dirty, id, setDirty]);
+}
+
+export function useRecoveryCodesDraft(status: keyof typeof recoveryCodesDraft | undefined) {
+  useSettingsDraft(recoveryCodesDraft.rotating, status === "rotating");
+  useSettingsDraft(recoveryCodesDraft.unsaved, status === "unsaved");
 }
 
 export function useHasSettingsDraft(id: string) {

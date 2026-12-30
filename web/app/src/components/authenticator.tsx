@@ -117,11 +117,13 @@ export function RecoveryCodes({
   codes,
   disabled,
   pending,
+  submitLabel = "Confirm safekeeping",
   onSaved,
 }: {
   codes: string[];
   disabled: boolean;
   pending: boolean;
+  submitLabel?: string;
   onSaved: () => void;
 }) {
   const [saved, setSaved] = useState(false);
@@ -183,7 +185,7 @@ export function RecoveryCodes({
         data-agent-confirm="Confirms you have saved the sign-in recovery codes."
       >
         {pending && <Spinner />}
-        Confirm safekeeping
+        {submitLabel}
       </button>
     </form>
   );

@@ -65,6 +65,7 @@ const (
 	AdminAuthenticatorEnrolled AdminSecurityEvent = "Authenticator enrolled."
 	AdminAuthenticatorReplaced AdminSecurityEvent = "Authenticator replaced."
 	AdminAuthenticatorReset    AdminSecurityEvent = "Authenticator reset."
+	AdminAuthenticatorDisabled AdminSecurityEvent = "Two-factor sign-in turned off."
 	AdminRecoveryCodeConsumed  AdminSecurityEvent = "Sign-in recovery code consumed; authenticator replacement is not yet complete."
 	AdminRecoveryCodesRenewed  AdminSecurityEvent = "Sign-in recovery codes regenerated."
 	AdminTokenRotated          AdminSecurityEvent = "Admin Token rotated."

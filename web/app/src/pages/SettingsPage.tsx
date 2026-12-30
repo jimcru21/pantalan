@@ -3,8 +3,11 @@ import { Link, Navigate, useLocation, useMatch } from "react-router";
 import { useCloudflareConnection } from "@/api/cloudflare";
 import { useDashboardDomain } from "@/api/dashboard-domain";
 import { CertificateFailed, CertificateIssued } from "@/api/generated/domain";
+import { useCurrentSession } from "@/api/sessions";
 import { useUpgrade } from "@/api/upgrade";
+import { ReadError } from "@/components/read-error";
 import { Release } from "@/components/release";
+import { Loading } from "@/components/spinner";
 import { useFocusAnchor } from "@/lib/focus-anchor";
 import { AuthenticatorPanel } from "@/settings/AuthenticatorPanel";
 import { BackupDestinationPanel } from "@/settings/BackupDestinationPanel";
@@ -50,7 +53,7 @@ export function SettingsPage() {
     <SettingsDraftGuard title="Settings">
       <Page
         title="Settings"
-        meta={<Summary />}
+        meta={!onAccount && <Summary />}
         tabs={<Tabs label="Settings" tabs={settingsTabs} />}
       >
         <div className="@container/settings max-w-[60.5rem]">
@@ -62,30 +65,55 @@ export function SettingsPage() {
               Jump to Backup destination
             </Link>
           )}
-          <SettingsGroup>
-            {onNetwork ? (
-              <>
-                <DashboardDomainPanel />
-                <CloudflareConnectionPanel />
-              </>
-            ) : onAccount ? (
-              <>
-                <PasswordPanel />
-                <AuthenticatorPanel />
-              </>
-            ) : (
-              <>
-                <UpgradesPanel />
-                <BackupDestinationPanel />
-                <InstallationBackupKeysPanel />
-                <InstallationBackupsPanel />
-                <InstallationBackupVerificationPanel />
-              </>
-            )}
-          </SettingsGroup>
+          {onAccount ? (
+            <AccountSettings />
+          ) : (
+            <SettingsGroup>
+              {onNetwork ? (
+                <>
+                  <DashboardDomainPanel />
+                  <CloudflareConnectionPanel />
+                </>
+              ) : (
+                <>
+                  <UpgradesPanel />
+                  <BackupDestinationPanel />
+                  <InstallationBackupKeysPanel />
+                  <InstallationBackupsPanel />
+                  <InstallationBackupVerificationPanel />
+                </>
+              )}
+            </SettingsGroup>
+          )}
         </div>
       </Page>
     </SettingsDraftGuard>
+  );
+}
+
+function AccountSettings() {
+  const session = useCurrentSession();
+  useFocusAnchor();
+  return (
+    <>
+      <Link
+        to="#authenticator"
+        className="link mb-3 inline-flex min-h-8 items-center text-meta @min-[44rem]/settings:hidden"
+      >
+        Jump to two-factor sign-in
+      </Link>
+      {session.error ? (
+        <div className="mb-4">
+          <ReadError query={session} what="Account status" inline />
+        </div>
+      ) : session.isPending ? (
+        <Loading what="Account status" />
+      ) : null}
+      <div className="grid divide-y [--input:color-mix(in_srgb,var(--muted-foreground)_75%,var(--card))]">
+        <PasswordPanel session={session.data} />
+        <AuthenticatorPanel enabled={session.data?.authenticator_enabled} />
+      </div>
+    </>
   );
 }
 

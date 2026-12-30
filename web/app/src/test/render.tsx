@@ -55,7 +55,8 @@ export function renderApp(path: string, { api = {} }: { api?: Api } = {}) {
 // healthy Node, its bell nothing unseen and its version a Release, and Settings no
 // Dashboard Domain nor Cloudflare Connection, unless a test's api answers them otherwise.
 const liveSession: Api = {
-  "GET /api/v1/sessions/current": () => json<CurrentSession>({ username: "alice" }),
+  "GET /api/v1/sessions/current": () =>
+    json<CurrentSession>({ username: "alice", authenticator_enabled: true }),
   "GET /api/v1/node": () => json<Node>(aNode()),
   "GET /api/v1/notifications/unseen": () => json<UnseenNotifications>({ count: 0 }),
   "GET /api/v1/notifications": () => json<Notification[]>([]),

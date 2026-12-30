@@ -1156,6 +1156,7 @@ export interface SignInResponse {
  */
 export interface CurrentSession {
   username: string;
+  authenticator_enabled: boolean;
 }
 /**
  * PasswordChangeRequest is PUT /api/v1/sessions/current/password's body.

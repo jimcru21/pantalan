@@ -10,8 +10,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/pantalan/pantalan/internal/httpapi"
 )
 
 // The VM-only rows of the path × gate table: what containers can't show.
@@ -285,11 +283,7 @@ func upgradeFromPublished(t *testing.T, d Distro, previousTag string) {
 	if passwordOnly {
 		a := drillAPI{addr: addr, client: client}
 		a.request(t, "GET", "/api/v1/sessions/current", nil, beforeSession, http.StatusUnauthorized)
-		pending := authResponse[httpapi.SignInResponse](t,
-			adminPending(t, client, addr, "alice", first.AdminPassword), http.StatusAccepted)
-		if pending.Next != "enrollment" || !strings.Contains(r.Output(), "sudo pantalan admin enrollment-code") {
-			t.Fatal("first two-factor Upgrade did not require and explain enrollment")
-		}
+		authStatus(t, adminPending(t, client, addr, "alice", first.AdminPassword), http.StatusNoContent)
 	}
 	assertInstalled(t, n, installed{
 		Version:       tag,
@@ -318,10 +312,7 @@ func upgradeFromPublished(t *testing.T, d Distro, previousTag string) {
 		}
 		a := drillAPI{addr: addr, client: client}
 		a.request(t, "GET", "/api/v1/sessions/current", nil, beforeSession, http.StatusUnauthorized)
-		_, fresh := installerSignIn(t, n, client, addr, "alice", first.AdminPassword)
-		if len(fresh) != 10 {
-			t.Fatal("restored pre-MFA Local recovery point did not require fresh enrollment")
-		}
+		authStatus(t, adminPending(t, client, addr, "alice", first.AdminPassword), http.StatusNoContent)
 	}
 }
 

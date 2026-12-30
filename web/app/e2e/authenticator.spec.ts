@@ -112,14 +112,37 @@ test("enrolls and recovers two-factor sign-in under the production CSP", async (
   await code.fill(authenticatorCode(secret, authenticatorStep(enrollmentStep)));
   await code.press("Enter");
   await expect(page).toHaveURL("/settings/account");
-  await expect(
-    page.getByRole("region", { name: "Authenticator and recovery codes" }),
-  ).toBeVisible();
-  await expect(page.getByRole("region", { name: "Password", exact: true })).toBeVisible();
+  const twoFactor = page.getByRole("region", { name: "Two-factor sign-in" });
+  const passwordPanel = page.getByRole("region", { name: "Password", exact: true });
+  await expect(twoFactor).toBeVisible();
+  await expect(passwordPanel).toBeVisible();
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
-  await page.screenshot({ path: info.outputPath("account-phone.png"), fullPage: true });
+  const jump = page.getByRole("link", { name: "Jump to two-factor sign-in" });
+  await expect(jump).toBeVisible();
+  await jump.press("Enter");
+  await expect(page).toHaveURL("/settings/account#authenticator");
+  await expect(twoFactor.getByRole("heading", { name: "Two-factor sign-in" })).toBeFocused();
+  await expect(
+    twoFactor.getByRole("link", { name: "Authenticator recovery instructions" }),
+  ).toBeVisible();
+  await jump.scrollIntoViewIfNeeded();
+  await page.screenshot({
+    path: info.outputPath("account-phone.png"),
+    fullPage: true,
+    animations: "disabled",
+  });
   await page.setViewportSize({ width: 1200, height: 900 });
-  await page.screenshot({ path: info.outputPath("account-desktop.png"), fullPage: true });
+  await expect(jump).toBeHidden();
+  const currentPassword = passwordPanel.getByLabel("Current password", { exact: true });
+  await passwordPanel.getByRole("button", { name: "Show current password" }).press("Space");
+  await expect(currentPassword).toHaveAttribute("type", "text");
+  await passwordPanel.getByRole("button", { name: "Hide current password" }).press("Space");
+  await expect(currentPassword).toHaveAttribute("type", "password");
+  await page.screenshot({
+    path: info.outputPath("account-desktop.png"),
+    fullPage: true,
+    animations: "disabled",
+  });
   await page.getByRole("button", { name: /Notifications/ }).click();
   const panel = page.getByRole("dialog", { name: "Notifications" });
   const enrollmentNotice = panel.getByRole("listitem").filter({ hasText: enrollmentMessage });

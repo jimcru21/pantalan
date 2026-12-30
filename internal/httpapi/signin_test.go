@@ -151,8 +151,8 @@ func TestAThrottledSignInIsA429WithRetryAfterBeforeThePasswordIsChecked(t *testi
 	}
 
 	s.clock.advance(1500 * time.Millisecond)
-	if got := s.signIn("alice", password); got.status != http.StatusAccepted {
-		t.Errorf("the right password once the wait is over = %d, want 202", got.status)
+	if got := s.signIn("alice", password); got.status != http.StatusNoContent {
+		t.Errorf("the right password once the wait is over = %d, want 204", got.status)
 	}
 }
 

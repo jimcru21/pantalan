@@ -121,6 +121,12 @@ function SignInForm({ onNoAdmin }: { onNoAdmin: () => void }) {
     setStep({ kind: "password" });
   }
 
+  function openDashboard() {
+    // Forget what the pages cached before the session ended.
+    queryClient.removeQueries({ predicate: (q) => q.getObserversCount() === 0 });
+    void navigate(returnPath(location.search), { replace: true });
+  }
+
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (blocked) return;
@@ -138,10 +144,11 @@ function SignInForm({ onNoAdmin }: { onNoAdmin: () => void }) {
       setSetupComplete(false);
       action.run(
         (signal) => signIn({ username, password }, signal),
-        ({ challenge, next }) => {
-          if (next !== AdminAuthTOTP && next !== AdminAuthEnrollment)
+        (pending) => {
+          if (!pending) return openDashboard();
+          if (pending.next !== AdminAuthTOTP && pending.next !== AdminAuthEnrollment)
             throw new Error("Unexpected sign-in step");
-          setStep({ kind: next, challenge });
+          setStep({ kind: pending.next, challenge: pending.challenge });
         },
         (error) => {
           if (error instanceof ApiError && error.status === 403) onNoAdmin();
@@ -166,9 +173,7 @@ function SignInForm({ onNoAdmin }: { onNoAdmin: () => void }) {
             if (!result?.challenge) throw new Error("Missing setup confirmation");
             setStep({ kind: "codes", challenge: result.challenge, codes: result.codes });
           } else if (!result) {
-            // Forget what the pages cached before the session ended.
-            queryClient.removeQueries({ predicate: (q) => q.getObserversCount() === 0 });
-            void navigate(returnPath(location.search), { replace: true });
+            openDashboard();
           } else {
             throw new Error("Unexpected sign-in response");
           }
