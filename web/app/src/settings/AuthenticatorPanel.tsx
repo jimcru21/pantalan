@@ -9,7 +9,6 @@ import {
   disableAuthenticator,
   regenerateRecoveryCodes,
   setupAuthenticator,
-  useCurrentSession,
   useSetAuthenticatorEnabled,
   verifyAuthenticator,
 } from "@/api/sessions";
@@ -24,7 +23,8 @@ import {
 import { Field, focusFieldOf, FormAlert, inputClass } from "@/components/form";
 import { Spinner } from "@/components/spinner";
 import { Button } from "@/components/ui/button";
-import { useSettingsDraft } from "@/settings/SettingsDraftGuard";
+import { docs } from "@/lib/docs";
+import { useRecoveryCodesDraft, useSettingsDraft } from "@/settings/SettingsDraftGuard";
 import { SettingsSection } from "@/settings/SettingsSection";
 
 type AccountAction = "enable" | "replace" | "regenerate" | "disable";
@@ -34,16 +34,21 @@ type Step =
   | { kind: "setup"; setup: AuthenticatorSetupResponse }
   | { kind: "codes"; challenge?: string; codes: string[] };
 
-export function AuthenticatorPanel() {
+export function AuthenticatorPanel({ enabled }: { enabled: boolean | undefined }) {
   const [step, setStep] = useState<Step>();
   const [lastAction, setLastAction] = useState<AccountAction>();
   const [notice, setNotice] = useState("");
   const action = useAuthAction();
-  const session = useCurrentSession();
-  const enabled = session.data?.authenticator_enabled;
   const setEnabled = useSetAuthenticatorEnabled();
   const blocked = action.pending || action.wait > 0;
-  useSettingsDraft("authenticator", !!step);
+  const recoveryCodesDraft =
+    step?.kind === "codes" && !step.challenge
+      ? "unsaved"
+      : step?.kind === "regenerate" && action.pending
+        ? "rotating"
+        : undefined;
+  useSettingsDraft("authenticator", !!step && !recoveryCodesDraft);
+  useRecoveryCodesDraft(recoveryCodesDraft);
 
   function start(kind: AccountAction) {
     setNotice("");
@@ -116,11 +121,37 @@ export function AuthenticatorPanel() {
   const error = action.error;
   const retryLater = isRetryLater(error);
   const field = error instanceof ApiError ? error.field : undefined;
+  const staleSetup = !step && error instanceof ApiError && error.status === 409;
+  const setupProgress =
+    step?.kind === "enable" || step?.kind === "replace"
+      ? "Step 1 of 3: Confirm your identity"
+      : step?.kind === "setup"
+        ? "Step 2 of 3: Verify your authenticator"
+        : step?.kind === "codes" && step.challenge
+          ? "Step 3 of 3: Save recovery codes"
+          : undefined;
   return (
     <SettingsSection
       id="authenticator"
-      title="Authenticator and recovery codes"
-      description={<p>Add an authenticator code as a second step when you sign in.</p>}
+      title="Two-factor sign-in"
+      focusHeading
+      description={
+        <>
+          <p>Use an authenticator app as a second step when you sign in.</p>
+          {enabled === true && (
+            <p>
+              Lost your authenticator? Use your password and an unused recovery code on the sign-in
+              page. Without a code, recover access on the installation Node.
+            </p>
+          )}
+          {enabled === false && (
+            <p>
+              When you turn it on, save your recovery codes in case you lose your authenticator.
+            </p>
+          )}
+        </>
+      }
+      learn={{ href: docs.authenticatorRecovery, label: "Authenticator recovery instructions" }}
     >
       <div className="grid gap-3 px-4 py-3" data-sentry-block="">
         {retryLater ? (
@@ -131,9 +162,17 @@ export function AuthenticatorPanel() {
           field !== "currentCode" &&
           field !== "code" && (
             <FormAlert>
-              {error instanceof ApiError && error.status === 409
-                ? "This change expired or was superseded. Start again."
-                : "The Node could not complete this account change. Try again or check the Node."}
+              {staleSetup ? (
+                <>
+                  This setup expired or was replaced by another attempt. The authenticator and any
+                  recovery codes from this attempt weren’t activated.{" "}
+                  {lastAction === "replace"
+                    ? "This attempt didn’t change your existing authenticator or recovery codes. Choose Replace authenticator to start again."
+                    : "Choose Turn on two-factor sign-in to start again."}
+                </>
+              ) : (
+                "The Node could not complete this account change. Try again or check the Node."
+              )}
             </FormAlert>
           )
         )}
@@ -145,13 +184,10 @@ export function AuthenticatorPanel() {
         {enabled !== undefined && (
           <p className="text-meta">Two-factor sign-in is {enabled ? "on" : "off"}.</p>
         )}
+        {setupProgress && <p className="text-meta text-muted-foreground">{setupProgress}</p>}
         {!step ? (
           enabled === undefined ? (
-            session.isError ? (
-              <FormAlert>Could not load two-factor sign-in status.</FormAlert>
-            ) : (
-              <Spinner />
-            )
+            <p className="text-meta text-muted-foreground">Two-factor controls are unavailable.</p>
           ) : enabled ? (
             <div className="flex flex-wrap gap-2">
               <Button
@@ -169,7 +205,7 @@ export function AuthenticatorPanel() {
                 Regenerate recovery codes
               </Button>
               <Button
-                variant="secondary"
+                variant="danger"
                 autoFocus={lastAction === "disable" || lastAction === "enable"}
                 onClick={() => start("disable")}
               >
@@ -194,6 +230,13 @@ export function AuthenticatorPanel() {
               codes={step.codes}
               disabled={blocked}
               pending={action.pending}
+              submitLabel={
+                !step.challenge
+                  ? "Finish saving recovery codes"
+                  : lastAction === "enable"
+                    ? "Turn on two-factor sign-in"
+                    : "Replace authenticator"
+              }
               onSaved={() => {
                 const challenge = step.challenge;
                 if (!challenge) {
@@ -222,12 +265,11 @@ export function AuthenticatorPanel() {
             className="grid gap-3"
             onSubmit={(event) => verify(event, step.setup)}
           >
+            <h3 ref={focusSetupHeading} tabIndex={-1} className="text-sm font-semibold">
+              Add Pantalan to your authenticator app
+            </h3>
             <AuthenticatorKey setup={step.setup} />
-            <AuthCodeField
-              label="New authenticator code"
-              autoFocus
-              error={authFieldError(error, "code")}
-            />
+            <AuthCodeField label="New authenticator code" error={authFieldError(error, "code")} />
             <Button type="submit" disabled={blocked} className="justify-self-start">
               {action.pending && <Spinner />}
               Verify new authenticator
@@ -273,7 +315,9 @@ export function AuthenticatorPanel() {
               type="submit"
               disabled={blocked}
               className="justify-self-start"
-              variant={step.kind === "disable" ? "dangerConfirm" : "primary"}
+              variant={
+                step.kind === "disable" || step.kind === "regenerate" ? "dangerConfirm" : "primary"
+              }
               data-agent-confirm={
                 step.kind === "disable"
                   ? "Turns off two-factor sign-in and revokes all recovery codes."
@@ -287,7 +331,7 @@ export function AuthenticatorPanel() {
                 {
                   enable: "Set up authenticator",
                   replace: "Set up new authenticator",
-                  regenerate: "Generate new codes",
+                  regenerate: "Replace recovery codes",
                   disable: "Confirm turn off",
                 }[step.kind]
               }
@@ -310,4 +354,8 @@ export function AuthenticatorPanel() {
       </div>
     </SettingsSection>
   );
+}
+
+function focusSetupHeading(heading: HTMLHeadingElement | null) {
+  heading?.focus();
 }

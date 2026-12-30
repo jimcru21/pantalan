@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -34,6 +35,9 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { cn } from "@/lib/utils";
 import { useTheme } from "@/use-theme";
 import favicon from "@/favicon.svg";
+
+type SignOutGuard = (signOut: () => void) => void;
+export type RegisterSignOutGuard = (guard: SignOutGuard) => () => void;
 
 // A sidebar entry: a page link, or a button in the footer.
 const navItem = cn(
@@ -116,6 +120,13 @@ export function Shell({
     lastPage.current = page;
     document.getElementById("main")?.focus({ preventScroll: true });
   }, [page]);
+  const signOutGuard = useRef<SignOutGuard | null>(null);
+  const registerSignOutGuard = useCallback((guard: SignOutGuard) => {
+    signOutGuard.current = guard;
+    return () => {
+      signOutGuard.current = null;
+    };
+  }, []);
   // Ends the session on the server, so the cookie can't be reused; only
   // then is the Admin signed out.
   const signOut = useMutation({
@@ -247,7 +258,11 @@ export function Shell({
             <button
               type="button"
               disabled={signOut.isPending}
-              onClick={() => signOut.mutate()}
+              onClick={() => {
+                const guard = signOutGuard.current;
+                if (guard) guard(() => signOut.mutate());
+                else signOut.mutate();
+              }}
               className={cn(entry, "w-full cursor-pointer text-left")}
             >
               <LogOut aria-hidden className="size-4.5 flex-none" />
@@ -277,7 +292,7 @@ export function Shell({
         <RecoveryBanner />
         {pending && <pending.Pending mainId={mainId} title={pending.title} />}
         <div hidden={!!pending}>
-          <Outlet />
+          <Outlet context={registerSignOutGuard} />
         </div>
       </div>
       {signOut.isError && (

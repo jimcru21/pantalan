@@ -3,7 +3,7 @@ import { useLocation } from "react-router";
 
 /**
  * On a page opened at an anchor (#source), scrolls to the element with
- * that ID and focuses its first field, once it has one. `ready`: false
+ * that ID and focuses its marked heading or first field, once it has one. `ready`: false
  * while what comes above the anchor still loads and would push it down.
  */
 export function useFocusAnchor(ready = true) {
@@ -14,7 +14,7 @@ export function useFocusAnchor(ready = true) {
     panel.scrollIntoView?.({ block: "start" });
     const focusFirst = () => {
       const field = panel.querySelector<HTMLElement>(
-        ":is(input, select, textarea):not([hidden], [type=hidden], :disabled)",
+        "[data-anchor-focus], :is(input, select, textarea):not([hidden], [type=hidden], :disabled)",
       );
       field?.focus({ preventScroll: true });
       return !!field;

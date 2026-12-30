@@ -1,6 +1,7 @@
 import type { ComponentProps, ReactNode } from "react";
 import { ReadError } from "@/components/read-error";
 import { Loading } from "@/components/spinner";
+import { cn } from "@/lib/utils";
 
 /**
  * One setting on the Settings page: its title and what it does on the left,
@@ -15,6 +16,7 @@ export function SettingsSection({
   description,
   learn,
   api,
+  focusHeading,
   children,
 }: {
   id: string;
@@ -22,16 +24,25 @@ export function SettingsSection({
   description: ReactNode;
   learn?: { href: string; label: string };
   api?: string;
+  focusHeading?: boolean;
   children: ReactNode;
 }) {
   return (
     <section
       id={id}
       aria-labelledby={`${id}-title`}
-      className="grid scroll-mt-6 grid-cols-[minmax(0,1fr)] gap-y-3 py-6 first:pt-0 last:pb-0 @min-[44rem]/settings:grid-cols-[minmax(0,1fr)_minmax(0,2.5fr)] @min-[44rem]/settings:gap-x-6"
+      className={cn(
+        "grid scroll-mt-6 grid-cols-[minmax(0,1fr)] gap-y-3 py-6 first:pt-0 last:pb-0 @min-[44rem]/settings:grid-cols-[minmax(0,1fr)_minmax(0,2.5fr)] @min-[44rem]/settings:gap-x-6",
+        focusHeading && "scroll-mt-[calc(var(--top-bar-height)+var(--shell-inset)+1rem)]",
+      )}
     >
       <div className="grid max-w-prose content-start gap-1.5 wrap-anywhere">
-        <h2 id={`${id}-title`} className="m-0 text-sm font-semibold">
+        <h2
+          id={`${id}-title`}
+          className="m-0 text-sm font-semibold"
+          tabIndex={focusHeading ? -1 : undefined}
+          data-anchor-focus={focusHeading || undefined}
+        >
           {title}
         </h2>
         <div className="grid gap-2 text-meta text-muted-foreground [&_p]:m-0">

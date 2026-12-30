@@ -8,7 +8,7 @@ import { ApiError } from "@/api/client";
 import { cn } from "@/lib/utils";
 
 const control =
-  "w-full rounded-sm border bg-card px-2.75 py-2.25 outline-none focus:border-primary focus:ring-3 focus:ring-ring/30 placeholder:text-muted-foreground aria-invalid:border-destructive aria-invalid:focus:ring-destructive-soft";
+  "w-full rounded-sm border border-input bg-card px-2.75 py-2.25 outline-none focus:border-primary focus:ring-3 focus:ring-ring/30 placeholder:text-muted-foreground aria-invalid:border-destructive aria-invalid:focus:ring-destructive-soft";
 
 /** Classes for a text <input> (or <select>) inside a Field. */
 export const inputClass = control;
