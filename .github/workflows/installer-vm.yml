@@ -27,6 +27,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   vm:
@@ -38,7 +39,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        distro: [debian-12, debian-13, ubuntu-24.04, ubuntu-26.04]
+        distro: [debian-12]
     env:
       INSTALLTEST_DISTROS: ${{ matrix.distro }}
       INSTALLTEST_VM_DIR: /var/lib/libvirt/images/pantalan-installtest
@@ -110,5 +111,36 @@ jobs:
           } >> "$GITHUB_ENV"
           ls -l "$RUNNER_TEMP/release"
 
-      - name: Installer VM paths
-        run: make installtest-vm
+      - name: Fetch the failed run's exact assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 52699484340 --name qualification-baseline --dir "$RUNNER_TEMP/baseline"
+          gh run download 52699484340 --name release-assets --dir "$RUNNER_TEMP/release"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: web/app/.nvmrc
+      - name: Provision Chromium
+        working-directory: web/app
+        run: |
+          npm ci --ignore-scripts
+          npx playwright install --with-deps chromium
+      - name: Report only sanitized drill failure locations
+        env:
+          INSTALLTEST_SUBSTRATE: vm
+          INSTALLTEST_RELEASE_TAG: v1.0.0
+          INSTALLTEST_QUALIFICATION_BASELINE: v0.22.0
+        run: |
+          export INSTALLTEST_QUALIFICATION_BASELINE_DIR="$RUNNER_TEMP/baseline"
+          export INSTALLTEST_RELEASE_DIR="$RUNNER_TEMP/release"
+          trace="$RUNNER_TEMP/drill.jsonl"
+          go test -tags installtest -count=1 -timeout=95m -run '^TestVMReleaseQualification$' -json ./deploy/installtest >"$trace" || {
+            jq -rs '
+              [.[] | select(.Action == "fail") | .Test] as $failed
+              | .[] | select(.Action == "output" and (.Test as $test | $failed | index($test)))
+              | .Output
+              | (capture("^\\s*(?<site>[a-zA-Z0-9_]+\\.go:[0-9]+):").site,
+                 match("qualification-pass: [a-z0-9-]+|HTTP [0-9]{3}, want [0-9]{3}|Node setup = \"[a-z]+\"|missing (app|build) Node registration|context deadline exceeded|permission denied|no space left on device|connection refused|429 Too Many Requests").string)
+            ' "$trace" | tail -65
+            exit 1
+          }
