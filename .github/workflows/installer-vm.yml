@@ -140,7 +140,7 @@ jobs:
               | .[] | select(.Action == "output" and (.Test as $test | $failed | index($test)))
               | .Output
               | (capture("^\\s*(?<site>[a-zA-Z0-9_]+\\.go:[0-9]+):").site,
-                 match("qualification-pass: [a-z0-9-]+|HTTP [0-9]{3}, want [0-9]{3}|Node setup = \"[a-z]+\"|missing (app|build) Node registration|context deadline exceeded|permission denied|no space left on device|connection refused|429 Too Many Requests").string)
+                 match("qualification-pass: [a-z0-9-]+|diagnostic: deploying (git|image|stopped)|HTTP [0-9]{3}, want [0-9]{3}|context deadline exceeded|permission denied|no space left on device|connection refused|[Tt]oo [Mm]any [Rr]equests|toomanyrequests|[Rr]ate [Ll]imit|[Dd]ockerfile parse error|unknown instruction: [A-Z_]+|invalid reference format|failed to solve|failed to calculate checksum|failed to push|failed to authorize|not found|pull access denied|TLS handshake timeout|execut(e|ing)|unhealthy|exec format error|health check|image not known|OCI runtime create failed|exit (code|status) [0-9]+|failed to create|failed to start|failed to build|failed to resolve|failed to clone|failed to read|rpc error|no such file or directory").string)
             ' "$trace" | tail -65
             exit 1
           }

@@ -197,6 +197,7 @@ func qualifyPopulated(t *testing.T, d Distro, baseline string) {
  chown pantalan:pantalan "$dir/qualification.example.test"
  rm /run/qual.key`)
 	api.request(t, "POST", gitApp+"/domains", httpapi.AddDomainRequest{Hostname: host, CertificateAuthority: domain.AuthorityLetsEncryptStaging}, nil, 201)
+	t.Log("diagnostic: deploying git")
 	dep := api.deploy(t, gitApp)
 	if !strings.Contains(api.request(t, "GET", gitApp+"/deployments/"+dep+"/log", nil, nil, 200), "==> building on the Build Node") {
 		t.Fatal("baseline Git build did not use Build Node")
@@ -209,10 +210,12 @@ func qualifyPopulated(t *testing.T, d Distro, baseline string) {
 	imageApp := makeApp(image)
 	const remoteHost = "remote-qualification.example.test"
 	api.request(t, "POST", imageApp+"/domains", httpapi.AddDomainRequest{Hostname: remoteHost, CertificateAuthority: domain.AuthorityNone}, nil, 201)
+	t.Log("diagnostic: deploying image")
 	imageDep := api.deploy(t, imageApp)
 	imageContainer := sh(t, remote, "docker ps --no-trunc -q --filter label=pantalan.deployment="+shellQuote(imageDep))
 	image.Name = "qualification-stopped"
 	stoppedApp := makeApp(image)
+	t.Log("diagnostic: deploying stopped")
 	stoppedDep := api.deploy(t, stoppedApp)
 	api.request(t, "POST", stoppedApp+"/stop", nil, nil, 200)
 	probe := makeApp(httpapi.CreateAppRequest{NodeID: domain.FirstNodeID, Name: "qualification-rebuild", RepoURL: repo, Port: 8080})
