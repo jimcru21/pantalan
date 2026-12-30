@@ -33,13 +33,24 @@ func TestInstallationBackupVerificationAPI(t *testing.T) {
 			t.Fatalf("%s %s: got %d %s, want %d containing %q", method, suffix, got.status, got.body, code, want)
 		}
 		var status domain.InstallationBackupVerification
-		if code == http.StatusOK && json.Unmarshal([]byte(got.body), &status) != nil {
-			t.Fatalf("invalid status JSON: %s", got.body)
+		if code == http.StatusOK {
+			if err := json.Unmarshal([]byte(got.body), &status); err != nil {
+				t.Fatalf("invalid status JSON: %s", got.body)
+			}
 		}
 		return status
 	}
+	requireStatus := func(status domain.InstallationBackupVerification, reason string) {
+		t.Helper()
+		if status.Valid != (reason == "") || status.Reason != reason {
+			t.Fatalf("status = %+v, want valid=%t and reason=%q", status, reason == "", reason)
+		}
+	}
 	status := func(want string) domain.InstallationBackupVerification {
-		return call(http.MethodGet, "", "", 200, want)
+		t.Helper()
+		got := call(http.MethodGet, "", "", http.StatusOK, "")
+		requireStatus(got, want)
+		return got
 	}
 	for _, req := range []struct{ method, suffix string }{{"GET", ""}, {"PUT", "/verifier"}, {"POST", ""}} {
 		if got := s.do(req.method, path+req.suffix, `{}`); got.status != 401 {
@@ -52,9 +63,7 @@ func TestInstallationBackupVerificationAPI(t *testing.T) {
 			t.Fatalf("cross-site %s %s: %d", req.method, req.suffix, got.status)
 		}
 	}
-	if status("verifier_not_registered").Valid {
-		t.Fatal("no verifier but verification reported valid")
-	}
+	status("verifier_not_registered")
 	newKey := func() (string, ed25519.PrivateKey) {
 		t.Helper()
 		public, private, err := ed25519.GenerateKey(nil)
@@ -70,7 +79,13 @@ func TestInstallationBackupVerificationAPI(t *testing.T) {
 	public, private := newKey()
 	change := func(revision int, public string, code int, want string) domain.InstallationBackupVerification {
 		t.Helper()
-		return call(http.MethodPut, "/verifier", marshal(map[string]any{"previous_revision": revision, "public_key": public}), code, want)
+		body := marshal(map[string]any{"previous_revision": revision, "public_key": public})
+		if code != http.StatusOK {
+			return call(http.MethodPut, "/verifier", body, code, want)
+		}
+		got := call(http.MethodPut, "/verifier", body, code, "")
+		requireStatus(got, want)
+		return got
 	}
 	change(0, kit.RecoveryKey, 400, `"field":"public_key"`)
 	registered := change(0, public, 200, "receipt_missing")
@@ -91,14 +106,20 @@ func TestInstallationBackupVerificationAPI(t *testing.T) {
 		t.Helper()
 		return call(http.MethodPost, "", marshal(receipt), code, want)
 	}
+	unsupported := payload
+	unsupported.Version = 2
+	post(sign(unsupported, private), 400, `"field":"receipt"`)
+	status("receipt_missing")
+
 	atBoundary := sign(payload, private)
-	if !post(atBoundary, 200, `"valid":true`).Valid {
-		t.Fatal("exactly 24 hours should be accepted")
+	if got := post(atBoundary, 200, `"valid":true`); !got.Valid || got.Reason != "" || got.Receipt == nil ||
+		got.Receipt.Version != 1 || got.Receipt.ArtifactDigest != payload.ArtifactDigest {
+		t.Fatalf("a version 1 receipt exactly 24 hours old should be accepted and returned: %+v", got)
 	}
 	tampered := atBoundary
 	tampered.Payload.ArtifactDigest = "sha256:" + strings.Repeat("34", 32)
 	post(tampered, 400, "signature does not match")
-	if current := status(`"valid":true`); current.Receipt == nil || current.Receipt.ArtifactDigest != payload.ArtifactDigest {
+	if current := status(""); current.Receipt == nil || current.Receipt.ArtifactDigest != payload.ArtifactDigest {
 		t.Fatal("rejected import displaced accepted verification")
 	}
 	s.clock.advance(time.Nanosecond)
@@ -131,7 +152,7 @@ func TestInstallationBackupVerificationAPI(t *testing.T) {
 	fresh := sign(payload, private)
 	post(fresh, 200, `"valid":true`)
 	s.restartWithReopenedStore()
-	status(`"valid":true`)
+	status("")
 	newPublic, newPrivate := newKey()
 	change(0, newPublic, 409, "changed")
 	replaced := change(registered.VerifierRevision, newPublic, 200, "receipt_missing")

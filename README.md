@@ -169,17 +169,19 @@ In the Dashboard:
 
 ### Through the API
 
-The same steps, for scripts. **1. Get your Admin Token** (on the server):
+The same steps, for scripts. See the [Automation API guide](docs/automation-api.md)
+and [OpenAPI contract](docs/openapi-v1.json) for the supported operations.
+
+**1. Load your Admin Token** from your secret store into `TOKEN`. On an
+installed Node it is stored as `PANTALAN_ADMIN_TOKEN` in
+`/etc/pantalan/pantalan.env`. Keep it out of shell history and logs.
+
+**2. Set the API address** to your trusted HTTPS endpoint. Use a
+[Dashboard Domain](docs/administration.md#dashboard-domain) or configure the
+client to trust the [Dashboard certificate](docs/administration.md#dashboard-certificate).
 
 ```sh
-sudo grep PANTALAN_ADMIN_TOKEN /etc/pantalan/pantalan.env
-```
-
-**2. Set two shortcuts** (on the server, or anywhere that can reach it):
-
-```sh
- TOKEN='your-admin-token'
- API='https://203.0.113.10:8443/api/v1' # replace with your Dashboard address
+API='https://pantalan.example.com/api/v1' # replace with your Dashboard address
 ```
 
  **3. Create a Project, then the app in it.** Replace `<project-id>` with
@@ -187,9 +189,10 @@ sudo grep PANTALAN_ADMIN_TOKEN /etc/pantalan/pantalan.env
  returned by the second:
 
 ```sh
- curl -sk "$API/projects" -H "Authorization: Bearer $TOKEN" -d '{"name": "demo"}'
- curl -sk "$API/apps" \
-  -H "Authorization: Bearer $TOKEN" \
+ curl -sS "$API/projects" -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' -d '{"name": "demo"}'
+ curl -sS "$API/apps" \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   -d '{
     "project_id": "<project-id>",
     "name": "hello",
@@ -198,8 +201,9 @@ sudo grep PANTALAN_ADMIN_TOKEN /etc/pantalan/pantalan.env
     "port": 8080
   }'
  APP_ID='your-app-id'
- curl -sk "$API/apps/$APP_ID/domains" \
-  -H "Authorization: Bearer $TOKEN" -d '{"hostname": "hello.example.com"}'
+ curl -sS "$API/apps/$APP_ID/domains" \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"hostname": "hello.example.com"}'
 ```
 
  Every app belongs to a Project. App responses list its domains in
@@ -216,14 +220,14 @@ line is refused with its line number. They take effect on the next
 Deployment:
 
 ```sh
- jq -Rs '{env: .}' .env | curl -sk -X PUT "$API/apps/$APP_ID/env" \
-  -H "Authorization: Bearer $TOKEN" -d @-
+ jq -Rs '{env: .}' .env | curl -sS -X PUT "$API/apps/$APP_ID/env" \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d @-
 ```
 
 **4. Deploy it:**
 
 ```sh
- curl -sk -X POST "$API/apps/$APP_ID/deployments" -H "Authorization: Bearer $TOKEN"
+ curl -sS -X POST "$API/apps/$APP_ID/deployments" -H "Authorization: Bearer $TOKEN"
 ```
 
 To deploy a specific branch, tag or commit, send `{"ref": "<branch|tag|sha>"}`
@@ -234,95 +238,17 @@ as the body.
 
 ```sh
  DEPLOYMENT_ID='your-deployment-id'
- curl -sk "$API/apps/$APP_ID/deployments" -H "Authorization: Bearer $TOKEN" # status
- curl -sk "$API/apps/$APP_ID/deployments/$DEPLOYMENT_ID/log" -H "Authorization: Bearer $TOKEN"
- curl -skN "$API/apps/$APP_ID/deployments/$DEPLOYMENT_ID/log/stream" -H "Authorization: Bearer $TOKEN"
- curl -skN "$API/apps/$APP_ID/log/stream" -H "Authorization: Bearer $TOKEN" # App Log, once live
+ curl -sS "$API/apps/$APP_ID/deployments/$DEPLOYMENT_ID" -H "Authorization: Bearer $TOKEN" # status
+ curl -sS "$API/apps/$APP_ID/deployments/$DEPLOYMENT_ID/log" -H "Authorization: Bearer $TOKEN"
+ curl -sSN "$API/apps/$APP_ID/deployments/$DEPLOYMENT_ID/log/stream" -H "Authorization: Bearer $TOKEN"
+ curl -sSN "$API/apps/$APP_ID/log/stream" -H "Authorization: Bearer $TOKEN" # App Log, once live
 ```
 
-A Deployment goes `queued` → `building` → `starting` → `live`. If the new
-version fails its health check, it's marked `failed` and the old one keeps
-serving. An app with no domain that serves it (none at all, or only
-redirects) skips the HTTP health check: it goes live once its container has
-kept running for a few seconds. One whose serving domains are all off is
-still checked.
+See [track Deployments](docs/automation-api.md#track-deployments-and-database-backups)
+and [follow streams](docs/automation-api.md#follow-streams) for status and
+reconnect behavior.
 
  **6. Open it:** visit `https://hello.example.com` once its certificate is issued.
-
-> [!NOTE]
- > `-k` skips certificate verification. Use it only on a trusted network
- > with the self-signed Dashboard listener. For scripts, use a
- > [Dashboard Domain](docs/administration.md#dashboard-domain) and drop `-k`.
-
-<details>
- <summary><b>Common API endpoints</b></summary>
-
-All under `/api/v1`, with `Authorization: Bearer <Admin Token>`.
-
-| Method | Path | What it does |
-|---|---|---|
-| `GET` `POST` | `/projects` | List Projects, or create one (`{"name": "demo"}`) |
-| `GET` `PUT` `DELETE` | `/projects/{id}` | Get, rename or delete a Project (`409` while it still has Apps or Databases) |
-| `GET` | `/apps` | List apps, each with its latest Deployment (`latest_deployment`, missing before the first); `?project_id=<id>` lists only that Project's |
- | `POST` | `/apps` | Create an app. Set `node_id` if more than one App Node is eligible |
-| `GET` | `/apps/{id}` | Get one app |
-| `PUT` | `/apps/{id}` | Change an app's settings (`name`, `repo_url`, `branch`, `build_type`, `port`; env vars, domains, ID and creation time stay). Takes effect on the next Deployment; it doesn't start one |
-| `DELETE` | `/apps/{id}` | Delete an app: its container, images, routes, domains, Volumes and their files, Deployment Logs and Deployments go too (`204`; `409` while a Deployment of it is queued, building or starting) |
-| `POST` | `/apps/{id}/domains` | Add a domain (`{"hostname": "shop.example.com"}`, a bare hostname, stored lowercase) and answer the app (`201`). It serves the live Deployment at once; `409` if any app has the hostname already, in any case. With `"redirect_to": "<hostname>"` it redirects there instead, with a `308` to `<hostname>` and the same path and query, over `https://` when that domain has a Certificate and `http://` otherwise; the target must be a domain of the same app that serves it (`400` otherwise) |
-| `PATCH` | `/apps/{id}/domains/{hostname}` | Change a domain and answer the app: `redirect_to` re-points it, or makes it serve when `""`; `enabled` turns it on or off. A domain that's off answers `404` like an unknown host, but stays the app's, so no other app can add it. New domains are on. Takes effect at once. Making a domain that a redirect that's on points to a redirect, or turning it off, is refused with a `409` naming the redirects to change first |
-| `POST` | `/apps/{id}/domains/{hostname}/certificate/retry` | Request a domain's failed certificate again now and answer the app. A failed request is retried on its own after 5 minutes, then each time twice as long, up to an hour, forever (`certificate.next_retry_at` says when); this and any change that should yield a certificate retry at once and start the delays over. Refused with a `409` for a domain that's off or on `none` |
-| `DELETE` | `/apps/{id}/domains/{hostname}` | Remove a domain and answer the app. It stops serving at once, and another app may then add it. Removing a domain that a redirect that's on points to is refused with a `409` naming the redirects to change first |
-| `GET` | `/apps/{id}/volumes` | An app's Volumes, oldest first, each with `storage_used` (bytes its files take; reading it takes about a second per Volume) and `removed` |
-| `POST` | `/apps/{id}/volumes` | Add a Volume (`{"path": "/data"}`) and answer the app (`201`). The next Deployment mounts it; an empty one starts with the image's files there. The path must be absolute and clean, of letters, digits and `. _ - @ + ~`, outside `/proc`, `/sys` and `/dev` (`400` otherwise), and must not overlap another of the app's Volumes (`409`). Volumes are not backed up |
-| `PATCH` | `/apps/{id}/volumes/{volume-id}` | Change a Volume and answer the app: `path` moves it, its files with it, on the next Deployment; `"removed": false` undoes a removal before the next Deployment deletes its files |
-| `DELETE` | `/apps/{id}/volumes/{volume-id}` | Remove a Volume and answer the app. The next Deployment doesn't mount it, and its files are deleted once that Deployment is live; a failed Deployment deletes nothing |
-| `GET` | `/apps/{id}/env` | An app's env vars, as dotenv text: `{"env": "KEY=value\n..."}`, sorted by name. The only response with env values |
-| `PUT` | `/apps/{id}/env` | Replace an app's env vars (`{"env": "<dotenv text>"}`; blank and `#` lines ignored, a bad line refused with its line number). Takes effect on the next Deployment; it doesn't start one |
-| `GET` | `/apps/{id}/deployments` | List an app's Deployments |
-| `POST` | `/apps/{id}/deployments` | Deploy (optional `ref` and boolean `no_cache`). `no_cache: true` reruns build steps for this Git Deployment only, without clearing package caches or forcing base Image pulls; Image Apps reject it (`400`) |
-| `GET` | `/apps/{id}/deployments/{deployment-id}` | One Deployment: its ref, commit, image, timing, status and error. Git Deployments can also report `image_id`, `image_retained`, `rollback_available` (eligible to try, not a live check) and `rollback_of` |
-| `POST` | `/apps/{id}/deployments/{deployment-id}/redeploy` | Rebuild that Deployment's Git commit or pull its Image digest (`409` if it never resolved a revision) |
-| `POST` | `/apps/{id}/deployments/{deployment-id}/rollback` | Queue a [Deployment rollback](docs/administration.md#roll-back-a-git-app) to a successful Git-built image (`202`; `409` if the target is ineligible) |
-| `POST` | `/apps/{id}/deployments/{deployment-id}/cancel` | Cancel a queued or building Deployment, answering with it once it has ended `cancelled` (`409` once it is starting or has ended) |
-| `GET` | `/apps/{id}/deployments/{deployment-id}/log` | A Deployment's whole Deployment Log, as plain text |
-| `GET` | `/apps/{id}/deployments/{deployment-id}/log/stream` | The Deployment Log as Server-Sent Events: the last 256 KiB, then live until the Deployment is live, failed or cancelled (`done`, data: the status; `deleted` if its App is deleted meanwhile). Each event's `id` is a byte offset; send it back as `Last-Event-ID` to resume |
-| `GET` | `/apps/{id}/log/stream` | The App Log (the live container's stdout and stderr) as Server-Sent Events: the last 200 lines, then live. Ends with `done`: `replaced` once a new Deployment replaces the container, `stopped` once the Admin stopped the App, or at once `no-live-deployment`. Send the last event's `id` back as `Last-Event-ID` to go on after it |
-| `GET` | `/apps/{id}/stats` | The live container's memory and CPU |
- | `GET` `PUT` | `/apps/{id}/http-access-log` | Read recent proxy requests and capture status, or turn capture on or off with `{"enabled": true}` or `{"enabled": false}`. Capture is off by default |
- | `POST` | `/apps/{id}/move` | Move an App without Volumes to another App Node (`{"node_id": "..."}`). A deployed App keeps serving on its original Node until the move succeeds |
-| `GET` | `/apps/{id}/usage?range=1h\|24h\|7d` | The App's Usage history: CPU (averaged), memory (highest), and Traffic: requests and 5xx (summed) and p95 ms (highest), in 60, 288 or 336 groups, oldest first, `null` where there is no point; `no_limit`, the Deployments that went live and the Crashes (exit code, or out of memory) in the range |
-| `POST` | `/apps/{id}/stop`, `/start`, `/restart` | Stop the live container (it stays stopped across restarts of Pantalan), start it again, or restart it with no new Deployment |
-| `DELETE` | `/apps/{id}/out-of-memory` | Dismiss the App's out-of-memory notice |
-| `GET` | `/deployments/{id}/logs` | The Deployment Log by the Deployment's ID alone (older address, kept for scripts): byte for byte as written, colour codes and `\r` included |
-| `GET` `POST` | `/databases` | List Databases (`?project_id=`), or create a PostgreSQL, MariaDB or Redis one at a Size. Set `node_id` to an eligible App Node, or omit it when only one is eligible. The assignment cannot change. Redis takes `persistence` (fixed at creation) and no `username` or `database_name`. |
-| `GET` `DELETE` | `/databases/{id}` | Get or delete a Database; `/connection`, `/storage`, `/stats`, `/usage?range=` and `/log/stream` under it read its Connection URL, disk use, usage now, Usage history (as an App's, with open connections (highest) and data size (last) per group, and its Size's `max_connections`) and Database Log |
-| `POST` | `/databases/{id}/stop`, `/start`, `/restart`, `/password` | Run it, or change its password |
-| `PUT` | `/databases/{id}/size`, `/backup-schedule` | Change its Size, or its daily Backup and how many to keep (not a Redis one's: it has no Backups) |
-| `GET` `POST` | `/databases/{id}/backups` | List Backups, or back up now; under `/backups/{backup-id}`: `GET /download`, `DELETE`, `POST /restore`. A Redis Database has none: `409` |
-| `GET` | `/databases/{id}/admin-tool` | Redirect to the Project's pgAdmin or phpMyAdmin (Redis has no admin tool: `409`) on the admin tools' port, which lets in only a signed-in Dashboard session |
-| `GET` `POST` | `/github-connections` | List or make GitHub Connections; `/{id}/repositories` and `/{id}/repositories/{owner}/{repo}/branches` list what one reaches |
-| `GET` | `/notifications` | Notifications, newest first; `/unseen` counts them, `POST /seen` marks them seen, `POST /clear` removes the Notifications named in `{"ids":[...]}`, `/stream` follows them live, `/webhook` reads or sets the Notification Webhook |
-| `GET` | `/node` | The Node's health, with Pantalan's own CPU and memory (`host.pantalan`, its cgroup's, or `host.pantalan_error`); `/node/docker` and `/node/events` go deeper |
-| `GET` | `/node/containers` | All containers as an array, or with `?page=` a page, newest first. With paging, `q` searches names, images and IDs; `state=running\|not-running\|trouble` filters by state |
-| `GET` | `/node/images` | All images as an array, or with `?page=` a page, newest first. With paging, `q` searches repository:tags and IDs; `state=unused` shows only unused images, and `sort=size` puts the largest first |
-| `GET` | `/node/usage?range=1h\|24h\|7d` | The Node's Usage history, grouped as an App's: CPU (share of all CPUs) and load (averaged), memory and each disk the Node health panel shows (highest) |
- | `GET` `POST` | `/nodes` | List Nodes or start setting up an App or Build Node (`role`: `app` or `build`, plus `host`, `ssh_port`, `ssh_user`, `agent_address`; `202`, before setup ends). `/nodes/new` gives Pantalan's SSH public key and suggested address |
-| `GET` `DELETE` | `/nodes/{id}` | Get or remove a Node; `POST /setup` sets it up again, `/setup/stream` follows its setup log, `/usage?range=` reads its Usage history. `GET /firewall` reads its Firewall, `PUT /firewall` turns it on or off, `POST /firewall/rules` opens a port, and `PUT` and `DELETE /firewall/rules/{rule}` edit and close one |
-| `GET` `POST` | `/ssh-keys` | List saved SSH keys, or save one under a name; `DELETE /ssh-keys/{id}` deletes it |
-| `GET` `POST` | `/installation-backup-verification` | Read current verification status or submit a [signed Verification receipt](docs/administration.md#submit-a-verification-receipt) |
-| `PUT` | `/installation-backup-verification/verifier` | Register, replace or revoke the independent verifier's public key; see the [request format](docs/administration.md#submit-a-verification-receipt) |
-
-Container and image pages answer `{"items": [...], "total": 42, "page": 1, "page_size": 25}`.
-Search ignores case, and sort ties use ascending ID. Page numbers start at 1;
-numbers past the end return the last page, or page 1 when nothing matches.
-
-Errors answer `{"error": "..."}`. When the error is about one field of the
-body (a `400`, or a `409` for a hostname another app has), it also names it:
-`{"error": "port must be between 1 and 65535, or 0 to detect it", "field": "port"}`.
-
-`GET /healthz` needs no credentials and answers `200` when the service is up.
-
-</details>
 
 ## 🪝 Push to deploy
 
@@ -418,6 +344,7 @@ Settings live in `/etc/pantalan/pantalan.env`. After changing one, run
 |---|---|
 | [Installation](docs/installation.md) | Install flags, what the installer changes, firewall, upgrade, rollback, uninstall, verifying releases |
 | [Administration](docs/administration.md) | The Admin account, sign-in rules, the Dashboard certificate, all settings |
+| [Automation API](docs/automation-api.md) | v1 behavior, compatibility, the [OpenAPI contract](docs/openapi-v1.json) and [migration from v0.22.0](docs/automation-api-migration.md) |
 | [Development](docs/development.md) | Running Pantalan locally, testing the installer, releasing, code layout |
 | [Architecture](docs/architecture.md) | How Pantalan is built and how a Deployment works |
 | [Changelog](CHANGELOG.md) | What changed in each release, and how to upgrade |

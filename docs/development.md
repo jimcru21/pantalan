@@ -205,11 +205,13 @@ Admin made by `pantalan admin create`, and stops it at the end. Every test
 fails if the browser's console reports a CSP violation. CI runs them in
 the `smoke` job; they aren't part of `make check`.
 
-On pull requests and pushes to `main`, CI selects checks from the complete
-diff. Documentation-only changes skip the test jobs. Dashboard-only changes
-skip the installer matrix, and changes limited to Go unit tests skip browser
-and installer tests. Mixed changes run the combined checks; unrecognized
-paths or an unavailable diff run all checks, as do release tags.
+The Automation API contract gate always runs, including for documentation
+changes. On pull requests and pushes to `main`, CI selects the remaining checks
+from the complete diff. Documentation-only changes skip those test jobs.
+Dashboard-only changes skip the installer matrix, and changes limited to Go
+unit tests skip browser and installer tests. Mixed changes run the combined
+checks; unrecognized paths or an unavailable diff run all checks, as do release
+tags.
 
 ```sh
 make smoke-docker   # make build, then the suite in Playwright's Docker image
@@ -672,6 +674,13 @@ exact assets that will be published. v1.0.0 also requires the populated
 Upgrade and recovery evidence below. Only after the applicable gates succeed
 does the workflow attest the binaries' provenance, create a draft, upload
 the assets and publish the Release with generated notes.
+Before publishing v1.0.0, set the repository Actions variable
+`PANTALAN_API_V1_REQUIRED` to `true`. If the job is waiting on this setting,
+re-run the failed publish job after setting it. Leave it set after the first
+v1 Release so missing Release metadata and tags cannot turn off the PR
+comparison. The publish job rechecks the exact OpenAPI asset against the most
+recently published stable v1 Release, even on a retry.
+
 To build the same assets locally, from a clean checkout of the tag:
 
 ```sh

@@ -98,6 +98,28 @@ type handler struct {
 }
 
 func NewHandler(deps Deps) http.Handler {
+	return newHandler(deps, nil)
+}
+
+// observedMux reports registrations to the contract test while still using
+// ServeMux's parser and routing in both production and tests.
+type observedMux struct {
+	*http.ServeMux
+	observe func(string)
+}
+
+func (m observedMux) Handle(pattern string, handler http.Handler) {
+	m.ServeMux.Handle(pattern, handler)
+	if m.observe != nil {
+		m.observe(pattern)
+	}
+}
+
+func (m observedMux) HandleFunc(pattern string, handler http.HandlerFunc) {
+	m.Handle(pattern, handler)
+}
+
+func newHandler(deps Deps, observe func(string)) http.Handler {
 	if deps.Now == nil {
 		deps.Now = time.Now
 	}
@@ -106,7 +128,7 @@ func NewHandler(deps Deps) http.Handler {
 	}
 	h := &handler{deps: deps, diskUsage: sharedDiskUsage{now: deps.Now}, restorePreviews: make(map[string]*restorePreparation)}
 
-	api := http.NewServeMux()
+	api := observedMux{http.NewServeMux(), observe}
 	api.HandleFunc("GET /api/v1/recovery", h.recoveryChecklist)
 	api.HandleFunc("GET /api/v1/recovery/domains/{hostname}", h.reviewRecoveryDomain)
 	api.HandleFunc("POST /api/v1/recovery/actions", h.recoveryAction)
@@ -293,7 +315,7 @@ func NewHandler(deps Deps) http.Handler {
 	api.HandleFunc("GET /api/v1/node/events", h.nodeEvents)
 	api.HandleFunc("GET /api/v1/node/usage", h.nodeUsage)
 
-	mux := http.NewServeMux()
+	mux := observedMux{http.NewServeMux(), observe}
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 	// Signing in takes no credential. The session routes set and clear the
 	// cookie, so only a same-origin request may call them, whatever
@@ -317,9 +339,9 @@ func NewHandler(deps Deps) http.Handler {
 	// Authenticate would, so it is out here too.
 	mux.HandleFunc("GET /api/v1/sessions/current", h.checkSession)
 	// Everything else under /api: the Admin Token or a live session cookie.
-	var authenticated http.Handler = api
+	var authenticated http.Handler = api.ServeMux
 	if deps.Recovery != nil {
-		authenticated = h.restrictRecoveryAPI(api)
+		authenticated = h.restrictRecoveryAPI(api.ServeMux)
 	}
 	mux.Handle("/api/", requireCredential(deps.AdminToken, deps.Sessions, deps.Log, authenticated))
 	// Authenticated by a Node's secret, and by nothing else; a Node's
@@ -341,5 +363,5 @@ func NewHandler(deps Deps) http.Handler {
 	// Every other path is the Dashboard's: a page, or a hashed asset.
 	mux.Handle("/", deps.Dashboard)
 
-	return logRequests(deps.Log, noStoreAPI(mux))
+	return logRequests(deps.Log, noStoreAPI(mux.ServeMux))
 }

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -178,6 +179,13 @@ func TestAReconnectedAppLogGoesOnAfterTheLastLineItGot(t *testing.T) {
 	es := s.stream(appLogPath(app), withToken(adminToken))
 	_, lastID := textUntil(t, es, "two\n")
 	es.close() // the connection drops
+	deploymentID, nanos, ok := strings.Cut(lastID, "@")
+	timestamp, err := strconv.ParseInt(nanos, 10, 64)
+	apps := s.listApps(withToken(adminToken))
+	if !ok || err != nil || timestamp <= 0 || len(apps) != 1 ||
+		apps[0].LatestDeployment == nil || deploymentID != apps[0].LatestDeployment.ID {
+		t.Fatalf("App Log event ID = %q, want the live Deployment ID and positive Unix nanoseconds", lastID)
+	}
 
 	s.runtime.print(ctr, "three\n")
 	again := s.stream(appLogPath(app), withToken(adminToken), withHeader("Last-Event-ID", lastID))
@@ -224,6 +232,7 @@ func TestAnAppLogReconnectingAfterItsContainerWasReplacedIsDone(t *testing.T) {
 	if ev, ok := again.next(); !ok || ev.event != "done" || ev.data != "replaced" {
 		t.Fatalf("reconnect after the container was replaced: %+v (open: %v), want done: replaced", ev, ok)
 	}
+	again.ended()
 }
 
 func TestAnAppLogFollowsItsContainerThroughARestart(t *testing.T) {

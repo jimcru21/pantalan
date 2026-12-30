@@ -498,11 +498,11 @@ gh attestation verify pantalan_v1.2.3_linux_amd64 --repo jimcru21/pantalan \
   --source-ref refs/tags/v1.2.3
 ```
 
-Each release has four assets: `pantalan_vX.Y.Z_linux_amd64`,
-`pantalan_vX.Y.Z_linux_arm64`, `install.sh` (with that version built in) and
-`SHA256SUMS` over the other three. `gh release verify-asset` works for all
-of them; the build provenance that `gh attestation verify` checks covers the
-two binaries.
+`SHA256SUMS` covers the two `pantalan_vX.Y.Z_linux_*` binaries, `install.sh`
+(with the version built in), and `upgrade-path`. Stable v1 Releases also
+publish the exact [Automation API contract](automation-api.md) as
+`openapi-v1.json`. `gh release verify-asset` works for every asset; the build
+provenance that `gh attestation verify` checks covers the two binaries.
 
 ## Add a Build Node
 
