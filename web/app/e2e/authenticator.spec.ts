@@ -4,7 +4,7 @@ import type { Notification } from "../src/api/generated/domain";
 import { freshEnrollmentCode } from "./authenticator";
 import { expect, test } from "./fixtures";
 import { serverFromEnv } from "./server";
-import { authenticatorCode } from "./test-totp";
+import { authenticatorCode, authenticatorStep } from "./test-totp";
 
 test("enrolls and recovers two-factor sign-in under the production CSP", async ({
   page,
@@ -71,7 +71,8 @@ test("enrolls and recovers two-factor sign-in under the production CSP", async (
         parseFloat(getComputedStyle(el.parentElement!).fontSize),
     ),
   ).toBeCloseTo(0.92);
-  await code.fill(authenticatorCode(secret, Math.floor(Date.now() / 30_000) - 1));
+  const enrollmentStep = authenticatorStep();
+  await code.fill(authenticatorCode(secret, enrollmentStep));
   await code.press("Enter");
   await expect(qr).toHaveCount(0);
   const codes = page.getByRole("list", { name: "Sign-in recovery codes" });
@@ -108,7 +109,7 @@ test("enrolls and recovers two-factor sign-in under the production CSP", async (
   ).toBe(false);
 
   await submitPassword();
-  await code.fill(authenticatorCode(secret));
+  await code.fill(authenticatorCode(secret, authenticatorStep(enrollmentStep)));
   await code.press("Enter");
   await expect(page).toHaveURL("/settings/account");
   await expect(
@@ -184,7 +185,8 @@ test("enrolls and recovers two-factor sign-in under the production CSP", async (
     await replay.close();
   }
 
-  await code.fill(authenticatorCode(replacement, Math.floor(Date.now() / 30_000) - 1));
+  const replacementStep = authenticatorStep();
+  await code.fill(authenticatorCode(replacement, replacementStep));
   await code.press("Enter");
   await expect(codes.getByRole("listitem")).toHaveCount(10);
   await page.getByRole("checkbox", { name: /I saved/ }).press("Space");
@@ -198,7 +200,7 @@ test("enrolls and recovers two-factor sign-in under the production CSP", async (
     (await page.request.get("/settings/account", { headers: stale, maxRedirects: 0 })).status(),
   ).toBe(303);
   await submitPassword();
-  await code.fill(authenticatorCode(replacement));
+  await code.fill(authenticatorCode(replacement, authenticatorStep(replacementStep)));
   await code.press("Enter");
   await expect(page).toHaveURL("/settings/account");
   await page.getByLabel("Current password", { exact: true }).fill(password);

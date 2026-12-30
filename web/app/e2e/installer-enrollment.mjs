@@ -1,7 +1,7 @@
 // Invoked by deploy/installtest against an actual installed Release.
 import { readFileSync } from "node:fs";
 import { chromium, expect } from "@playwright/test";
-import { authenticatorCode, period } from "./test-totp.ts";
+import { authenticatorCode, authenticatorStep } from "./test-totp.ts";
 
 const input = JSON.parse(readFileSync(0, "utf8"));
 let stage = "launching Chromium";
@@ -45,7 +45,8 @@ try {
   await expect(manual).toBeVisible();
   const secret = await manual.textContent();
   const totp = page.getByLabel("Authenticator code", { exact: true });
-  await totp.fill(authenticatorCode(secret, Math.floor(Date.now() / period) - 1));
+  const enrollmentStep = authenticatorStep();
+  await totp.fill(authenticatorCode(secret, enrollmentStep));
   await totp.press("Enter");
 
   stage = "confirming safekeeping";
@@ -64,7 +65,7 @@ try {
 
   stage = "signing in with the new authenticator";
   await submitPassword();
-  const step = Math.floor(Date.now() / period);
+  const step = authenticatorStep(enrollmentStep);
   await totp.fill(authenticatorCode(secret, step));
   await totp.press("Enter");
   await expect(page).toHaveURL(/\/settings\/account$/);

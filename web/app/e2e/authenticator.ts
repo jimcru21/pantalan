@@ -8,7 +8,7 @@ import type {
   SignInResponse,
 } from "../src/api/generated/httpapi";
 import { serverFromEnv } from "./server";
-import { authenticatorCode, period } from "./test-totp";
+import { authenticatorCode, authenticatorStep, period } from "./test-totp";
 
 /** Each smoke test can have a new authenticator without waiting for TOTP replay protection. */
 export async function freshEnrollmentCode() {
@@ -52,7 +52,7 @@ export async function enrolledAdmin(): Promise<SmokeAdmin> {
       { challenge, method: "enrollment", code: enrollment },
       200,
     );
-    used = Math.floor(Date.now() / period) - 1;
+    used = authenticatorStep();
     const verified = await post<RecoveryCodesResponse>(
       "/verify",
       { challenge: setup.challenge, code: authenticatorCode(setup.secret, used) },
@@ -67,10 +67,10 @@ export async function enrolledAdmin(): Promise<SmokeAdmin> {
     const field = page.getByLabel("Authenticator code", { exact: true });
     await field.waitFor();
     // Use at most the next accepted step for callers that sign in twice in one test.
-    let next = Math.max(used + 1, Math.floor(Date.now() / period));
-    while (next > Math.floor(Date.now() / period) + 1) {
+    let next = authenticatorStep(used);
+    while (next > authenticatorStep() + 1) {
       await setTimeout(period - (Date.now() % period));
-      next = Math.max(used + 1, Math.floor(Date.now() / period));
+      next = authenticatorStep(used);
     }
     used = next;
     await field.fill(authenticatorCode(setup.secret, used));

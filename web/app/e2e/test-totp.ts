@@ -2,6 +2,11 @@ import { createHmac } from "node:crypto";
 
 export const period = 30_000;
 
+// The verifier also accepts the next step, so an immediate sign-in needn't reuse the setup code.
+export function authenticatorStep(after = -1) {
+  return Math.max(Math.floor(Date.now() / period), after + 1);
+}
+
 /** A test authenticator using the standard six-digit, SHA-1, 30-second TOTP parameters. */
 export function authenticatorCode(secret: string, step = Math.floor(Date.now() / period)) {
   const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";

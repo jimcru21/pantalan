@@ -32,12 +32,13 @@ type installerAuthenticator struct {
 
 func (a *installerAuthenticator) code(t *testing.T) string {
 	t.Helper()
-	step := time.Now().Truncate(30 * time.Second).Add(-30 * time.Second)
+	const period = 30 * time.Second
+	step := time.Now().Truncate(period)
 	if !step.After(a.step) {
-		step = a.step.Add(30 * time.Second)
+		step = a.step.Add(period)
 	}
-	if delay := time.Until(step); delay > 0 {
-		time.Sleep(delay) // The previous two accepted time steps have been used.
+	if delay := time.Until(step.Add(-period)); delay > 0 {
+		time.Sleep(delay) // Wait until the next unused step enters the verification window.
 	}
 	a.step = step
 	return testtotp.Code(t, a.secret, step)
