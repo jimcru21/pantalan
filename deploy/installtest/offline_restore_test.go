@@ -43,6 +43,9 @@ func runOfflineRecoveryDrill(t *testing.T, d Distro, variant Variant, from, to s
 		addr: net.JoinHostPort(n.Addr(), "8443"), client: pinned(first.Fingerprint),
 		token: sh(t, n, `sed -n 's/^PANTALAN_ADMIN_TOKEN=//p' /etc/pantalan/pantalan.env`),
 	}
+	sh(t, n, `if pantalan admin 2>&1 | grep -q '^  enrollment-code '; then
+		pantalan admin enrollment-code >/dev/null
+	fi`)
 	oldSession, recoveryCodes := installerSignIn(t, n, api.client, api.addr, "alice", first.AdminPassword)
 	api.request(t, "GET", "/api/v1/sessions/current", nil, oldSession, http.StatusOK)
 	var project struct{ ID string }
