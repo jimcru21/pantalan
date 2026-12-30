@@ -1,5 +1,6 @@
 import { createHmac } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import type { Notification } from "../src/api/generated/domain";
 import { freshEnrollmentCode } from "./authenticator";
 import { expect, test } from "./fixtures";
 import { serverFromEnv } from "./server";
@@ -8,8 +9,20 @@ import { authenticatorCode } from "./test-totp";
 test("enrolls and recovers two-factor sign-in under the production CSP", async ({
   page,
   context,
+  api,
 }, info) => {
   const { url, username, password, adminToken } = serverFromEnv();
+  const enrollmentMessage = "Authenticator enrolled.";
+  // Other smoke tests enroll the Admin on this same server.
+  const notifications = await api.get("/api/v1/notifications");
+  await expect(notifications).toBeOK();
+  const ids = ((await notifications.json()) as Notification[])
+    .filter(({ message }) => message === enrollmentMessage)
+    .map(({ id }) => id);
+  if (ids.length > 0) {
+    await expect(await api.post("/api/v1/notifications/clear", { data: { ids } })).toBeOK();
+  }
+
   const enrollment = await freshEnrollmentCode();
   const outside: string[] = [];
   page.on("request", (request) => {
@@ -108,9 +121,7 @@ test("enrolls and recovers two-factor sign-in under the production CSP", async (
   await page.screenshot({ path: info.outputPath("account-desktop.png"), fullPage: true });
   await page.getByRole("button", { name: /Notifications/ }).click();
   const panel = page.getByRole("dialog", { name: "Notifications" });
-  const enrollmentNotice = panel
-    .getByRole("listitem")
-    .filter({ hasText: "Authenticator enrolled." });
+  const enrollmentNotice = panel.getByRole("listitem").filter({ hasText: enrollmentMessage });
   await expect(enrollmentNotice).toBeVisible();
   await expect(enrollmentNotice.getByRole("heading", { name: "Admin security" })).toBeVisible();
   await expect(
