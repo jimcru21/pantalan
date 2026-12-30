@@ -27,10 +27,11 @@ const (
 	stageConfirm   = "confirm-safekeeping"
 )
 
-// SignInChallenge follows password verification and conveys no session access.
+// SignInChallenge carries either a pending challenge or a completed session.
 type SignInChallenge struct {
 	Challenge string
 	Next      string // totp or enrollment
+	Session   string
 }
 
 // AuthenticatorSetup is returned once after authorizing a new secret.
@@ -46,7 +47,7 @@ type RecoveryCodeSet struct {
 	Codes     []string
 }
 
-// SignIn checks the password and creates a five-minute challenge, never a session.
+// SignIn creates a session after password verification unless enrollment or a second factor is required.
 func (s *AdminService) SignIn(ctx context.Context, username, password string) (SignInChallenge, error) {
 	proof, release, err := s.checkPassword(ctx, &username, password)
 	if err != nil {
@@ -65,14 +66,20 @@ func (s *AdminService) SignIn(ctx context.Context, username, password string) (S
 		if auth.Epoch != proof.epoch {
 			return domain.AdminSessionChange{}, ErrBadCredentials
 		}
-		next := AdminAuthEnrollment
-		if len(auth.Seed) != 0 {
-			next = AdminAuthTOTP
-		}
 		if admin.PasswordHash != proof.hash {
 			rehash = "" // another full sign-in already rehashed this password
 		}
-		result = SignInChallenge{newChallenge(auth, now, domain.AdminChallenge{Stage: next, Attempt: proof.attempt, Rehash: rehash}), next}
+		switch {
+		case len(auth.Seed) != 0:
+			result.Next = AdminAuthTOTP
+		case auth.EnrollmentRequired || !auth.EnrollmentExpires.IsZero():
+			result.Next = AdminAuthEnrollment
+		default:
+			clearFailures(admin, auth)
+			result.Session = rand.Text()
+			return startAdminSession(admin, rehash, result.Session, now), nil
+		}
+		result.Challenge = newChallenge(auth, now, domain.AdminChallenge{Stage: result.Next, Attempt: proof.attempt, Rehash: rehash})
 		return domain.AdminSessionChange{}, nil
 	})
 	return result, err
@@ -86,12 +93,12 @@ func (s *AdminService) IssueEnrollmentCode(ctx context.Context) (string, error) 
 		if len(auth.Seed) != 0 {
 			return domain.AdminSessionChange{}, fmt.Errorf("%w: an authenticator is already active", domain.ErrConflict)
 		}
-		if !auth.EnrollmentExpires.IsZero() {
-			auth.Epoch++
-			auth.Pending = nil
-		}
+		auth.Epoch++
+		auth.Pending = nil
+		auth.EnrollmentRequired = true
 		auth.EnrollmentHash, auth.EnrollmentExpires = tokenHash(code), now.Add(enrollmentLife)
-		return domain.AdminSessionChange{}, nil
+		keep := ""
+		return domain.AdminSessionChange{Keep: &keep}, nil
 	})
 	if err != nil {
 		return "", err
@@ -110,8 +117,8 @@ func (s *AdminService) ResetMFA(ctx context.Context) (string, error) {
 }
 
 // DiscardMFA is for restore adapters, before serving a restored database.
-// It revokes all restored sign-in factors except the password. A fresh
-// Enrollment code must be requested on the Node. No Admin is a no-op.
+// It revokes restored authenticators without turning off their requirement.
+// No Admin is a no-op.
 func (s *AdminService) DiscardMFA(ctx context.Context) error {
 	err := s.discardMFA(ctx, "")
 	if errors.Is(err, domain.ErrNotFound) {
@@ -122,7 +129,8 @@ func (s *AdminService) DiscardMFA(ctx context.Context) error {
 
 func (s *AdminService) discardMFA(ctx context.Context, code string) error {
 	return s.updateAuth(ctx, "", func(admin *domain.Admin, auth *domain.AdminAuth, _ domain.Session, now time.Time) (domain.AdminSessionChange, error) {
-		*auth = domain.AdminAuth{Epoch: auth.Epoch + 1}
+		required := code != "" || len(auth.Seed) != 0 || auth.EnrollmentRequired || !auth.EnrollmentExpires.IsZero()
+		*auth = domain.AdminAuth{Epoch: auth.Epoch + 1, EnrollmentRequired: required}
 		clearFailures(admin, auth)
 		keep := ""
 		change := domain.AdminSessionChange{Keep: &keep}
@@ -206,13 +214,17 @@ func (s *AdminService) VerifyAuthenticator(ctx context.Context, token, challenge
 			return domain.AdminSessionChange{}, nil
 		}
 		auth.LastStep = step
-		if p.Rehash != "" {
-			admin.PasswordHash = p.Rehash
-		}
 		session = rand.Text()
-		return domain.AdminSessionChange{Start: &domain.Session{TokenHash: tokenHash(session), CreatedAt: now, LastSeenAt: now}}, nil
+		return startAdminSession(admin, p.Rehash, session, now), nil
 	})
 	return session, result, err
+}
+
+func startAdminSession(admin *domain.Admin, rehash, token string, now time.Time) domain.AdminSessionChange {
+	if rehash != "" {
+		admin.PasswordHash = rehash
+	}
+	return domain.AdminSessionChange{Start: &domain.Session{TokenHash: tokenHash(token), CreatedAt: now, LastSeenAt: now}}
 }
 
 // ConfirmAuthenticator activates the new factor only after safekeeping is
@@ -236,6 +248,7 @@ func (s *AdminService) ConfirmAuthenticator(ctx context.Context, token, challeng
 		}
 		auth.Seed, auth.LastStep, auth.RecoveryHashes = p.Seed, p.Step, p.RecoveryHashes
 		auth.EnrollmentHash, auth.EnrollmentExpires = "", time.Time{}
+		auth.EnrollmentRequired = false
 		auth.Epoch++
 		auth.Pending = nil
 		n := event.Notification(domain.NewID(), now)

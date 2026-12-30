@@ -5,16 +5,27 @@ service reads.
 
 ## Admin account
 
-The Admin signs in to the Dashboard with a password and an authenticator
-app code. The installer generates the first password and prints it once.
+The Admin signs in to the Dashboard with a password. The installer generates
+the first password and prints it once. Two-factor sign-in starts off.
 
 ### First enrollment
 
-On the installation Node, use a private, unrecorded terminal over trusted
+In **Settings → Account → Authenticator and recovery codes**, choose
+**Turn on two-factor sign-in**. Enter your current password, scan the QR code
+or enter the setup key, verify a code, and save the ten Sign-in recovery
+codes before confirming. Other sessions are signed out. To turn it off,
+confirm with both your current password and an authenticator code. This
+revokes recovery codes and signs out other sessions.
+
+### Enrollment from the Node
+
+If the Dashboard asks for an Enrollment code or you choose to require
+enrollment from the installation Node, use a private, unrecorded terminal over trusted
 SSH or the Node's console. Run `sudo pantalan admin enrollment-code`. The
 single-use code expires after 15 minutes; requesting another invalidates
-the previous code and any unfinished enrollment. It cannot replace an
-active authenticator. The installer and service never print this code.
+the previous code and any unfinished enrollment. Issuing the code signs
+out existing sessions and requires enrollment before signing in again.
+It cannot replace an active authenticator.
 If you moved Pantalan's data directory, pass it explicitly, for example
 `sudo env PANTALAN_DATA_DIR=/srv/pantalan pantalan admin enrollment-code`.
 
@@ -1241,12 +1252,11 @@ returns `409` because the verifier or Recovery Kit changed.
    [Dashboard certificate](#dashboard-certificate). A changed IP may
    not be covered by the saved self-signed Certificate. A hostname
    warning is not a reason to ignore a fingerprint mismatch.
-   Run `sudo pantalan admin enrollment-code` on the replacement Node and
-   [enroll a new authenticator](#first-enrollment) with the Admin password
-   from the time of capture. The restored authenticator, Sign-in recovery
-   codes, Dashboard sessions and pending authorizations are discarded.
-   This also applies to backups made before two-factor sign-in existed
-   and backups made before a Sign-in recovery code was spent.
+   Sign in with the Admin password from the time of capture. If the Dashboard
+   requires enrollment, run `sudo pantalan admin enrollment-code` on the
+   replacement Node and [enroll a new authenticator](#enrollment-from-the-node).
+   Restored authenticators, Sign-in recovery codes, sessions and pending
+   authorizations are discarded.
    The banner links to the checklist; progress persists across restarts.
    Recovery Mode does not replay unfinished work, replace surviving
    workloads, publish saved routes, or start global automation.

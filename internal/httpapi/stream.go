@@ -124,7 +124,7 @@ func (h *handler) streamContext(r *http.Request) (context.Context, context.Cance
 				return
 			case <-tick:
 			}
-			_, err := h.deps.Sessions.CheckSession(ctx, token)
+			_, _, err := h.deps.Sessions.CheckSession(ctx, token)
 			switch {
 			case errors.Is(err, service.ErrNoSession):
 				return

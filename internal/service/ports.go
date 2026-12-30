@@ -784,6 +784,8 @@ type Credentials interface {
 	CreateAdmin(ctx context.Context, admin domain.Admin) error
 	// GetAdmin returns domain.ErrNotFound when there is no Admin.
 	GetAdmin(ctx context.Context) (domain.Admin, error)
+	// AdminIdentity returns non-secret account details or domain.ErrNotFound.
+	AdminIdentity(ctx context.Context) (username string, authenticatorEnabled bool, err error)
 	// ResetPassword replaces the Admin's password hash, ends every session
 	// and clears the failure count. It returns domain.ErrNotFound when
 	// there is no Admin.
@@ -804,7 +806,7 @@ type Credentials interface {
 }
 
 // AdminSeedCipher seals authenticator seeds with the dedicated Node key.
-// Provision is allowed only for first enrollment after CLI authorization.
+// Provision is allowed only when no authenticator is active.
 type AdminSeedCipher interface {
 	Seal(seed []byte, provision bool) ([]byte, error)
 	Open(sealed []byte) ([]byte, error)

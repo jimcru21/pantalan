@@ -2099,12 +2099,13 @@ print_summary() {
 		say "  Admin password$1"
 	fi
 	say "  Admin Token     in $ENV_FILE (PANTALAN_ADMIN_TOKEN)"
+	say "  Two-factor sign-in  Off by default; change it in Settings > Account."
 	say "  Dashboard setup If prompted, run sudo pantalan admin enrollment-code on this Node."
 	if [ "$DATA_DIR" != "$DEFAULT_DATA_DIR" ]; then
 		say "                  Set PANTALAN_DATA_DIR to $DATA_DIR when running Admin commands with sudo."
 	fi
 	if [ -n "$UPGRADED_FROM" ]; then
-		say "                  The first two-factor Upgrade signs out password-only sessions. Later Upgrades keep enrollment."
+		say "                  Upgrades keep a working authenticator."
 	fi
 	say "  Lost password   sudo pantalan admin reset-password"
 	say "  Lost authenticator  sudo pantalan admin reset-mfa"
@@ -2739,7 +2740,7 @@ restore_installation() {
 	# retry; afterwards all installed files and service readiness are durable.
 	restore_publish_dir "$RESTORE_DIR" "$TMP_DIR/complete"
 	say "Pantalan is in Recovery Mode. No workloads or ordinary startup recovery were started."
-	say "Run sudo pantalan admin enrollment-code on this Node. Set up a new authenticator with the restored Admin password before signing in and opening the Recovery checklist."
+	say "Sign in with the restored Admin password. If prompted for enrollment, run sudo pantalan admin enrollment-code on this Node."
 }
 
 main() {

@@ -29,6 +29,16 @@ func (s *Store) GetAdmin(ctx context.Context) (domain.Admin, error) {
 	return getAdmin(ctx, s.db)
 }
 
+func (s *Store) AdminIdentity(ctx context.Context) (username string, authenticatorEnabled bool, err error) {
+	err = s.db.QueryRowContext(ctx, `SELECT username,
+		COALESCE(length(json_extract(auth_state, '$.seed')), 0) > 0
+		FROM admin WHERE id = 1`).Scan(&username, &authenticatorEnabled)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = domain.ErrNotFound
+	}
+	return
+}
+
 // ResetPassword runs in one transaction, so a running service sees either
 // the old password and sessions or the new password and none.
 func (s *Store) ResetPassword(ctx context.Context, hash string, at time.Time) error {
@@ -37,6 +47,7 @@ func (s *Store) ResetPassword(ctx context.Context, hash string, at time.Time) er
 		admin.FailedLogins, admin.LastFailedAt = 0, time.Time{}
 		auth.Epoch++
 		auth.Pending = nil
+		auth.EnrollmentRequired = auth.EnrollmentRequired || !auth.EnrollmentExpires.IsZero()
 		auth.EnrollmentHash, auth.EnrollmentExpires = "", time.Time{}
 		keep := ""
 		n := domain.AdminPasswordReset.Notification(domain.NewID(), at)

@@ -25,7 +25,7 @@ const empty = { currentPassword: "", newPassword: "", repeat: "" };
  */
 export function PasswordPanel() {
   const change = useAuthAction();
-  const username = useCurrentSession().data?.username ?? "";
+  const { data: session } = useCurrentSession();
   const [values, setValues] = useState(empty);
   const [mismatch, setMismatch] = useState(false);
   const [changed, setChanged] = useState(false);
@@ -114,18 +114,20 @@ export function PasswordPanel() {
           type="text"
           name="username"
           autoComplete="username"
-          value={username}
+          value={session?.username ?? ""}
           hidden
           readOnly
         />
         <Field label="Current password" error={byField.currentPassword}>
           {passwordInput("currentPassword", "current-password")}
         </Field>
-        <AuthCodeField
-          label="Current authenticator code"
-          name="currentCode"
-          error={byField.currentCode}
-        />
+        {session?.authenticator_enabled && (
+          <AuthCodeField
+            label="Current authenticator code"
+            name="currentCode"
+            error={byField.currentCode}
+          />
+        )}
         <Field
           label="New password"
           error={byField.newPassword}
@@ -142,7 +144,7 @@ export function PasswordPanel() {
         <div className="flex flex-wrap items-center gap-3">
           <button
             type="submit"
-            disabled={change.pending || change.wait > 0}
+            disabled={!session || change.pending || change.wait > 0}
             className={buttonClass.primary}
           >
             {change.pending && <Spinner />}

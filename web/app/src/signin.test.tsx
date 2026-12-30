@@ -41,6 +41,16 @@ async function signInAs(
 }
 
 describe("the sign-in screen", () => {
+  it("opens the requested Dashboard page after password-only sign-in", async () => {
+    const { user, calls } = renderApp("/login?next=%2Fprojects", {
+      api: { ...signInApi(() => status(204)), ...projectsListApi([]) },
+    });
+    await signInAs(user, "alice");
+    await screen.findByRole("heading", { name: "Projects" });
+    expect(window.location.pathname).toBe("/projects");
+    expect(calls.some(({ path }) => path === "/api/v1/sessions/verify")).toBe(false);
+  });
+
   it("names the Node and keeps the certificate fingerprint hint", async () => {
     renderApp("/login", { api: signInApi() });
 

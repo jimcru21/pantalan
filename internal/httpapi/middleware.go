@@ -21,15 +21,15 @@ type Sessions interface {
 	AuthorizeSetup(ctx context.Context, challenge, method, code string) (service.AuthenticatorSetup, error)
 	VerifyAuthenticator(ctx context.Context, token, challenge, code string) (string, service.RecoveryCodeSet, error)
 	ConfirmAuthenticator(ctx context.Context, token, challenge string, saved bool) error
-	ReplaceAuthenticator(ctx context.Context, token, current, code string) (service.AuthenticatorSetup, error)
+	SetupAuthenticator(ctx context.Context, token, current, code string) (service.AuthenticatorSetup, error)
+	DisableAuthenticator(ctx context.Context, token, current, code string) error
 	RegenerateRecoveryCodes(ctx context.Context, token, current, code string) (service.RecoveryCodeSet, error)
 	// Authenticate returns service.ErrNoSession unless token names a live
 	// session, and extends it.
 	Authenticate(ctx context.Context, token string) error
 	// CheckSession is Authenticate without extending the session that
-	// also returns the Admin's username: an open stream re-checks its
-	// session with it, and GET /api/v1/sessions/current answers with it.
-	CheckSession(ctx context.Context, token string) (username string, err error)
+	// also returns the Admin's username and authenticator status.
+	CheckSession(ctx context.Context, token string) (username string, authenticatorEnabled bool, err error)
 	// SignOut ends the session token names, if there is one.
 	SignOut(ctx context.Context, token string) error
 	ChangePassword(ctx context.Context, token, current, next, code string) error

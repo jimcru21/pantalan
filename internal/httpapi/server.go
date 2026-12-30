@@ -302,13 +302,14 @@ func NewHandler(deps Deps) http.Handler {
 	mux.HandleFunc("GET /api/v1/login-info", h.loginInfo)
 	mux.Handle("DELETE /api/v1/sessions/current", sameOrigin.Handler(http.HandlerFunc(h.signOut)))
 	for route, handle := range map[string]http.HandlerFunc{
-		"POST /api/v1/sessions":                        h.signIn,
-		"POST /api/v1/sessions/authorize":              h.authorizeSetup,
-		"POST /api/v1/sessions/verify":                 h.verifyAuthenticator,
-		"POST /api/v1/sessions/confirm":                h.confirmAuthenticator,
-		"PUT /api/v1/sessions/current/password":        h.changePassword,
-		"POST /api/v1/sessions/current/authenticator":  h.replaceAuthenticator,
-		"POST /api/v1/sessions/current/recovery-codes": h.regenerateRecoveryCodes,
+		"POST /api/v1/sessions":                         h.signIn,
+		"POST /api/v1/sessions/authorize":               h.authorizeSetup,
+		"POST /api/v1/sessions/verify":                  h.verifyAuthenticator,
+		"POST /api/v1/sessions/confirm":                 h.confirmAuthenticator,
+		"PUT /api/v1/sessions/current/password":         h.changePassword,
+		"POST /api/v1/sessions/current/authenticator":   h.setupAuthenticator,
+		"DELETE /api/v1/sessions/current/authenticator": h.disableAuthenticator,
+		"POST /api/v1/sessions/current/recovery-codes":  h.regenerateRecoveryCodes,
 	} {
 		mux.Handle(route, sameOrigin.Handler(dashboardOnly(handle)))
 	}

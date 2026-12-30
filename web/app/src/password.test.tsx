@@ -66,7 +66,8 @@ describe("the Password panel", () => {
 
   it("names the Admin for password managers, so the new password is filed under their account", async () => {
     const { panel } = await openPanel({
-      "GET /api/v1/sessions/current": () => json<CurrentSession>({ username: "alice" }),
+      "GET /api/v1/sessions/current": () =>
+        json<CurrentSession>({ username: "alice", authenticator_enabled: true }),
     });
     expect(await within(panel).findByDisplayValue("alice")).toHaveAttribute(
       "autocomplete",

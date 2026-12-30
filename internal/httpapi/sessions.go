@@ -56,6 +56,10 @@ func (h *handler) signIn(w http.ResponseWriter, r *http.Request) {
 		h.writeError(w, err)
 		return
 	}
+	if pending.Session != "" {
+		h.setNewSession(w, r, pending.Session)
+		return
+	}
 	h.writeJSON(w, http.StatusAccepted, SignInResponse{Challenge: pending.Challenge, Next: pending.Next})
 }
 
@@ -76,7 +80,8 @@ func (h *handler) setNewSession(w http.ResponseWriter, r *http.Request, token st
 // it is. Only a live session reads the username; the sign-in screen's
 // LoginInfo never names it.
 type CurrentSession struct {
-	Username string `json:"username"`
+	Username             string `json:"username"`
+	AuthenticatorEnabled bool   `json:"authenticator_enabled"`
 }
 
 // checkSession answers CurrentSession while the browser's session cookie
@@ -85,12 +90,12 @@ type CurrentSession struct {
 // every 30 s never keeps its session alive, but notices within 30 s that
 // it has ended. It reads the cookie alone; the Admin Token has no session.
 func (h *handler) checkSession(w http.ResponseWriter, r *http.Request) {
-	username, err := h.deps.Sessions.CheckSession(r.Context(), sessioncookie.Token(r))
+	username, enabled, err := h.deps.Sessions.CheckSession(r.Context(), sessioncookie.Token(r))
 	if err != nil {
 		h.writeError(w, err) // a 401 once the session has ended
 		return
 	}
-	h.writeJSON(w, http.StatusOK, CurrentSession{Username: username})
+	h.writeJSON(w, http.StatusOK, CurrentSession{Username: username, AuthenticatorEnabled: enabled})
 }
 
 // PasswordChangeRequest is PUT /api/v1/sessions/current/password's body.

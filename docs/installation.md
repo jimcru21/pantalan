@@ -99,12 +99,11 @@ install log, but an install with no terminal (cloud-init, CI) leaves it in
 that tool's own log: run `sudo pantalan admin reset-password` afterwards if
 that matters.
 
-The first install and the first Upgrade to two-factor sign-in require
-[CLI-authorized enrollment](administration.md#first-enrollment) before the
-Admin can open the Dashboard. The first Upgrade invalidates password-only
-sessions without prompting or waiting for enrollment. Later Upgrades keep
-working enrollment. Workloads, Node connections, API automation and
-signed GitHub webhooks don't depend on Dashboard enrollment.
+On a fresh install, sign in with the Admin username and password. To add
+an authenticator, [turn on two-factor sign-in](administration.md#first-enrollment)
+in **Settings → Account**. Upgrades keep working authenticators. An Upgrade
+from a release that did not support authenticators ends its older sessions;
+sign in again with your password.
 
 If a step fails, the installer names it and the log; fix the cause and run
 the same command again.
@@ -388,9 +387,10 @@ installer download. Check the Release named by the command before planning
 another Upgrade. If Recovery Mode cannot start after retrying the same
 point, keep the Node fenced and use an Installation Backup on a clean Node.
 
-Once Pantalan is in Recovery Mode, run `sudo pantalan admin enrollment-code`
-on the restored Node and [enroll a new authenticator](administration.md#first-enrollment)
-using the restored Admin password. The authenticator, Sign-in recovery
+Once Pantalan is in Recovery Mode, sign in with the restored Admin password.
+If prompted for enrollment, run `sudo pantalan admin enrollment-code` on
+the restored Node and [enroll a new authenticator](administration.md#enrollment-from-the-node).
+The old authenticator, Sign-in recovery
 codes (even those unused at capture), Dashboard sessions and pending
 authorizations from the point cannot be used. Review Admin access, Node trust, workload credentials
 and external connections before acknowledging the credential risk. Rotate

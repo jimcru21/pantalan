@@ -64,7 +64,8 @@ else
 	printf '  Password      as printed on first start; new one: docker compose exec pantalan pantalan admin reset-password\n'
 fi
 cat <<EOF
-  Dashboard setup (if prompted): docker compose exec pantalan pantalan admin enrollment-code
+  Two-factor sign-in: off by default; change it in Settings → Account.
+  If prompted for enrollment: docker compose exec pantalan pantalan admin enrollment-code
   Admin Token   $PANTALAN_ADMIN_TOKEN
   Secrets file  $SECRETS (in the data volume)
 

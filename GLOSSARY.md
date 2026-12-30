@@ -234,11 +234,11 @@ _Avoid_: App Log (for proxy requests), Traffic (for individual requests)
 ### Access
 
 **Admin**:
-The single account created during installation for the person who signs in to the **Dashboard** using **Two-factor sign-in**.
+The single account created during installation for the person who signs in to the **Dashboard**.
 _Avoid_: User, root, owner
 
 **Two-factor sign-in**:
-The **Admin** proving their identity with a username and password and a code from their authenticator app for each new **Dashboard** session.
+The **Admin**'s optional requirement to enter a code from their authenticator app as well as their password for every new **Dashboard** session. It starts off and the Admin can turn it on or off in Account settings.
 _Avoid_: Two-step login, Admin Token authentication
 
 **Enrollment code**:

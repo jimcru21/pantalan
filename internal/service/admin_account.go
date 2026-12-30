@@ -9,8 +9,8 @@ import (
 	"github.com/pantalan/pantalan/internal/domain"
 )
 
-// ChangePassword requires a live session, the current password and an unused
-// current TOTP. It keeps this session and ends all others.
+// ChangePassword requires the current password and, if enabled, a fresh TOTP.
+// It keeps the current session and ends all others.
 func (s *AdminService) ChangePassword(ctx context.Context, token, current, next, code string) error {
 	if _, _, err := s.liveSession(ctx, token); err != nil {
 		return err
@@ -27,7 +27,7 @@ func (s *AdminService) ChangePassword(ctx context.Context, token, current, next,
 	if err != nil {
 		return fmt.Errorf("hash password: %w", err)
 	}
-	return s.withCurrentTOTP(ctx, token, code, proof, func(admin *domain.Admin, auth *domain.AdminAuth, sess domain.Session, now time.Time) (domain.AdminSessionChange, error) {
+	return s.withAccountProof(ctx, token, code, proof, false, func(admin *domain.Admin, auth *domain.AdminAuth, sess domain.Session, now time.Time) (domain.AdminSessionChange, error) {
 		admin.PasswordHash, admin.PasswordChangedAt = hash, now
 		auth.Epoch++
 		auth.Pending = nil
@@ -36,20 +36,33 @@ func (s *AdminService) ChangePassword(ctx context.Context, token, current, next,
 	})
 }
 
-// ReplaceAuthenticator starts a setup bound to this session. The old seed and
-// codes remain valid until the replacement is verified and confirmed.
-func (s *AdminService) ReplaceAuthenticator(ctx context.Context, token, current, code string) (AuthenticatorSetup, error) {
+// SetupAuthenticator starts enrollment or replacement bound to this session.
+// A working authenticator remains active until the new setup is confirmed.
+func (s *AdminService) SetupAuthenticator(ctx context.Context, token, current, code string) (AuthenticatorSetup, error) {
 	proof, err := s.accountProof(ctx, token, current)
 	if err != nil {
 		return AuthenticatorSetup{}, err
 	}
 	var result AuthenticatorSetup
-	err = s.withCurrentTOTP(ctx, token, code, proof, func(admin *domain.Admin, auth *domain.AdminAuth, sess domain.Session, now time.Time) (domain.AdminSessionChange, error) {
+	err = s.withAccountProof(ctx, token, code, proof, false, func(admin *domain.Admin, auth *domain.AdminAuth, sess domain.Session, now time.Time) (domain.AdminSessionChange, error) {
 		var err error
 		result, err = s.beginSetup(admin.Username, auth, sess.TokenHash, now)
 		return domain.AdminSessionChange{}, err
 	})
 	return result, err
+}
+
+// DisableAuthenticator revokes the factor, its recovery codes, and all other sessions.
+func (s *AdminService) DisableAuthenticator(ctx context.Context, token, current, code string) error {
+	proof, err := s.accountProof(ctx, token, current)
+	if err != nil {
+		return err
+	}
+	return s.withAccountProof(ctx, token, code, proof, true, func(_ *domain.Admin, auth *domain.AdminAuth, sess domain.Session, now time.Time) (domain.AdminSessionChange, error) {
+		*auth = domain.AdminAuth{Epoch: auth.Epoch + 1}
+		n := domain.AdminAuthenticatorDisabled.Notification(domain.NewID(), now)
+		return domain.AdminSessionChange{Keep: &sess.TokenHash, Notification: &n}, nil
+	})
 }
 
 // RegenerateRecoveryCodes immediately revokes the previous set and returns
@@ -60,7 +73,7 @@ func (s *AdminService) RegenerateRecoveryCodes(ctx context.Context, token, curre
 		return RecoveryCodeSet{}, err
 	}
 	var result RecoveryCodeSet
-	err = s.withCurrentTOTP(ctx, token, code, proof, func(_ *domain.Admin, auth *domain.AdminAuth, _ domain.Session, now time.Time) (domain.AdminSessionChange, error) {
+	err = s.withAccountProof(ctx, token, code, proof, true, func(_ *domain.Admin, auth *domain.AdminAuth, _ domain.Session, now time.Time) (domain.AdminSessionChange, error) {
 		result.Codes, auth.RecoveryHashes = newRecoveryCodes()
 		auth.Epoch++
 		auth.Pending = nil // a recovery authorization based on the old set must not survive
@@ -82,7 +95,7 @@ func (s *AdminService) accountProof(ctx context.Context, token, current string) 
 	return proof, nil
 }
 
-func (s *AdminService) withCurrentTOTP(ctx context.Context, token, code string, proof passwordProof, update authUpdate) error {
+func (s *AdminService) withAccountProof(ctx context.Context, token, code string, proof passwordProof, requireEnabled bool, update authUpdate) error {
 	return s.updateAuth(ctx, sessionHash(token), func(admin *domain.Admin, auth *domain.AdminAuth, sess domain.Session, now time.Time) (domain.AdminSessionChange, error) {
 		if sess.TokenHash == "" || sess.ExpiredAt(now) {
 			return domain.AdminSessionChange{}, ErrNoSession
@@ -90,11 +103,15 @@ func (s *AdminService) withCurrentTOTP(ctx context.Context, token, code string, 
 		if proof.epoch != auth.Epoch {
 			return domain.AdminSessionChange{}, ErrStaleChallenge
 		}
-		step, err := s.verifyTOTP(auth.Seed, auth.LastStep, code, "currentCode", now)
-		if err != nil {
-			return domain.AdminSessionChange{}, err
+		if len(auth.Seed) != 0 {
+			step, err := s.verifyTOTP(auth.Seed, auth.LastStep, code, "currentCode", now)
+			if err != nil {
+				return domain.AdminSessionChange{}, err
+			}
+			auth.LastStep = step
+		} else if requireEnabled {
+			return domain.AdminSessionChange{}, fmt.Errorf("%w: two-factor sign-in is off", domain.ErrConflict)
 		}
-		auth.LastStep = step
 		clearFailures(admin, auth)
 		return update(admin, auth, sess, now)
 	})

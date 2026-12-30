@@ -103,7 +103,7 @@ func wantStatus(t *testing.T, got response, want int) {
 	}
 }
 
-func TestPasswordOnlyCannotOpenEitherDashboardAddressOrDatabaseTools(t *testing.T) {
+func TestPendingSecondFactorCannotOpenEitherDashboardAddressOrDatabaseTools(t *testing.T) {
 	s := newSeam(t, withProxy())
 	wantStatus(t, s.setDashboardDomain("dash.test"), http.StatusOK)
 	s.proxy.Dashboard = *s.handler.Load() // same wiring as serve
@@ -116,7 +116,8 @@ func TestPasswordOnlyCannotOpenEitherDashboardAddressOrDatabaseTools(t *testing.
 	}
 
 	password := s.adminPassword()
-	challenge := s.pending("alice", password, "enrollment")
+	s.enroll("alice", password)
+	challenge := s.pending("alice", password, "totp")
 	wantStatus(t, s.get("/api/v1/sessions/current", withSession(challenge)), http.StatusUnauthorized)
 	wantStatus(t, s.get("/api/v1/apps", withSession(challenge)), http.StatusUnauthorized)
 	wantStatus(t, s.get("/apps", withSession(challenge)), http.StatusSeeOther)
@@ -124,7 +125,7 @@ func TestPasswordOnlyCannotOpenEitherDashboardAddressOrDatabaseTools(t *testing.
 		t.Errorf("Dashboard Domain with a pending challenge = %d, want login redirect", got)
 	}
 	wantStatus(t, s.toolGet(pgAdminPath(s.project()), withSession(challenge)), http.StatusUnauthorized)
-	wantStatus(t, s.verify(challenge, "000000"), http.StatusConflict)
+	fieldError(t, s.verify(challenge, "12345"), "code")
 	session := s.signInAs(password)
 	if got := onDomain("/apps", withSession(session)); got != http.StatusOK {
 		t.Errorf("Dashboard Domain with a full session = %d, want 200", got)
@@ -147,22 +148,85 @@ func TestPasswordOnlyCannotOpenEitherDashboardAddressOrDatabaseTools(t *testing.
 	}
 }
 
-func TestFirstEnrollmentCodeWorksBeforeOrAfterPasswordVerification(t *testing.T) {
-	for _, order := range []string{"code-before-password", "code-after-password"} {
-		t.Run(order, func(t *testing.T) {
-			s := newSeam(t)
-			password := s.adminPassword()
-			var pending, code string
-			if order == "code-before-password" {
-				code = s.enrollmentCode()
-				pending = s.pending("alice", password, "enrollment")
-			} else {
-				pending = s.pending("alice", password, "enrollment")
-				code = s.enrollmentCode()
-			}
-			wantStatus(t, s.authorize(pending, "enrollment", code), http.StatusOK)
-		})
+func TestCLIEnrollmentRevokesPasswordOnlySessions(t *testing.T) {
+	s := newSeam(t)
+	password := s.adminPassword()
+	got := s.signIn("alice", password)
+	wantStatus(t, got, http.StatusNoContent)
+	session := withSession(sessionCookie(t, got).Value)
+	code := s.enrollmentCode()
+	wantStatus(t, s.get(sessionsPath+"/current", session), http.StatusUnauthorized)
+	wantStatus(t, s.authorize(s.pending("alice", password, "enrollment"), "enrollment", code), http.StatusOK)
+}
+
+func TestDashboardTwoFactorIsOptInAndCanBeTurnedOff(t *testing.T) {
+	s := newSeam(t)
+	pw := s.adminPassword()
+	signIn := func() option {
+		t.Helper()
+		got := s.signIn("alice", pw)
+		wantStatus(t, got, http.StatusNoContent)
+		return withSession(sessionCookie(t, got).Value)
 	}
+	status := func(session option, enabled bool) {
+		t.Helper()
+		got := s.get(sessionsPath+"/current", session)
+		wantStatus(t, got, http.StatusOK)
+		if decode[httpapi.CurrentSession](t, got).AuthenticatorEnabled != enabled {
+			t.Fatalf("authenticator status does not match %t", enabled)
+		}
+	}
+	owner := signIn()
+	status(owner, false)
+	proof := httpapi.AuthenticatorProofRequest{CurrentPassword: pw}
+	wantStatus(t, s.postMFA("/current/authenticator", proof, withToken(adminToken)), http.StatusUnauthorized)
+	fieldError(t, s.postMFA("/current/authenticator", httpapi.AuthenticatorProofRequest{CurrentPassword: "wrong"}, owner), "currentPassword")
+	got := s.postMFA("/current/authenticator", proof, owner)
+	wantStatus(t, got, http.StatusOK)
+	setup := decode[httpapi.AuthenticatorSetupResponse](t, got)
+	code := testtotp.Code(t, setup.Secret, s.clock.Now())
+	wantStatus(t, s.verify(setup.Challenge, code), http.StatusUnauthorized)
+	got = s.verify(setup.Challenge, code, owner)
+	wantStatus(t, got, http.StatusOK)
+	recovery := decode[httpapi.RecoveryCodesResponse](t, got)
+	other := signIn() // Verification alone does not turn two-factor sign-in on.
+	wantStatus(t, s.confirm(recovery.Challenge, true, owner), http.StatusNoContent)
+	status(owner, true)
+	wantStatus(t, s.get(sessionsPath+"/current", other), http.StatusUnauthorized)
+	s.clock.advance(time.Minute)
+	pending := s.pending("alice", pw, "totp")
+	got = s.verify(pending, testtotp.Code(t, setup.Secret, s.clock.Now()))
+	wantStatus(t, got, http.StatusNoContent)
+	other = withSession(sessionCookie(t, got).Value)
+	pending = s.pending("alice", pw, "totp")
+
+	disable := func(proof httpapi.AuthenticatorProofRequest, credential option) response {
+		t.Helper()
+		body, err := json.Marshal(proof)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s.do(http.MethodDelete, sessionsPath+"/current/authenticator", string(body), credential)
+	}
+	wantStatus(t, disable(proof, withToken(adminToken)), http.StatusUnauthorized)
+	fieldError(t, disable(proof, owner), "currentCode")
+	s.clock.advance(time.Minute)
+	proof.CurrentCode = testtotp.Code(t, setup.Secret, s.clock.Now())
+	fieldError(t, disable(httpapi.AuthenticatorProofRequest{CurrentPassword: "wrong", CurrentCode: proof.CurrentCode}, owner), "currentPassword")
+	wantStatus(t, disable(proof, owner), http.StatusNoContent)
+	status(owner, false)
+	wantStatus(t, s.get(sessionsPath+"/current", other), http.StatusUnauthorized)
+	wantStatus(t, s.authorize(pending, "recovery", recovery.Codes[0]), http.StatusConflict)
+	status(signIn(), false)
+	s.wantAdminMessages("Two-factor sign-in turned off.", "Authenticator enrolled.")
+
+	newPassword := "a different password for this test"
+	body, err := json.Marshal(httpapi.PasswordChangeRequest{CurrentPassword: pw, NewPassword: newPassword})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantStatus(t, s.do(http.MethodPut, sessionsPath+"/current/password", string(body), owner), http.StatusNoContent)
+	wantStatus(t, s.signIn("alice", newPassword), http.StatusNoContent)
 }
 
 func TestEnrollmentRequiresTheLatestUnexpiredCLICodeAndSafekeeping(t *testing.T) {

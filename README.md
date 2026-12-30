@@ -122,10 +122,7 @@ two. When it's done you'll see a summary like this:
 
 ### 2. Open the Dashboard
 
-On the installation Node, run `sudo pantalan admin enrollment-code` in a
-private terminal. Then go to `https://<your-server-ip>:8443` and
-[set up your authenticator](docs/administration.md#first-enrollment) using
-the Admin password and the Enrollment code.
+Go to `https://<your-server-ip>:8443`.
 
 Your browser will warn you about the certificate. That's expected: the
  Dashboard uses a self-signed certificate. Check that the fingerprint your
@@ -137,7 +134,8 @@ Your browser will warn you about the certificate. That's expected: the
 
 Use the Admin username and the password from the summary. You'll land on
 the Overview: what needs your attention, your Projects and the server's
-health.
+health. To add an authenticator, open **Settings → Account** and
+[turn on two-factor sign-in](docs/administration.md#first-enrollment).
 
 🎉 **That's it, Pantalan is running.**
 
