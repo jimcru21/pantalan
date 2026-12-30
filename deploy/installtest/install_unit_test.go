@@ -623,6 +623,7 @@ printf 'Selected release installer: <%s>\n' "$@"
 	defer server.Close()
 	stubs := t.TempDir()
 	for name, stub := range map[string]string{
+		"dpkg":   "#!/bin/sh\necho amd64\n",
 		"id":     "#!/bin/sh\necho 0\n",
 		"mktemp": "#!/bin/sh\nexec /usr/bin/mktemp -d \"$TEST_ROOT/pantalan-install.XXXXXX\"\n",
 	} {
