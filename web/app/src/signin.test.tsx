@@ -389,9 +389,9 @@ describe("setting up two-factor sign-in", () => {
         "POST /api/v1/sessions/verify": () =>
           expired
             ? json(
-              { error: "sign-in or setup expired or was superseded; start again" },
-              { status: 409 },
-            )
+                { error: "sign-in or setup expired or was superseded; start again" },
+                { status: 409 },
+              )
             : json({ field: "code", error: "authenticator code is incorrect" }, { status: 400 }),
       },
     });
