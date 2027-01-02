@@ -346,7 +346,6 @@ func TestAddedNodeSSHRecoveryWhileDisconnected(t *testing.T) {
 		sh(t, n, collision+`rmdir "$p"; mv "$p.saved" "$p"`)
 		rebootSSHNode(t, n)
 		login(true)
-		api.reconnect(n)
 		api.waitState(domain.SSHAvailable)
 		api.change(domain.SSHChangeReverted)
 
