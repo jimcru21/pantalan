@@ -87,7 +87,7 @@ func TestSSHRootChangesOnDisposableNodes(t *testing.T) {
 		login(false)
 		rebootSSHNode(t, n)
 		login(true)
-		api.origin = "https://" + net.JoinHostPort(n.Addr(), "8443")
+		api.reconnect(n)
 		api.change(domain.SSHChangeReverted)
 		confirmed := api.apply("disable")
 		login(false)
@@ -96,7 +96,7 @@ func TestSSHRootChangesOnDisposableNodes(t *testing.T) {
 		api.change(domain.SSHChangeConfirmed)
 		rebootSSHNode(t, n)
 		login(false)
-		api.origin = "https://" + net.JoinHostPort(n.Addr(), "8443")
+		api.reconnect(n)
 		api.change(domain.SSHChangeConfirmed)
 		if newerTag != "" {
 			prepareVerifiedUpgrade(t, n)
@@ -184,7 +184,7 @@ func TestSSHPasswordChangesOnDisposableNodes(t *testing.T) {
 		rebootSSHNode(t, n)
 		checkPassword(true)
 		login(false)
-		api.origin = "https://" + net.JoinHostPort(n.Addr(), "8443")
+		api.reconnect(n)
 		api.change(domain.SSHChangeReverted)
 
 		api.want("apply", `{"password":"disable"}`, 204, "")
@@ -195,7 +195,7 @@ func TestSSHPasswordChangesOnDisposableNodes(t *testing.T) {
 		rebootSSHNode(t, n)
 		login(false)
 		checkPassword(false)
-		api.origin = "https://" + net.JoinHostPort(n.Addr(), "8443")
+		api.reconnect(n)
 		api.change(domain.SSHChangeConfirmed)
 		// If the operator tightens their policy while Pantalan's restriction
 		// is active, removing Pantalan's file must keep the new policy.
@@ -346,6 +346,7 @@ func TestAddedNodeSSHRecoveryWhileDisconnected(t *testing.T) {
 		sh(t, n, collision+`rmdir "$p"; mv "$p.saved" "$p"`)
 		rebootSSHNode(t, n)
 		login(true)
+		api.reconnect(n)
 		api.waitState(domain.SSHAvailable)
 		api.change(domain.SSHChangeReverted)
 
@@ -570,6 +571,18 @@ func (a sshRequests) read() domain.SSHStatus {
 		a.t.Fatalf("GET SSH status = %d %s: %v", code, b, err)
 	}
 	return status
+}
+
+// reconnect waits for the Dashboard of a rebooted Node, which can answer
+// later than SSH. Call it after the sign-in checks: they must hold before
+// any request reaches Pantalan.
+func (a *sshRequests) reconnect(n Node) {
+	a.t.Helper()
+	a.origin = "https://" + net.JoinHostPort(n.Addr(), "8443")
+	waitForSSH(a.t, "the Dashboard after a reboot", func() bool {
+		code, _, err := a.call("GET", "", "")
+		return err == nil && code == 200
+	})
 }
 
 func (a sshRequests) waitState(state domain.SSHState) {
