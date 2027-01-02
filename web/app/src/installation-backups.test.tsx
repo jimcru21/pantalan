@@ -282,3 +282,27 @@ it("updates the off-Node copy age even when the receipt has not changed", async 
     vi.useRealTimers();
   }
 });
+
+it("offers the download and verification of a local copy it just made", async () => {
+  const local = aBackup({ available: true });
+  const kept: InstallationBackup[] = [];
+  const { user } = renderApp("/settings#installation-backups", {
+    api: {
+      [`GET ${path}`]: () => json<InstallationBackupStatus>({ ...ready, backups: kept }),
+      [`POST ${path}`]: () => {
+        kept.push(local);
+        return json(local, { status: 201 });
+      },
+    },
+  });
+  const panel = await installationPanel();
+  await user.click(await panel.findByRole("button", { name: "Create local copy" }));
+  expect(await panel.findByRole("link", { name: "1. Download this backup" })).toHaveAttribute(
+    "href",
+    `${path}/local-1/download`,
+  );
+  expect(panel.getByRole("link", { name: "2. Verify this backup" })).toHaveAttribute(
+    "href",
+    "/settings#installation-backup-verification",
+  );
+});

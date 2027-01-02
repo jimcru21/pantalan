@@ -293,6 +293,7 @@ func newHandler(deps Deps, observe func(string)) http.Handler {
 	api.HandleFunc("POST /api/v1/installation-backup-keys/confirm", h.confirmRecoveryKit)
 	api.HandleFunc("GET /api/v1/installation-backup-verification", h.installationBackupVerification)
 	api.HandleFunc("POST /api/v1/installation-backup-verification", h.importInstallationBackupReceipt)
+	api.HandleFunc("POST /api/v1/installation-backup-verification/copy", h.verifyInstallationBackupCopy)
 	api.HandleFunc("PUT /api/v1/installation-backup-verification/verifier", h.setInstallationBackupVerifier)
 	api.HandleFunc("GET /api/v1/installation-backups", h.installationBackupStatus)
 	api.HandleFunc("POST /api/v1/installation-backups", h.createInstallationBackup)

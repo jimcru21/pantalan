@@ -33,11 +33,10 @@ export function useChangeInstallationBackups() {
     mutationFn: async (change: Change) => {
       switch (change.kind) {
         case "create":
-          await request<InstallationBackup>(installationBackupsPath, {
+          return request<InstallationBackup>(installationBackupsPath, {
             method: "POST",
             json: { destination: change.destination },
           });
-          break;
         case "schedule":
           await request<void>(`${installationBackupsPath}/schedule`, {
             method: "PUT",

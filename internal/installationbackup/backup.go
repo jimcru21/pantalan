@@ -33,6 +33,8 @@ const (
 	maxFiles = 10000
 )
 
+var errWrongRecoveryKey = errors.New("wrong Recovery Key")
+
 // State is the SQLite boundary. Check validates the image and tries forward
 // migrations on a scratch copy, not the source.
 type State struct {
@@ -253,7 +255,7 @@ func (s State) Verify(ctx context.Context, in io.Reader, trust domain.Installati
 		return Verified{}, errors.New("invalid Recovery Key; supply the age private key from the Recovery Kit")
 	}
 	if domain.InstallationBackupFingerprint([]byte(key.Recipient().String())) != meta.RecipientFingerprint {
-		return Verified{}, fmt.Errorf("wrong Recovery Key: this Installation Backup needs %s", meta.RecipientFingerprint)
+		return Verified{}, fmt.Errorf("%w: this Installation Backup needs %s", errWrongRecoveryKey, meta.RecipientFingerprint)
 	}
 	files, err := decrypt(ctx, in, key, digest)
 	if err != nil {

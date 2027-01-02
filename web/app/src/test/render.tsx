@@ -87,7 +87,7 @@ const liveSession: Api = {
       verifier_revision: 0,
       valid: false,
       reason: "verifier_not_registered",
-      message: "Register an independent verifier public key.",
+      message: "No verified Installation Backup.",
     }),
   "GET /api/v1/installation-backups": () =>
     json<InstallationBackupStatus>({

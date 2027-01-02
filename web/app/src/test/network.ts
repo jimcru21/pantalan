@@ -35,6 +35,14 @@ export function takeUnhandled(): string[] {
   return unhandled.splice(0);
 }
 
+// Node's Request can't read a jsdom File, so a handler gets a form as JSON:
+// its [name, file name or value] parts, in the order they were sent.
+function formParts(form: FormData): string {
+  return JSON.stringify(
+    [...form].map(([name, value]) => [name, value instanceof File ? value.name : value]),
+  );
+}
+
 /**
  * Replaces fetch with the stubbed API and returns every call it served.
  * `defaults` answers what `api` has no handler for. Both are read at each
@@ -45,7 +53,7 @@ export function stubFetch(api: Api, defaults: Api = {}): ApiCall[] {
   vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     const request = new Request(
       new URL(String(input instanceof Request ? input.url : input), window.location.href),
-      init,
+      init?.body instanceof FormData ? { ...init, body: formParts(init.body) } : init,
     );
     const url = new URL(request.url);
     const key = `${request.method} ${url.pathname}`;

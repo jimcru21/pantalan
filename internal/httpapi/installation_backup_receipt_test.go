@@ -14,6 +14,19 @@ import (
 	"github.com/pantalan/pantalan/internal/domain"
 )
 
+func newVerifierKey(t *testing.T) (ed25519.PrivateKey, string) {
+	t.Helper()
+	public, private, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := x509.MarshalPKIXPublicKey(public)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return private, string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: encoded}))
+}
+
 func TestInstallationBackupVerificationAPI(t *testing.T) {
 	s := newSeam(t, withInstallationCapture)
 	kit := s.generateInstallationKit("")
@@ -64,19 +77,7 @@ func TestInstallationBackupVerificationAPI(t *testing.T) {
 		}
 	}
 	status("verifier_not_registered")
-	newKey := func() (string, ed25519.PrivateKey) {
-		t.Helper()
-		public, private, err := ed25519.GenerateKey(nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		encoded, err := x509.MarshalPKIXPublicKey(public)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: encoded})), private
-	}
-	public, private := newKey()
+	private, public := newVerifierKey(t)
 	change := func(revision int, public string, code int, want string) domain.InstallationBackupVerification {
 		t.Helper()
 		body := marshal(map[string]any{"previous_revision": revision, "public_key": public})
@@ -153,7 +154,7 @@ func TestInstallationBackupVerificationAPI(t *testing.T) {
 	post(fresh, 200, `"valid":true`)
 	s.restartWithReopenedStore()
 	status("")
-	newPublic, newPrivate := newKey()
+	newPrivate, newPublic := newVerifierKey(t)
 	change(0, newPublic, 409, "changed")
 	replaced := change(registered.VerifierRevision, newPublic, 200, "receipt_missing")
 	post(fresh, 400, "signature does not match")

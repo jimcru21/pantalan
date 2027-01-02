@@ -90,13 +90,13 @@ export async function request<T>(path: string, init?: RequestOptions): Promise<T
   }
 }
 
-/** A JSON body to send, or none. */
-export type RequestOptions = Omit<RequestInit, "body"> & { json?: unknown };
+/** A JSON body or a form with files to send, or none. */
+export type RequestOptions = Omit<RequestInit, "body"> & { json?: unknown; form?: FormData };
 
 /** A call that needs no session: only the sign-in routes. */
 export async function requestPublic<T>(
   path: string,
-  { json, headers, ...init }: RequestOptions = {},
+  { json, form, headers, ...init }: RequestOptions = {},
 ): Promise<T> {
   const res = await fetch(path, {
     ...init,
@@ -105,7 +105,7 @@ export async function requestPublic<T>(
       ...(json === undefined ? {} : { "Content-Type": "application/json" }),
       ...headers,
     },
-    body: json === undefined ? undefined : JSON.stringify(json),
+    body: json === undefined ? form : JSON.stringify(json),
   });
   if (!res.ok) {
     const { message, field, dnsConflictToken } = await errorBody(res);

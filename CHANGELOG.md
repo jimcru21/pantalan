@@ -7,6 +7,13 @@ a minor release may break the API.
 
 ## [Unreleased]
 
+### Added
+- [Verify an Installation Backup in the Dashboard](docs/administration.md#verify-a-downloaded-copy-in-the-dashboard)
+  before an Upgrade: choose the copy you downloaded and your Recovery Kit.
+  The Recovery Key is sent to the Node for the check and is not stored. An
+  independent verifier still works, and its receipts are the only evidence
+  accepted while one is registered.
+
 ## [1.0.0] - 2026-12-30
 
 ### Upgrading from 0.22.0

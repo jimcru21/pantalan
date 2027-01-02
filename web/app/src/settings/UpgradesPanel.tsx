@@ -98,7 +98,7 @@ export function UpgradesPanel() {
           />
           {upgrade.blocker && !upgrade.path_error && (
             <div className="grid gap-1 border-t px-4 py-3 text-meta">
-              <p className="m-0 font-medium">Verification receipt required</p>
+              <p className="m-0 font-medium">Verified Installation Backup required</p>
               <p className="m-0">{upgrade.blocker.message}</p>
               <p className="m-0">
                 Open{" "}
@@ -281,9 +281,9 @@ function AutomaticUpgrades({ upgrade }: { upgrade: Upgrade }) {
       ) : (
         <p id="automatic-upgrades-details" className="m-0 text-muted-foreground">
           Check daily and take the next eligible Upgrade step. For unattended Upgrades, store fresh
-          Installation Backups off the Node, verify them independently and submit receipts. If a
-          prerequisite is missing, Pantalan notifies you and keeps checking. An Upgrade restarts the
-          Dashboard. If it fails, Pantalan suspends automatic Upgrades and does not roll back.
+          Installation Backups off the Node and verify one every day. If a prerequisite is missing,
+          Pantalan notifies you and keeps checking. An Upgrade restarts the Dashboard. If it fails,
+          Pantalan suspends automatic Upgrades and does not roll back.
         </p>
       )}
       {(save.isPending || save.isSuccess) && (

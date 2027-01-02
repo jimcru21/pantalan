@@ -176,18 +176,19 @@ type Edges struct {
 	Now     func() time.Time
 	DataDir string // Deployment Logs and build checkouts
 	// BackupDir is where Databases' Backups are kept.
-	BackupDir                 string
-	BackupUpload              service.BackupUploader
-	VolumeBackupUpload        service.VersionedBackupUploader
-	SealVolumeBackup          service.SealVolumeBackup
-	BackupDownload            service.BackupObjectDownload
-	VolumeRestoreVerify       service.VolumeRestoreVerify
-	VolumeRestoreContainer    func(context.Context, string) (service.VolumeRestoreContainer, error)
-	VolumeRestoreSpace        func(context.Context) (service.VolumeRestoreSpace, error)
-	InstallationBackupCapture service.InstallationBackupCapture
-	InstallationBackupTicks   <-chan time.Time
-	VolumeBackupTicks         <-chan time.Time
-	Files                     fs.FS // the built SPA
+	BackupDir                  string
+	BackupUpload               service.BackupUploader
+	VolumeBackupUpload         service.VersionedBackupUploader
+	SealVolumeBackup           service.SealVolumeBackup
+	BackupDownload             service.BackupObjectDownload
+	VolumeRestoreVerify        service.VolumeRestoreVerify
+	VolumeRestoreContainer     func(context.Context, string) (service.VolumeRestoreContainer, error)
+	VolumeRestoreSpace         func(context.Context) (service.VolumeRestoreSpace, error)
+	InstallationBackupCapture  service.InstallationBackupCapture
+	InstallationBackupVerifier service.InstallationBackupVerifier
+	InstallationBackupTicks    <-chan time.Time
+	VolumeBackupTicks          <-chan time.Time
+	Files                      fs.FS // the built SPA
 
 	Hostname          string
 	AdminToken        func() string
@@ -390,7 +391,7 @@ func Start(ctx context.Context, e Edges) (*Running, error) {
 	if e.CertificatesMade != nil {
 		e.CertificatesMade(certificates)
 	}
-	backupVerification := service.NewInstallationBackupVerificationService(store, e.Version, e.Now)
+	backupVerification := service.NewInstallationBackupVerificationService(store, e.InstallationBackupVerifier, e.Version, e.Now)
 	upgrades := service.NewUpgradeService(service.UpgradeDeps{Releases: e.Releases, Settings: store, Runner: e.UpgradeRunner, Notifications: notifications, Verification: backupVerification, Turns: turns, Version: e.Version, Now: e.Now, After: e.After, Log: log, DataDir: e.DataDir, RecoveryMode: e.RecoveryMode})
 	// Listened on first: builds on the Build Node name images by the
 	// address it got.

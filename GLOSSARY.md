@@ -112,7 +112,7 @@ The material the **Admin** keeps off the **Node** to identify, retrieve, verify 
 _Avoid_: Installation Backup, Recovery Key
 
 **Verification receipt**:
-A signed statement from a verifier trusted by the **Admin** that it successfully checked a specific **Installation Backup** off the **Node** at a particular time. It does not guarantee that the copy is still available.
+A signed statement from a verifier trusted by the **Admin** that it successfully checked a specific **Installation Backup** off the **Node** at a particular time. It does not guarantee that the copy is still available. Without a registered verifier, the **Admin** can verify a downloaded copy in the Dashboard instead, which needs no receipt.
 _Avoid_: Upload confirmation, backup status
 
 **Recovery Mode**:

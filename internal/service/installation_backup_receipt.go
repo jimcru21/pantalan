@@ -10,7 +10,9 @@ import (
 	"encoding/hex"
 	"encoding/pem"
 	"fmt"
+	"io"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/pantalan/pantalan/internal/domain"
@@ -26,16 +28,19 @@ type InstallationBackupVerificationRecord struct {
 }
 
 type InstallationBackupVerificationService struct {
-	store   InstallationBackupVerificationStore
-	release string
-	now     func() time.Time
+	store     InstallationBackupVerificationStore
+	verifier  InstallationBackupVerifier
+	release   string
+	now       func() time.Time
+	verifying sync.Mutex // one copy in memory at a time
 }
 
-func NewInstallationBackupVerificationService(store InstallationBackupVerificationStore, release string, now func() time.Time) *InstallationBackupVerificationService {
+// NewInstallationBackupVerificationService needs a verifier only for VerifyCopy.
+func NewInstallationBackupVerificationService(store InstallationBackupVerificationStore, verifier InstallationBackupVerifier, release string, now func() time.Time) *InstallationBackupVerificationService {
 	if now == nil {
 		now = time.Now
 	}
-	return &InstallationBackupVerificationService{store: store, release: release, now: now}
+	return &InstallationBackupVerificationService{store: store, verifier: verifier, release: release, now: now}
 }
 
 // Status re-evaluates the persisted receipt. Acceptance at import is not durable eligibility.
@@ -85,6 +90,10 @@ func (s *InstallationBackupVerificationService) Import(ctx context.Context, rece
 	if err != nil {
 		return domain.InstallationBackupVerification{}, err
 	}
+	if len(record.PublicKey) == 0 {
+		// Only VerifyCopy may record evidence that no verifier signed.
+		return domain.InstallationBackupVerification{}, domain.InvalidField("receipt", "Register an independent verifier before importing its Verification receipt.")
+	}
 	record.Receipt = &receipt
 	status := s.status(record)
 	if !status.Valid {
@@ -92,6 +101,38 @@ func (s *InstallationBackupVerificationService) Import(ctx context.Context, rece
 	}
 	if err := s.store.SaveInstallationBackupReceipt(ctx, record.Revision, record.Keys.Revision, receipt); err != nil {
 		return domain.InstallationBackupVerification{}, err
+	}
+	return status, nil
+}
+
+// VerifyCopy checks a copy and Recovery Kit the Admin supplied, and records
+// the result without a signature. A registered verifier is the Admin's choice
+// of stronger evidence, so this can't stand in for it.
+func (s *InstallationBackupVerificationService) VerifyCopy(ctx context.Context, kit string, backup io.Reader) (domain.InstallationBackupVerification, error) {
+	var none domain.InstallationBackupVerification
+	if !s.verifying.TryLock() {
+		return none, fmt.Errorf("%w: another Installation Backup is being verified", domain.ErrConflict)
+	}
+	defer s.verifying.Unlock()
+	record, err := s.store.InstallationBackupVerification(ctx)
+	if err != nil {
+		return none, err
+	}
+	if len(record.PublicKey) != 0 {
+		return none, fmt.Errorf("%w: an independent verifier is registered; import its receipt, or revoke it to verify here", domain.ErrConflict)
+	}
+	payload, err := s.verifier.VerifyCopy(ctx, kit, backup, s.release, s.now())
+	if err != nil {
+		return none, err
+	}
+	payload.VerifiedAt = s.now().UTC()
+	record.Receipt = &domain.VerificationReceipt{Payload: payload}
+	status := s.status(record)
+	if !status.Valid {
+		return none, domain.InvalidField("backup", status.Message)
+	}
+	if err := s.store.SaveInstallationBackupReceipt(ctx, record.Revision, record.Keys.Revision, *record.Receipt); err != nil {
+		return none, err
 	}
 	return status, nil
 }
@@ -110,8 +151,10 @@ func (s *InstallationBackupVerificationService) status(record InstallationBackup
 }
 
 func receiptBlocker(record InstallationBackupVerificationRecord, release string, now time.Time) (reason, message string) {
-	if len(record.PublicKey) != ed25519.PublicKeySize || installationSigningKey(record.PublicKey, record.Keys.SigningSeed) {
-		return "verifier_not_registered", "Register an independent verifier public key."
+	// VerifyCopy's own evidence has no signature. Changing the verifier clears it.
+	inDashboard := len(record.PublicKey) == 0 && record.Receipt != nil && record.Receipt.Signature == ""
+	if !inDashboard && (len(record.PublicKey) != ed25519.PublicKeySize || installationSigningKey(record.PublicKey, record.Keys.SigningSeed)) {
+		return "verifier_not_registered", "No verified Installation Backup. Verify a downloaded copy in Settings → System. Register an independent verifier instead to verify off the Node."
 	}
 	if record.Receipt == nil {
 		return "receipt_missing", "Verify a retrieved Installation Backup off the Node and import its Verification receipt."
@@ -120,10 +163,12 @@ func receiptBlocker(record InstallationBackupVerificationRecord, release string,
 	if p.Version != 1 || !validReceiptDigest(p.ArtifactDigest) || p.CapturedAt.IsZero() || p.VerifiedAt.IsZero() {
 		return "invalid_receipt", "Use the complete Verification receipt JSON from a compatible Pantalan verifier."
 	}
-	input, err := p.SigningBytes()
-	signature, sigErr := base64.StdEncoding.Strict().DecodeString(record.Receipt.Signature)
-	if err != nil || sigErr != nil || !ed25519.Verify(record.PublicKey, input, signature) {
-		return "untrusted_signature", "The Verification receipt signature does not match the current verifier. Verify the copy again with the registered verifier."
+	if !inDashboard {
+		input, err := p.SigningBytes()
+		signature, sigErr := base64.StdEncoding.Strict().DecodeString(record.Receipt.Signature)
+		if err != nil || sigErr != nil || !ed25519.Verify(record.PublicKey, input, signature) {
+			return "untrusted_signature", "The Verification receipt signature does not match the current verifier. Verify the copy again with the registered verifier."
+		}
 	}
 	if record.Keys.InstallationID == "" || p.InstallationID != record.Keys.InstallationID {
 		return "installation_mismatch", "This Verification receipt is for a different installation. Verify a copy from this installation."

@@ -50,6 +50,12 @@ export function InstallationBackupsPanel() {
   const offNode = status?.last_off_node_copy;
   const deleting = change.isPending && change.variables.kind === "delete";
   const action = change.variables;
+  // A copy just made and still here: its next steps belong beside the message.
+  const created =
+    change.isSuccess &&
+    status?.backups.find(
+      (b) => b.id === change.data?.id && b.destination === InstallationBackupLocal && b.available,
+    );
   const messages =
     action && changeMessages[action.kind === "create" ? action.destination : action.kind];
 
@@ -175,6 +181,22 @@ export function InstallationBackupsPanel() {
               <p className="m-0" role="status">
                 {messages[change.isPending ? 0 : 1]}
               </p>
+            )}
+            {created && (
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  variant="secondary"
+                  render={<a href={installationBackupDownload(created.id)} download />}
+                >
+                  1. Download this backup
+                </Button>
+                <Button
+                  variant="secondary"
+                  render={<Link to="#installation-backup-verification" />}
+                >
+                  2. Verify this backup
+                </Button>
+              </div>
             )}
             {change.error && !selected && <FormAlert>{explain(change.error)}</FormAlert>}
           </div>

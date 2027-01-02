@@ -106,7 +106,7 @@ func installationBackupVerificationCLI(ctx context.Context, inv invocation, out 
 	if err := checkNormalStore(ctx, store); err != nil {
 		return err
 	}
-	verification := service.NewInstallationBackupVerificationService(store, buildInfo().Version, inv.world.now)
+	verification := service.NewInstallationBackupVerificationService(store, nil, buildInfo().Version, inv.world.now)
 	switch args[0] {
 	case "import-receipt":
 		status, err := verification.Import(ctx, receipt)

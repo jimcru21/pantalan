@@ -395,6 +395,7 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 		s.installationBackupTicks = make(chan time.Time)
 		s.edges.InstallationBackupTicks = s.installationBackupTicks
 		s.edges.InstallationBackupCapture = cfg.installationBackupCapture(s)
+		s.edges.InstallationBackupVerifier = installationArtifactState
 	}
 	privateRelaysOn := func(node string) func(context.Context, string, []service.PrivateRelay) error {
 		if cfg.privateSocket == nil {

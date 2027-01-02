@@ -27,3 +27,11 @@ export function setInstallationBackupVerifier(json: SetInstallationBackupVerifie
 export function importInstallationBackupReceipt(json: unknown) {
   return request<InstallationBackupVerification>(path, { method: "POST", json });
 }
+
+/** The Recovery Kit goes first: the server needs its key to read the copy as it arrives. */
+export function verifyInstallationBackupCopy(recoveryKit: File, backup: File) {
+  const form = new FormData();
+  form.append("recovery_kit", recoveryKit);
+  form.append("backup", backup);
+  return request<InstallationBackupVerification>(`${path}/copy`, { method: "POST", form });
+}

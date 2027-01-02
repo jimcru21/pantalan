@@ -14590,6 +14590,11 @@
       "reason": "Confirms the operator saved the private Recovery Kit offline; use the documented operator confirmation workflow.",
       "tokenAccessible": true
     },
+    "POST /api/v1/installation-backup-verification/copy": {
+      "classification": "dashboard-only",
+      "reason": "Interactive verification sends the private Recovery Key to the Node for one in-memory check; automation uses an independent off-Node verifier and signed receipts.",
+      "tokenAccessible": true
+    },
     "POST /api/v1/internal-name-preview": {
       "classification": "dashboard-only",
       "reason": "Dashboard form preview for proposed names; the saved resources expose their actual internal names.",
