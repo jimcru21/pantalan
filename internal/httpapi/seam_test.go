@@ -547,7 +547,10 @@ func (s *seam) restartWithReopenedStore() {
 		s.t.Fatal(err)
 	}
 	s.store = store
-	s.deploymentReads.Store = store
+	// A new wrapper: a Node connection's work can outlive the stopped server
+	// for a moment, and still reads through the old one.
+	s.deploymentReads = &countedDeployments{Store: store}
+	s.edges.Store = s.deploymentReads
 	s.startAfterRestart()
 }
 
