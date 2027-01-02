@@ -215,10 +215,11 @@ The unit file is rewritten on every run; your own changes in
 ### Prepare and validate an Upgrade
 
 1. Read the target Release's notes and `upgrade-path` asset before choosing
-   a hop. The supported path is **v0.21.0 → v0.22.0 → v1.0.0**. Only
+   a hop. The supported path is **v0.21.0 → v0.22.0 → v1.0.0 → v1.1.0**. Only
    v0.21.0 can enter the bootstrap Release, v0.22.0, and only this hop
    can omit the Verification receipt. v1.0.0 accepts only v0.22.0 and
-   requires a fresh receipt. A direct v0.21.0 → v1.0.0 Upgrade is refused.
+   requires a fresh receipt; v1.1.0 accepts only v1.0.0 and requires a
+   fresh receipt too. Skipping a hop is refused.
    Use each hop's specific installer, not the latest download URL.
    From an older Release, follow the published starting Releases for
    each intermediate hop. If no supported path is documented, stop.
