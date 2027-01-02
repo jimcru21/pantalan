@@ -7,7 +7,18 @@ a minor release may break the API.
 
 ## [Unreleased]
 
+## [1.1.0] - 2027-01-02
+
+### Upgrading from 1.0.0
+
+- **v1.0.0 is the only supported direct Upgrade source.** From v0.22.0,
+  upgrade to v1.0.0 first. Follow the [Upgrade runbook](docs/installation.md#prepare-and-validate-an-upgrade).
+- This Upgrade still needs a fresh Verification receipt from an
+  independent verifier: v1.0.0 accepts nothing else. Verification in the
+  Dashboard is available once v1.1.0 is running.
+
 ### Added
+
 - [Verify an Installation Backup in the Dashboard](docs/administration.md#verify-a-downloaded-copy-in-the-dashboard)
   before an Upgrade: choose the copy you downloaded and your Recovery Kit.
   The Recovery Key is sent to the Node for the check and is not stored. An
@@ -1123,7 +1134,8 @@ Admin account and HTTPS Dashboard, Apps built from git and deployed with
 zero downtime through the API, push to deploy from GitHub, and the Node's
 health in the Dashboard.
 
-[Unreleased]: https://github.com/jimcru21/pantalan/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/jimcru21/pantalan/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/jimcru21/pantalan/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/jimcru21/pantalan/compare/v0.22.0...v1.0.0
 [0.22.0]: https://github.com/jimcru21/pantalan/compare/v0.21.0...v0.22.0
 [0.21.0]: https://github.com/jimcru21/pantalan/compare/v0.20.0...v0.21.0
