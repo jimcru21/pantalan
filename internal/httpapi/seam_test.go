@@ -395,6 +395,7 @@ func newSeam(t *testing.T, opts ...seamOption) *seam {
 		s.installationBackupTicks = make(chan time.Time)
 		s.edges.InstallationBackupTicks = s.installationBackupTicks
 		s.edges.InstallationBackupCapture = cfg.installationBackupCapture(s)
+		s.edges.InstallationBackupVerifier = installationArtifactState
 	}
 	privateRelaysOn := func(node string) func(context.Context, string, []service.PrivateRelay) error {
 		if cfg.privateSocket == nil {
@@ -546,7 +547,10 @@ func (s *seam) restartWithReopenedStore() {
 		s.t.Fatal(err)
 	}
 	s.store = store
-	s.deploymentReads.Store = store
+	// A new wrapper: a Node connection's work can outlive the stopped server
+	// for a moment, and still reads through the old one.
+	s.deploymentReads = &countedDeployments{Store: store}
+	s.edges.Store = s.deploymentReads
 	s.startAfterRestart()
 }
 

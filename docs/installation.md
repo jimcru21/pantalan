@@ -244,9 +244,10 @@ The unit file is rewritten on every run; your own changes in
 3. [Make and retrieve an Installation Backup](administration.md#create-and-verify-an-installation-backup)
    off the Node. Check that you can retrieve it and use the matching
    Recovery Kit. Except for v0.21.0 → v0.22.0,
-   [verify and submit a fresh receipt](administration.md#submit-a-verification-receipt)
-   from a separately trusted verifier before each hop. Keep the Recovery Key and
-   verifier private key off Pantalan. Also take separate
+   verify it before each hop: [in the Dashboard](administration.md#verify-a-downloaded-copy-in-the-dashboard)
+   on Releases after v1.0.0, or by [submitting a fresh receipt](administration.md#submit-a-verification-receipt)
+   from a separately trusted verifier. v0.22.0 and v1.0.0 accept only a
+   receipt. Keep the Recovery Kit and verifier private key stored off the Node. Also take separate
    [Database Backups](administration.md#recover-database-contents) and
    [Volume Backups](administration.md#recover-app-volumes), and verify
    how you would restore them. An Installation Backup protects

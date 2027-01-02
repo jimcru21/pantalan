@@ -40,7 +40,7 @@ test("explains why an Upgrade is blocked and opens receipt verification", async 
   await page.goto("/settings#upgrades");
   await admin.signIn(page, true);
   const panel = page.getByRole("region", { name: "Upgrades" });
-  await expect(panel.getByText("Verification receipt required")).toBeVisible();
+  await expect(panel.getByText("Verified Installation Backup required")).toBeVisible();
   await expect(panel.getByText(/more than 24 hours old/)).toBeVisible();
   await expect(panel.getByRole("button", { name: "Upgrade to v1.0.0" })).toHaveCount(0);
   await expect(panel.getByRole("switch", { name: "Automatic Upgrades" })).toBeChecked();
@@ -114,6 +114,17 @@ test("imports a fully verified off-Node copy and revokes its verifier", async ({
     await page.goto("/settings#installation-backup-verification");
     await admin.signIn(page, true);
     const panel = page.getByRole("region", { name: "Installation Backup verification" });
+    // The Dashboard's own check, with the same downloaded files.
+    await panel.getByLabel("Installation Backup file").setInputFiles(publicFile);
+    await panel.getByLabel("Recovery Kit file").setInputFiles(kitFile);
+    await panel.getByRole("button", { name: "Verify backup" }).press("Enter");
+    await expect(panel.getByText(/Could not verify this copy/)).toBeVisible();
+    await panel.getByLabel("Installation Backup file").setInputFiles(artifact);
+    await panel.getByRole("button", { name: "Verify backup" }).press("Enter");
+    await expect(panel.getByText(/Backup verified/)).toBeVisible();
+    expect((await (await api.get(path)).json()).valid).toBe(true);
+
+    await panel.getByText("Independent verifier (advanced)").click();
     await panel.getByLabel("Verifier public key file").setInputFiles(publicFile);
     await panel.getByRole("button", { name: "Register verifier" }).press("Enter");
     const input = panel.getByLabel("Verification receipt file");
@@ -137,7 +148,7 @@ test("imports a fully verified off-Node copy and revokes its verifier", async ({
     await expect(revoke).toBeFocused();
     await revoke.press("Enter");
     await dialog.getByRole("button", { name: "Revoke trust" }).press("Enter");
-    await expect(panel.getByText("Register an independent verifier public key.")).toBeVisible();
+    await expect(panel.getByText(/No verified Installation Backup/)).toBeVisible();
     expect((await api.post(path, { data: signed })).status()).toBe(400);
   } finally {
     if (backupID) await api.delete(`${backupURL}/${backupID}`);

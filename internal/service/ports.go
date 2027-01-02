@@ -978,6 +978,12 @@ type InstallationBackupVerificationStore interface {
 	SaveInstallationBackupReceipt(ctx context.Context, verifierRevision int, keyRevision string, receipt domain.VerificationReceipt) error
 }
 
+// InstallationBackupVerifier fully verifies a copy with its Recovery Kit,
+// keeping neither. The payload it returns has no VerifiedAt.
+type InstallationBackupVerifier interface {
+	VerifyCopy(ctx context.Context, kit string, backup io.Reader, release string, now time.Time) (domain.VerificationReceiptPayload, error)
+}
+
 // InstallationBackupCapture creates only encrypted, signed artifacts.
 type InstallationBackupCapture interface {
 	Create(ctx context.Context, destination string, now time.Time, beforePublish func(domain.InstallationBackupArtifact) error) (domain.InstallationBackupArtifact, error)

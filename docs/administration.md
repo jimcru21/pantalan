@@ -682,7 +682,7 @@ A development build shows `(devel)` and can't be Upgraded.
 
 When a supported next Release exists, the Upgrades panel lists it and
 any later steps in order. **Upgrade to vX.Y.Z** is available once the
-[Verification receipt](#submit-a-verification-receipt) is current, unless
+[Dashboard verification](#verify-a-downloaded-copy-in-the-dashboard) or [Verification receipt](#submit-a-verification-receipt) is current, unless
 the step is supported entry into the designated bootstrap Release, which
 does not require a receipt. If you lose your Recovery Kit, replace it,
 then capture and verify a new Installation Backup. A manual copy retrieved
@@ -1103,6 +1103,27 @@ or choose another retained copy, and check Release compatibility. Do not
 bypass verification. A successful verification does not test a recovery
 or prove that any workload data is recoverable.
 
+### Verify a downloaded copy in the Dashboard
+This needs no command line:
+
+1. In **Settings → System → Installation Backups**, choose **Create local
+   copy**, then **Download this backup**. For an S3 copy, download the object
+   from your provider's console.
+2. In **Installation Backup verification**, choose that file and the
+   `pantalan-recovery-….txt` Recovery Kit you saved, then **Verify backup**.
+   Keep the page open while it uploads.
+
+Pantalan runs the same full verification as the command line. A pass allows
+Upgrades until 24 hours after the backup was created; then create and verify
+a new one. Keep the downloaded copy and the kit off the Node.
+
+This sends the kit's Recovery Key to the Node over HTTPS. Pantalan holds it in
+memory for the check and does not store or log it. Because the Node checks its
+own backup, a compromised Node could report a false pass. If that matters to
+you, or you supplied your own public key, use an independent verifier as
+described [below](#submit-a-verification-receipt). While one is registered,
+this Dashboard check is refused.
+
 ### Submit a Verification receipt
 
 A Verification receipt records successful full verification of one
@@ -1227,7 +1248,7 @@ operator guidance, not a value to parse.
 
 | `reason` | What it means |
 | --- | --- |
-| `verifier_not_registered` | There is no independent trusted verifier. |
+| `verifier_not_registered` | There is no independent trusted verifier, and no copy was verified in the Dashboard. |
 | `receipt_missing` | No receipt is stored. |
 | `invalid_receipt` | The receipt uses an unsupported version or has malformed claims such as its digest or timestamps. |
 | `untrusted_signature` | The signature does not verify with the current verifier. |

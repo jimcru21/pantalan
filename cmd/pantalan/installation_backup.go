@@ -137,7 +137,7 @@ func verifyInstallationBackup(ctx context.Context, inv invocation, state install
 	if err != nil {
 		return installationbackup.Verified{}, err
 	}
-	trust, err := parseRecoveryKit(kit)
+	trust, err := installationbackup.ParseRecoveryKit(kit)
 	if err != nil {
 		return installationbackup.Verified{}, err
 	}
@@ -149,24 +149,15 @@ func verifyInstallationBackup(ctx context.Context, inv invocation, state install
 		if err != nil {
 			return installationbackup.Verified{}, err
 		}
-		trust.RecoveryKey, err = readAgeKey(key)
+		trust.RecoveryKey, err = installationbackup.ReadAgeKey(key)
 		if err != nil {
 			return installationbackup.Verified{}, err
 		}
 	}
-	var input io.Reader = artifact
-	if digest != nil {
-		input = io.TeeReader(input, digest)
+	if digest == nil {
+		return state.Verify(ctx, artifact, trust, buildInfo().Version, inv.world.now())
 	}
-	verified, err := state.Verify(ctx, input, trust, buildInfo().Version, inv.world.now())
-	if err == nil && digest != nil {
-		// The verifier limits encrypted input; a receipt must digest the entire file.
-		var extra [1]byte
-		if _, err := io.ReadFull(artifact, extra[:]); err != io.EOF {
-			return installationbackup.Verified{}, errors.New("Installation Backup has unread or trailing bytes")
-		}
-	}
-	return verified, err
+	return state.VerifyAll(ctx, artifact, digest, trust, buildInfo().Version, inv.world.now())
 }
 
 func openRecoveryInput(path, name string) (*os.File, error) {
@@ -193,54 +184,4 @@ func readRecoveryInput(path, name string) (string, error) {
 		return "", fmt.Errorf("cannot read %s file or it exceeds the supported size", name)
 	}
 	return string(data), nil
-}
-
-func parseRecoveryKit(body string) (domain.InstallationBackupTrust, error) {
-	var trust domain.InstallationBackupTrust
-	if strings.HasPrefix(strings.TrimSpace(body), "{") {
-		// The key-management CLI emits JSON for an external recipient.
-		var kit struct {
-			InstallationID     string `json:"installation_id"`
-			SigningFingerprint string `json:"signing_fingerprint"`
-			RecoveryKey        string `json:"recovery_key"`
-		}
-		if err := json.Unmarshal([]byte(body), &kit); err != nil {
-			return trust, errors.New("invalid Recovery Kit JSON")
-		}
-		trust = domain.InstallationBackupTrust{InstallationID: kit.InstallationID, SigningFingerprint: kit.SigningFingerprint, RecoveryKey: kit.RecoveryKey}
-	} else {
-		// The Dashboard downloads an age-compatible key with trusted metadata in comments.
-		for line := range strings.SplitSeq(body, "\n") {
-			if id, ok := strings.CutPrefix(line, "# Installation ID: "); ok {
-				trust.InstallationID = strings.TrimSpace(id)
-			}
-			if fingerprint, ok := strings.CutPrefix(line, "# Trusted signing fingerprint: "); ok {
-				trust.SigningFingerprint = strings.TrimSpace(fingerprint)
-			}
-		}
-		key, err := readAgeKey(body)
-		if err != nil {
-			return trust, err
-		}
-		trust.RecoveryKey = key
-	}
-	if trust.InstallationID == "" || trust.SigningFingerprint == "" {
-		return trust, errors.New("Recovery Kit must provide the independent installation ID and trusted signing fingerprint")
-	}
-	return trust, nil
-}
-
-func readAgeKey(body string) (string, error) {
-	key := ""
-	for line := range strings.SplitSeq(body, "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		if key != "" {
-			return "", errors.New("Recovery Key file must contain one age private key")
-		}
-		key = line
-	}
-	return key, nil
 }
