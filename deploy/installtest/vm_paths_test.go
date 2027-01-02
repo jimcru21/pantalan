@@ -281,8 +281,13 @@ func upgradeFromPublished(t *testing.T, d Distro, previousTag string) {
 	t.Logf("SQLite migration snapshots after the Upgrade: %s", sh(t, n,
 		`find /var/lib/pantalan -maxdepth 1 -name 'pantalan.db.bak-*' -printf '%f\n'`))
 	if passwordOnly {
+		// Migration 0082, first released in v1.0.0, signs every session out.
+		wantSession := http.StatusOK
+		if strings.HasPrefix(previousTag, "v0.") {
+			wantSession = http.StatusUnauthorized
+		}
 		a := drillAPI{addr: addr, client: client}
-		a.request(t, "GET", "/api/v1/sessions/current", nil, beforeSession, http.StatusUnauthorized)
+		a.request(t, "GET", "/api/v1/sessions/current", nil, beforeSession, wantSession)
 		authStatus(t, adminPending(t, client, addr, "alice", first.AdminPassword), http.StatusNoContent)
 	}
 	assertInstalled(t, n, installed{
