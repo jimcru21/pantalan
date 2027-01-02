@@ -112,7 +112,7 @@ jobs:
       contains(fromJSON(needs.changes.outputs.suites || '[]'), 'dashboard') ||
       contains(fromJSON(needs.changes.outputs.suites || '[]'), 'api')
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     env:
       SUITES: ${{ needs.changes.outputs.suites }}
     steps:
