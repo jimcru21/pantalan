@@ -227,6 +227,9 @@ func upgradeFromPublished(t *testing.T, d Distro, previousTag string) {
 	client := pinned(first.Fingerprint)
 	beforeSession, codes := installerSignIn(t, n, client, addr, "alice", first.AdminPassword)
 	passwordOnly := len(codes) == 0
+	// v1.0.0 brought two-factor recovery, and migration 0082, which signs
+	// every session out.
+	beforeV1 := strings.HasPrefix(previousTag, "v0.")
 	if newerTag != "" {
 		r := (installer{release: newerTag}).run(t, n)
 		assertFailedNaming(t, r, "Cannot Upgrade directly", previousTag, newerTag, tag, "Nothing was changed")
@@ -281,9 +284,8 @@ func upgradeFromPublished(t *testing.T, d Distro, previousTag string) {
 	t.Logf("SQLite migration snapshots after the Upgrade: %s", sh(t, n,
 		`find /var/lib/pantalan -maxdepth 1 -name 'pantalan.db.bak-*' -printf '%f\n'`))
 	if passwordOnly {
-		// Migration 0082, first released in v1.0.0, signs every session out.
 		wantSession := http.StatusOK
-		if strings.HasPrefix(previousTag, "v0.") {
+		if beforeV1 {
 			wantSession = http.StatusUnauthorized
 		}
 		a := drillAPI{addr: addr, client: client}
@@ -299,13 +301,18 @@ func upgradeFromPublished(t *testing.T, d Distro, previousTag string) {
 		Firewall:      firewall{State: ufwStaged, SSH: []int{}},
 	})
 	if legacy || passwordOnly {
+		// A point older than v1.0.0 boots the retained helper instead of its own binary.
+		restored := previousTag
+		if beforeV1 {
+			restored = tag
+		}
 		shEnv(t, n, `set -eu
  rm /usr/local/bin/pantalan
  printf '%s\n' "$POINT" | unshare -n /usr/local/sbin/pantalan-recover restore "$POINT"
  systemctl is-active --quiet pantalan.service
  test "$(pantalan version)" = "$TARGET"
- test ! -e /var/lib/pantalan-recovery/bootstrap-retry`, "POINT="+point.ID, "TARGET="+tag)
-		assertRestoredLocalRecoverySource(t, n, previous, true)
+ test ! -e /var/lib/pantalan-recovery/bootstrap-retry`, "POINT="+point.ID, "TARGET="+restored)
+		assertRestoredLocalRecoverySource(t, n, previous, beforeV1)
 		assertLocalRecoveryPoint(t, n, previousTag, previous)
 		if vm, ok := n.(*vm); ok {
 			vm.Reboot(t)
